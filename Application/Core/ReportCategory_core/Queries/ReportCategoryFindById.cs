@@ -39,8 +39,8 @@ public class
     public async Task<ReportCategoryFindByIdDTO> Handle(ReportCategoryFindByIdQuery request,
         CancellationToken cancellationToken)
     {
-        ReportCategoryFindByIdDTO? Data = ReportCategoryService.Table.AsNoTracking().Where(a=>a.GUID==request.GUID)
-            .ProjectTo<ReportCategoryFindByIdDTO>(ReportCategoryService.mapper.ConfigurationProvider).FirstOrDefault();
+        ReportCategoryFindByIdDTO? Data = await ReportCategoryService.Table.AsNoTracking().Where(a=>a.GUID==request.GUID && !a.IsDelete)
+            .ProjectTo<ReportCategoryFindByIdDTO>(ReportCategoryService.mapper.ConfigurationProvider).FirstOrDefaultAsync(cancellationToken);
         Guard.Against.NotFound(request.GUID, Data);
         return Data;
     }

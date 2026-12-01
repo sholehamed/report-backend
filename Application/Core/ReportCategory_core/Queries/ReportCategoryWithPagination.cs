@@ -13,6 +13,7 @@ public record ReportCategoryWithPaginationDTO : IMapFrom<ReportCategory>
 
     [PropConfig("دسته بندی والد")]
     public Guid? ParentGuid { get; init; }
+    public string? ParentTitle { get; init; }
 
     [PropConfig("عنوان")]
     public string Title { get; init; }
@@ -26,7 +27,7 @@ public record ReportCategoryWithPaginationDTO : IMapFrom<ReportCategory>
 
     public void Mapping(Profile profile)
     {
-        profile.CreateMap<ReportCategory, ReportCategoryWithPaginationDTO>();
+        profile.CreateMap<ReportCategory, ReportCategoryWithPaginationDTO>().ForMember(x=>x.ParentTitle,opt=>opt.MapFrom(x=>x.Parent == null ? null : x.Parent.Title));
     }
 }
 
@@ -43,7 +44,7 @@ public class
     public async Task<PaginatedList<ReportCategoryWithPaginationDTO>> Handle(ReportCategoryWithPaginationQuery request,
         CancellationToken cancellationToken)
     {
-        IQueryable<ReportCategory> queryable = ReportCategoryService.Table;
+        IQueryable<ReportCategory> queryable = ReportCategoryService.Table.Where(x=>!x.IsDelete);
         return await request.ToPaging( queryable,ReportCategoryService.mapper);
     }
 }
