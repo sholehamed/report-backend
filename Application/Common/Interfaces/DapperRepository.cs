@@ -22,12 +22,26 @@ public class DapperRepository
         {
             foreach (var Parameter in Parameters)
             {
-                _parameters.Add($"@{Parameter.Name}", Parameter.Value);
+                _parameters.Add(Parameter.Name.TrimStart('@'), Parameter.Value);
             }
         }
 
 
         return await _connection.QueryAsync<T>(Query, _parameters, commandType: commandType);
+    }
+
+    // Count and page are returned in one database round trip; only the requested rows are materialized.
+    public async Task<(int Count, List<object> Rows)> GetReportPageAsync(
+        string query, List<DapperParam> parameters, CancellationToken cancellationToken)
+    {
+        var values = new DynamicParameters();
+        foreach (var parameter in parameters)
+            values.Add(parameter.Name.TrimStart('@'), parameter.Value);
+        using var result = await _connection.QueryMultipleAsync(
+            new CommandDefinition(query, values, cancellationToken: cancellationToken));
+        var count = await result.ReadSingleAsync<int>();
+        var rows = (await result.ReadAsync<object>()).ToList();
+        return (count, rows);
     }
 
     public async Task Exec(string Query, List<DapperParam> Parameters = null,CommandType commandType=CommandType.Text)
@@ -37,7 +51,7 @@ public class DapperRepository
         {
             foreach (var Parameter in Parameters)
             {
-                _parameters.Add($"@{Parameter.Name}", Parameter.Value);
+                _parameters.Add(Parameter.Name.TrimStart('@'), Parameter.Value);
             }
         }
         await _connection.ExecuteAsync(Query, _parameters,commandType:commandType);

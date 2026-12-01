@@ -1,4 +1,5 @@
 using System.Text;
+using Application.Common.Exceptions;
 
 namespace Application.Core.Report_core.Queries;
 
@@ -32,46 +33,52 @@ public class
         List<ReportTable> reportTables = ReportService.db.ReportTable
             .Include(a => a.ChildTable).ThenInclude(table => table.SqlDatabase)
             .Include(a => a.ParentTable).ThenInclude(table => table.SqlDatabase)
-            .Where(table => table.ReportGUID == request.GUID).OrderBy(table => table.Level).ToList();
+            .Where(table => table.ReportGUID == request.GUID).OrderBy(table => table.Level).ThenBy(table => table.GUID).ToList();
 
         StringBuilder stringBuilder = new StringBuilder();
 
-        var t = ReportService.Table.Include(a => a.TargetTable).ThenInclude(a => a.SqlDatabase).Where(x=>x.GUID==request.GUID).ToQueryString();
-        Report report = ReportService.Table.Include(a => a.TargetTable).ThenInclude(a => a.SqlDatabase)
-            .FirstOrDefault(a => a.GUID == request.GUID);
-        string TargetTableAlias = GetTableName(report.TargetTable);
+        Report? report = await ReportService.Table.Include(a => a.TargetTable).ThenInclude(a => a.SqlDatabase)
+            .FirstOrDefaultAsync(a => a.GUID == request.GUID, cancellationToken);
+        if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
+        string TargetTableAlias = report.TargetTable.EnName;
 
-        stringBuilder.AppendLine($"select @@Fields from {TargetTableAlias}");
+        stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
-        List<ReportField> reportFields = ReportService.db.ReportField.Include(a => a.Field)
-            .Where(a => a.ReportGUID == request.GUID && a.ReportTableGUID == null && a.IsActive == true).ToList();
+        var allActiveFields = await ReportService.db.ReportField.Include(a => a.Field)
+            .Where(a => a.ReportGUID == request.GUID && a.IsActive == true)
+            .OrderBy(a => a.Gorder).ThenBy(a => a.GUID).ToListAsync(cancellationToken);
+        var reportFields = allActiveFields.Where(a => a.ReportTableGUID == null).ToList();
 
         List<string> FieldsQuery = new List<string>();
         if (reportFields.Count > 0)
         {
             FieldsQuery.Add(string.Join(",",
                 reportFields.Select(a =>
-                    $"{TargetTableAlias}.[{a.Field.EnName}] {report.TargetTable.EnName}_{a.Field.EnName}")));
+                    $"{QuoteIdentifier(TargetTableAlias)}.{QuoteIdentifier(a.Field.EnName)} as {QuoteIdentifier(report.TargetTable.EnName + "_" + a.Field.EnName)}")));
         }
 
+        var knownAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetTableAlias };
         foreach (ReportTable reportTable in reportTables)
         {
-            List<ReportField> reportTableFields = ReportService.db.ReportField.Include(a => a.Field)
-                .Where(a => a.ReportGUID == request.GUID && a.ReportTableGUID == reportTable.GUID && a.IsActive == true)
-                .ToList();
+            var reportTableFields = allActiveFields.Where(a => a.ReportTableGUID == reportTable.GUID).ToList();
 
             if (reportTableFields.Any())
             {
                 FieldsQuery.Add(string.Join(",",
                     reportTableFields.Select(a =>
-                        $"[{reportTable.ParentTableAlias}].[{a.Field.EnName}] {reportTable.ParentTableAlias}_{a.Field.EnName}")));
+                        $"{QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(a.Field.EnName)} as {QuoteIdentifier(reportTable.ParentTableAlias + "_" + a.Field.EnName)}")));
             }
 
+            var childAlias = string.IsNullOrWhiteSpace(reportTable.ChildTableAlias) && reportTable.ChildTableGUID == report.TargetTableGUID
+                ? TargetTableAlias : reportTable.ChildTableAlias;
+            if (!knownAliases.Contains(childAlias) || !knownAliases.Add(reportTable.ParentTableAlias))
+                throw new ServiceExeption("مسیر ارتباط جداول گزارش معتبر نیست.");
             stringBuilder.AppendLine(
-                $"join {GetTableName(reportTable.ParentTable)} as [{reportTable.ParentTableAlias}] on [{reportTable.ParentTableAlias}].[{reportTable.ParentColumnName}]=[{((reportTable.Level == 1) ? TargetTableAlias : reportTable.ChildTableAlias)}].[{reportTable.ChildColumnName}]");
+                $"join {GetTableName(reportTable.ParentTable)} as {QuoteIdentifier(reportTable.ParentTableAlias)} on {QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(reportTable.ParentColumnName)}={QuoteIdentifier(childAlias)}.{QuoteIdentifier(reportTable.ChildColumnName)}");
         }
 
 
+        if (FieldsQuery.Count == 0) throw new ServiceExeption("حداقل یک فیلد برای گزارش انتخاب کنید.");
         string fields = string.Join(",", FieldsQuery.Select(a => "\r\n" + a + "\r\n"));
 
         stringBuilder.AppendLine(GetWhere(request.GUID));
@@ -153,13 +160,13 @@ public class
 
         if (conditionGroup.TargetField.ReportTableGUID != null)
         {
-            FieldName = "[" + conditionGroup.TargetField.ReportTable.ParentTableAlias + "].[" +
-                        conditionGroup.TargetField.Field.EnName + "]";
+            FieldName = QuoteIdentifier(conditionGroup.TargetField.ReportTable.ParentTableAlias) + "." +
+                        QuoteIdentifier(conditionGroup.TargetField.Field.EnName);
         }
         else
         {
-            FieldName = "[" + conditionGroup.TargetField.Report.TargetTable.EnName + "].[" +
-                        conditionGroup.TargetField.Field.EnName + "]";
+            FieldName = QuoteIdentifier(conditionGroup.TargetField.Report.TargetTable.EnName) + "." +
+                        QuoteIdentifier(conditionGroup.TargetField.Field.EnName);
         }
 
         string Operator = "";
@@ -221,9 +228,16 @@ public class
         return query;
     }
 
+    private static string QuoteIdentifier(string identifier)
+    {
+        if (string.IsNullOrWhiteSpace(identifier) || identifier.Length > 128)
+            throw new ServiceExeption("نام جدول یا ستون معتبر نیست.");
+        return "[" + identifier.Replace("]", "]]") + "]";
+    }
+
     private string GetTableName(Table Table)
     {
         return
-            $"[{Table.SqlDatabase.EnName}].[{Table.Schema}].[{Table.EnName}]";
+            $"{QuoteIdentifier(Table.SqlDatabase.EnName)}.{QuoteIdentifier(Table.Schema)}.{QuoteIdentifier(Table.EnName)}";
     }
 }

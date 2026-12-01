@@ -30,7 +30,6 @@ public class
     private readonly DapperRepository dapperRepository;
     private readonly AuthService authService;
     private readonly IMediator mediator;
-    private ReportService ReportService;
 
     public ReportGetResultHandler(DapperRepository dapperRepository, AuthService authService, IMediator mediator)
     {
@@ -42,28 +41,23 @@ public class
     public async Task<PaginatedList<object>> Handle(ReportGetResultQuery request,
         CancellationToken cancellationToken)
     {
-        //var userId = Guid.Parse("3E911D55-16EE-4EF6-A02E-96022C33B46B");
+        if (request.PageNumber < 1 || request.PageSize < 1)
+            throw new Application.Common.Exceptions.ServiceExeption("شماره صفحه و تعداد رکورد باید بیشتر از صفر باشد.");
+
         var userId = authService.GetUserGUID();
-        var username = authService.GetUsernameFromToken().Replace("Username:","").Trim();
-        var res = await mediator.Send(new ReportGetQueryQuery(request.ReportGuid));
-        var count_parameters = new List<DapperParam>();
-        count_parameters.Add(new DapperParam("@UserGUID", userId));
-        count_parameters.Add(new DapperParam("@Username", username));
-       
-        var c = await dapperRepository.GetAllAsync<object>(res.Query,count_parameters);
+        var username = authService.GetUsernameFromToken().Replace("Username:", "").Trim();
+        var res = await mediator.Send(new ReportGetQueryQuery(request.ReportGuid), cancellationToken);
+        var parameters = new List<DapperParam>
+        {
+            new("UserGUID", userId),
+            new("Username", username),
+            new("reportOffset", ReportPagingSql.Offset(request.PageNumber, request.PageSize)),
+            new("reportPageSize", request.PageSize)
+        };
 
-        string query = $"select ROW_NUMBER() over(order by(select null)) as rn,* from(";
-        query += res.Query;
-        query += ")d order by rn offset(@pageNumber -1)*@pageSize rows fetch next @pageSize rows only;";
-        var parameters = new List<DapperParam>();
-        parameters.Add(new DapperParam("@UserGUID", userId));
-        parameters.Add(new DapperParam("@Username", username));
-        parameters.Add(new DapperParam("@pageNumber", request.PageNumber));
-        parameters.Add(new DapperParam("@pageSize", request.PageSize));
+        var (count, rows) = await dapperRepository.GetReportPageAsync(
+            ReportPagingSql.BuildBatch(res.Query), parameters, cancellationToken);
 
-        var result = await dapperRepository.GetAllAsync<object>(query, parameters);
-        return new PaginatedList<object>(result.ToList(),c.Count(),request.PageSize,request.PageSize);
+        return new PaginatedList<object>(rows, count, request.PageNumber, request.PageSize);
     }
-
-
 }
