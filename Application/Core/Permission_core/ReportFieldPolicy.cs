@@ -1,70 +1,23 @@
 using Application.Common.Exceptions;
-using Application.Common.Utility.Security;
-using Microsoft.AspNetCore.Http;
-using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Hosting;
-using System.Net;
-using System.Security.Claims;
+using Application.Repository;
 
 namespace Application.Core.Permission_core;
 
-public sealed class CurrentReportRole(IHttpContextAccessor accessor, IHostEnvironment environment,
-    IConfiguration configuration, AuthService auth)
+public sealed class ReportFieldPolicy(IApplicationDbContext db, ExternalService external)
 {
-    // Explicit temporary compatibility switch. Do not disable in production.
-    public bool Enabled => configuration.GetValue("Report:EnforceFieldPermissions", true);
-
-    public Guid? Resolve()
+    public Guid? Role
     {
-        if (!Enabled) return null;
-        var context = accessor.HttpContext;
-        if (context == null) throw new ServiceExeption("نقش جاری گزارش مشخص نیست.");
-        var principal = context.User;
-        if (principal.Identity?.IsAuthenticated == true)
+        get
         {
-            var gkey = auth.GetUserRoleGkey();
-            var roleClaims = principal.FindAll("RoleGUID").Select(c=>c.Value).Distinct().ToArray();
-            var membershipClaims = principal.FindAll("RoleGkey").Select(c=>c.Value).Distinct().ToArray();
-            if (gkey > 0 && membershipClaims.Length == 1 && long.TryParse(membershipClaims[0],out var activeGkey)
-                && activeGkey == gkey && roleClaims.Length == 1 && Guid.TryParse(roleClaims[0],out var role) && role != Guid.Empty)
-                return role;
+            var role = external.GetCurrentRoleGuid();
+            if (role == Guid.Empty) throw new ServiceExeption("شناسه نقش جاری معتبر نیست.");
+            return role;
         }
-        // Mock fixtures only, opt-in, Development, direct loopback. Never accept arbitrary RoleGUID headers.
-        if (environment.IsDevelopment() && configuration.GetValue<bool>("Report:EnableDemoRole")
-            && context.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip))
-        {
-            var token = context.Request.Headers.Authorization.ToString();
-            if (long.TryParse(context.Request.Headers["UserRole"],out var key))
-            {
-                var role = ResolveDemo(token,key);
-                if (role.HasValue) return role;
-            }
-        }
-        throw new ServiceExeption("شناسه نقش جاری از Identity قابل تشخیص نیست؛ دسترسی گزارش بررسی نشد.");
     }
-
-    public static Guid? ResolveDemo(string authorization,long key)
-    {
-        var number = (authorization,key) switch
-        {
-            ("Bearer report-local-demo:demo-admin",101)=>101,
-            ("Bearer report-local-demo:demo-admin",102)=>102,
-            ("Bearer report-local-demo:demo-admin",103)=>103,
-            ("Bearer report-local-demo:demo-designer",20202)=>102,
-            ("Bearer report-local-demo:demo-viewer",20303)=>103,
-            _=>0
-        };
-        return number==0 ? null : Guid.Parse($"00000000-0000-4000-8000-{number:D12}");
-    }
-}
-
-public sealed class ReportFieldPolicy(IApplicationDbContext db, CurrentReportRole current)
-{
-    public Guid? Role => current.Resolve();
     public IQueryable<Field> AllowedFields(Guid? role)
     {
         var fields = db.Field.AsNoTracking().Where(f=>!f.IsDelete && !f.Table.IsDelete);
-        if (!role.HasValue) return fields;
+        if (!role.HasValue || role.Value == Guid.Empty) throw new ServiceExeption("شناسه نقش جاری معتبر نیست.");
         return fields.Where(f=>db.Permission.Any(p=>p.FieldGuid==f.GUID && p.RoleGuid==role.Value
             && p.OrglocationGUID==Guid.Empty && !p.IsDelete));
     }
