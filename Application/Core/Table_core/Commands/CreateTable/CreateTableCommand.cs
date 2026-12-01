@@ -21,9 +21,10 @@ public record CreateTableCommand : IRequest<Guid>, IMapFrom<Table>
 
     [PropConfig("دسته بندی")]
     public Guid CategoryGUID { get; set; }
+    public List<Application.Core.Table_core.Commands.SourceFieldInput>? Fields { get; init; }
     public void Mapping(Profile profile)
     {
-        profile.CreateMap<CreateTableCommand, Table>();
+        profile.CreateMap<CreateTableCommand, Table>().ForMember(x => x.Fields, opt => opt.Ignore());
     }
 }
 
@@ -39,10 +40,13 @@ public class CreateTableCommandHandler : IRequestHandler<CreateTableCommand, Gui
 
     public async Task<Guid> Handle(CreateTableCommand request, CancellationToken cancellationToken)
     {
-        await mediator.Send(new Application.Core.Table_core.Queries.InspectSourceQuery(request.SqlDatabaseGUID,request.Schema,request.EnName),cancellationToken);
+        await Application.Core.Table_core.Commands.SourceFieldRegistration.ValidateCategory(TableService.db,request.CategoryGUID,cancellationToken);
+        var source = await mediator.Send(new Application.Core.Table_core.Queries.InspectSourceQuery(request.SqlDatabaseGUID,request.Schema,request.EnName),cancellationToken);
         Table entity = TableService.mapper.Map<Table>(request);
 
+        var fields = Application.Core.Table_core.Commands.SourceFieldRegistration.Prepare(entity.GUID,source,request.Fields,Array.Empty<Field>());
         TableService.Table.Add(entity);
+        TableService.db.Field.AddRange(fields);
 
         await TableService.SaveChangesAsync(cancellationToken);
 

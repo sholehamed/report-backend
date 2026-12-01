@@ -14,8 +14,10 @@ public sealed class SourceColumn
     public int SystemTypeId { get; set; }
     public bool IsPrimaryKey { get; set; }
 }
+public sealed record RegisteredSourceField(Guid Guid, string ColumnName, string Label);
 public sealed record SqlSourceInfo(string ObjectType, string Schema, string Name, IReadOnlyList<SourceColumn> Columns)
 {
+    public IReadOnlyList<RegisteredSourceField> RegisteredFields { get; init; } = Array.Empty<RegisteredSourceField>();
     public SourceColumn? OrgColumn => Columns.FirstOrDefault(c => c.ColumnName.Equals("OrgLocationGUID", StringComparison.OrdinalIgnoreCase));
     public SourceColumn? DeletedColumn => Columns.FirstOrDefault(c => c.ColumnName.Equals("IsDeleted", StringComparison.OrdinalIgnoreCase))
         ?? Columns.FirstOrDefault(c => c.ColumnName.Equals("IsDelete", StringComparison.OrdinalIgnoreCase));
