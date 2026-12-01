@@ -26,8 +26,8 @@ public class Table : EndpointGroupBase
         app.MapGet("/Report/Table/InspectSource", InspectSource).WithTags("Table");
     }
 
-    public async Task<Ok<Application.Core.Report_core.Queries.SqlSourceInfo>> InspectSource(ISender sender, Guid sqlDatabaseGUID, string schema, string name, CancellationToken ct)
-        => TypedResults.Ok(await sender.Send(new InspectSourceQuery(sqlDatabaseGUID,schema,name),ct));
+    public async Task<Ok<Application.Core.Report_core.Queries.SqlSourceInfo>> InspectSource(ISender sender, Guid sqlDatabaseGUID, string schema, string name, CancellationToken ct, Guid? tableGuid = null)
+        => TypedResults.Ok(await sender.Send(new InspectSourceQuery(sqlDatabaseGUID,schema,name,tableGuid),ct));
 [OpenApiOperation( "","   لیست انتخابی جدول ها")]
     public async Task<Ok<List<TableCmbDTO>>> TableCmb(ISender sender,[FromQuery]Guid SqlDatabaseGUID)
     {

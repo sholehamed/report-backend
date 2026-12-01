@@ -36,6 +36,7 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<Field> Field { get; set; }
     public DbSet<Operator> Operator { get; set; }
     public DbSet<Report> Report { get; set; }
+    public DbSet<ReportCategory> ReportCategory { get; set; }
     public DbSet<ReportField> ReportField { get; set; }
     public DbSet<ReportTable> ReportTable { get; set; }
     public DbSet<SqlDatabase> SqlDatabase { get; set; }
