@@ -1,0 +1,61 @@
+﻿
+using Infrastructure.Data;
+using web.Extensions;
+
+var builder = WebApplication.CreateBuilder(args);
+builder.Services.AddCors(options =>
+{
+    options.AddPolicy("AllowSpecificOrigins", builder =>
+    {
+        builder.AllowAnyOrigin()
+            .AllowAnyHeader()
+            .AllowAnyMethod();
+    });
+});
+// Add services to the container.
+
+builder.AddApplicationServices();
+builder.AddInfrastructureServices();
+builder.AddWebServices();
+
+builder.Services.AddAuthentication()
+   ;
+var app = builder.Build();
+app.UseCors("AllowSpecificOrigins");
+// Configure the HTTP request pipeline.
+
+
+
+await app.InitialiseDatabaseAsync();
+if (app.Environment.IsDevelopment())
+{
+    //AutoCommiter.AutoCommit();
+}
+
+
+// The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
+//app.UseHsts();
+//app.UseHttpsRedirection();
+app.UseStaticFiles();
+
+app.UseSwaggerUi(settings =>
+{
+    settings.Path = "/api";
+    settings.DocumentPath = "/api/specification.json";
+});
+
+
+
+
+app.MapAllGrpcServices();
+    app.Map("/", () => Results.Redirect("/HSE"));
+
+
+
+app.MapEndpoints();
+
+app.Run();
+
+public partial class Program
+{
+}

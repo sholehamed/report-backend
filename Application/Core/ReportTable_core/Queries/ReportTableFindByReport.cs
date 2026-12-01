@@ -1,0 +1,76 @@
+namespace Application.Core.ReportTable_core.Queries;
+
+public record ReportTableFindByReportQuery(Guid ReportGUID) : IRequest<List<ReportTableFindByReportDTO>>
+{
+}
+
+public record ReportTableFindByReportDTO : IMapFrom<ReportTable>
+{
+
+    [PropConfig("نام جدول پدر در کوری")] public string ParentTableAlias { get; init; }
+
+    [PropConfig("کد جدول پدر")] public Guid? ParentTableGUID { get; init; }
+    [PropConfig("جدول پدر")] public string? ParentTableEnName { get; init; }
+    [PropConfig("عنوان فارسی جدول پدر")] public string? ParentTableFaName { get; init; }
+    
+    [PropConfig("تمامی فیلد ها فعال می باشد")] public bool IsActive { get; init; }
+
+    [PropConfig("کلید")] public Guid GUID { get; init; }
+    
+
+    public void Mapping(Profile profile)
+    {
+        profile.CreateMap<ReportTable, ReportTableFindByReportDTO>()
+            .ForMember(src => src.ParentTableEnName, opt => opt.MapFrom(dest => dest.ParentTable.EnName))
+            .ForMember(src => src.ParentTableFaName, opt => opt.MapFrom(dest => dest.ParentTable.Name))
+            ;
+    }
+}
+
+public class
+    ReportTableFindByReportQueryHandler : IRequestHandler<ReportTableFindByReportQuery,
+    List<ReportTableFindByReportDTO>>
+{
+    private ReportTableService ReportTableService;
+    private DapperRepository DapperRepository;
+
+    public ReportTableFindByReportQueryHandler(ReportTableService reportTableService, DapperRepository dapperRepository)
+    {
+        ReportTableService = reportTableService;
+        DapperRepository = dapperRepository;
+    }
+
+    public async Task<List<ReportTableFindByReportDTO>> Handle(ReportTableFindByReportQuery request,
+        CancellationToken cancellationToken)
+    {
+        List<ReportTableFindByReportDTO> ReportTableFindByReportDTOs = (await DapperRepository.GetAllAsync<ReportTableFindByReportDTO>(
+                    @"
+select [Table].EnName ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,null GUID,
+case 
+ when exists (select top(1)1 from ReportField where ReportField.IsActive=0 and ReportField.ReportGUID=@ReportGUID and ReportField.ReportTableGUID is null) then 0
+ else 1
+end IsActive
+from Report
+join [Table] on [Table].GUID=Report.TargetTableGUID
+where Report.GUID=@ReportGUID
+
+union all
+
+select ReportTable.ParentTableAlias ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,ReportTable.GUID GUID,
+case 
+ when exists (select top(1)1 from ReportField where ReportField.IsActive=0 and ReportField.ReportGUID=@ReportGUID and ReportField.ReportTableGUID=ReportTable.GUID) then 0
+ else 1
+end IsActive
+from ReportTable
+join [Table] on [Table].GUID=ReportTable.ParentTableGUID
+ where ReportTable.ReportGUID=@ReportGUID
+",
+                    new List<DapperParam>()
+                    {
+                        new DapperParam { Name = "ReportGUID", Value = request.ReportGUID },
+                    }))
+                .ToList();
+
+        return ReportTableFindByReportDTOs;
+    }
+}

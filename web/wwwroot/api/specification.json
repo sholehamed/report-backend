@@ -1,0 +1,6446 @@
+{
+  "x-generator": "NSwag v14.3.0.0 (NJsonSchema v11.2.0.0 (Newtonsoft.Json v13.0.0.0))",
+  "openapi": "3.0.0",
+  "info": {
+    "title": "CleanArchitecture API",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/Report/ConditionGroup/FindAll": {
+      "get": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "نمایش کامل لیست گروه شرط ها",
+        "operationId": "ConditionGroupFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConditionGroupFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ConditionGroup/ConditionGroupFindByReport": {
+      "get": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "نمایش کامل لیست گروه شرط ها",
+        "operationId": "ConditionGroupFindByReport",
+        "parameters": [
+          {
+            "name": "ReportGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ConditionGroupFindByReportDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ConditionGroup/BindPaging": {
+      "post": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست گروه شرط ها",
+        "operationId": "GetConditionGroupWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConditionGroupWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfConditionGroupWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ConditionGroup": {
+      "post": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "ثبت گروه شرط جدید",
+        "operationId": "CreateConditionGroup",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateConditionGroupCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "ویرایش گروه شرط",
+        "operationId": "UpdateConditionGroup",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateConditionGroupCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ConditionGroup/{Guid}": {
+      "get": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "واکشی گروه شرط با کلید",
+        "operationId": "GetConditionGroupById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConditionGroupFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ConditionGroup"
+        ],
+        "description": "حذف گروه شرط",
+        "operationId": "DeleteConditionGroup",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Field/FindAll": {
+      "get": {
+        "tags": [
+          "Field"
+        ],
+        "description": "نمایش کامل لیست فیلد ها",
+        "operationId": "FieldFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Field/Cmb": {
+      "get": {
+        "tags": [
+          "Field"
+        ],
+        "description": "لیست انتخابی فیلد ها",
+        "operationId": "FieldCmb",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/FieldCmbDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Field/BindPaging": {
+      "post": {
+        "tags": [
+          "Field"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست فیلد ها",
+        "operationId": "GetFieldWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FieldWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfFieldWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Field": {
+      "post": {
+        "tags": [
+          "Field"
+        ],
+        "description": "ثبت فیلد جدید",
+        "operationId": "CreateField",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFieldCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Field"
+        ],
+        "description": "ویرایش فیلد",
+        "operationId": "UpdateField",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateFieldCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Field/{Guid}": {
+      "get": {
+        "tags": [
+          "Field"
+        ],
+        "description": "واکشی فیلد با کلید",
+        "operationId": "GetFieldById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FieldFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Field"
+        ],
+        "description": "حذف فیلد",
+        "operationId": "DeleteField",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Operator/FindAll": {
+      "get": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "نمایش کامل لیست نوع مقایسه ها",
+        "operationId": "OperatorFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/OperatorFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Operator/BindPaging": {
+      "post": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست نوع مقایسه ها",
+        "operationId": "GetOperatorWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OperatorWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfOperatorWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Operator": {
+      "post": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "ثبت نوع مقایسه جدید",
+        "operationId": "CreateOperator",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOperatorCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "ویرایش نوع مقایسه",
+        "operationId": "UpdateOperator",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOperatorCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Operator/{Guid}": {
+      "get": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "واکشی نوع مقایسه با کلید",
+        "operationId": "GetOperatorById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperatorFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Operator"
+        ],
+        "description": "حذف نوع مقایسه",
+        "operationId": "DeleteOperator",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportCategory/FindAll": {
+      "get": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "نمایش کامل لیست دسته بندی گزارش ها",
+        "operationId": "ReportCategoryFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportCategoryFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportCategory/BindPaging": {
+      "post": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست دسته بندی گزارش ها",
+        "operationId": "GetReportCategoryWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCategoryWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfReportCategoryWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportCategory": {
+      "post": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "ثبت دسته بندی گزارش جدید",
+        "operationId": "CreateReportCategory",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportCategoryCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "ویرایش دسته بندی گزارش",
+        "operationId": "UpdateReportCategory",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReportCategoryCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportCategory/{Guid}": {
+      "get": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "واکشی دسته بندی گزارش با کلید",
+        "operationId": "GetReportCategoryById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportCategoryFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ReportCategory"
+        ],
+        "description": "حذف دسته بندی گزارش",
+        "operationId": "DeleteReportCategory",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Report/FindAll": {
+      "get": {
+        "tags": [
+          "Report"
+        ],
+        "description": "نمایش کامل لیست گزارش ها",
+        "operationId": "ReportFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Report/BindPaging": {
+      "post": {
+        "tags": [
+          "Report"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست گزارش ها",
+        "operationId": "GetReportWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfReportWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Report": {
+      "post": {
+        "tags": [
+          "Report"
+        ],
+        "description": "ثبت گزارش جدید",
+        "operationId": "CreateReport",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Report"
+        ],
+        "description": "ویرایش گزارش",
+        "operationId": "UpdateReport",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReportCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Report/CreateFromDesigner": {
+      "post": {
+        "tags": [
+          "Report"
+        ],
+        "description": "ثبت گزارش جدید با دیزاینر",
+        "operationId": "CreateFromDesigner",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportCreateFromDesignerCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Report/{Guid}": {
+      "get": {
+        "tags": [
+          "Report"
+        ],
+        "description": "واکشی گزارش با کلید",
+        "operationId": "GetReportById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Report"
+        ],
+        "description": "حذف گزارش",
+        "operationId": "DeleteReport",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Report/GetTableConfig/{reportId}": {
+      "get": {
+        "tags": [
+          "Report"
+        ],
+        "description": "دریافت کانفیگ جدول گززارش",
+        "operationId": "GetTableConfig",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableConfig"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Report/GetQuery/{Guid}": {
+      "get": {
+        "tags": [
+          "Report"
+        ],
+        "description": "دریافت کوری گزارش",
+        "operationId": "GetQuery",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportGetQueryDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Report/GetQueryResult/{reportId}": {
+      "post": {
+        "tags": [
+          "Report"
+        ],
+        "description": "واکشی اطلاعات گزارش",
+        "operationId": "GetQueryResult",
+        "parameters": [
+          {
+            "name": "reportId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "requestBody": {
+          "x-name": "rgrq",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportGetResultQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 2
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfObject"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportField/FindAll": {
+      "get": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "نمایش کامل لیست فیلد های گزارش ها",
+        "operationId": "ReportFieldFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportFieldFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportField/GetByTable": {
+      "get": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "نمایش کامل لیست فیلد های گزارش بر اساس جدول",
+        "operationId": "GetByTable",
+        "parameters": [
+          {
+            "name": "ReportGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          },
+          {
+            "name": "ReportTableGUID",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "guid",
+              "nullable": true
+            },
+            "x-position": 2
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportFieldGetByTableDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportField/BindPaging": {
+      "post": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست فیلد های گزارش ها",
+        "operationId": "GetReportFieldWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFieldWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfReportFieldWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportField": {
+      "post": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "ثبت فیلد های گزارش جدید",
+        "operationId": "CreateReportField",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportFieldCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "ویرایش فیلد های گزارش",
+        "operationId": "UpdateReportField",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReportFieldCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportField/UpdateIsActive": {
+      "put": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "ویرایش وضعیت نمایش  فیلد  گزارش",
+        "operationId": "UpdateIsActive",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFieldUpdateIsActiveCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportField/UpdateAllIsActive": {
+      "put": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "ویرایش وضعیت نمایش  کل فیلد های  گزارش",
+        "operationId": "UpdateAllIsActive",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportFieldUpdateAllIsActiveCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportField/{Guid}": {
+      "get": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "واکشی فیلد های گزارش با کلید",
+        "operationId": "GetReportFieldById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportFieldFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ReportField"
+        ],
+        "description": "حذف فیلد های گزارش",
+        "operationId": "DeleteReportField",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/FindAll": {
+      "get": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "نمایش کامل لیست جدول استفاده شده در گزارش ها",
+        "operationId": "ReportTableFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportTableFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/ReportTableFindByReport": {
+      "get": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "نمایش کامل لیست جدول استفاده شده در گزارش ها بر اساس کد گزارش",
+        "operationId": "ReportTableFindByReport",
+        "parameters": [
+          {
+            "name": "ReportGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ReportTableFindByReportDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/BindPaging": {
+      "post": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست جدول استفاده شده در گزارش ها",
+        "operationId": "GetReportTableWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTableWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfReportTableWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportTable": {
+      "post": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "ثبت جدول استفاده شده در گزارش جدید",
+        "operationId": "CreateReportTable",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateReportTableCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "ویرایش جدول استفاده شده در گزارش",
+        "operationId": "UpdateReportTable",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateReportTableCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/ReportTableInsertRelations": {
+      "post": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "ثبت خودکار روابط",
+        "operationId": "ReportTableInsertRelations",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTableInsertRelationsCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/UpdateParentTableAlias": {
+      "put": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "ویرایش عنوان جدول استفاده شده در کوری گزارش",
+        "operationId": "UpdateParentTableAlias",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportTableUpdateParentTableAliasCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/ReportTable/{Guid}": {
+      "get": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "واکشی جدول استفاده شده در گزارش با کلید",
+        "operationId": "GetReportTableById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportTableFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "ReportTable"
+        ],
+        "description": "حذف جدول استفاده شده در گزارش",
+        "operationId": "DeleteReportTable",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/SqlDatabase/FindAll": {
+      "get": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "نمایش کامل لیست دیتابیس ها",
+        "operationId": "SqlDatabaseFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SqlDatabaseFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/SqlDatabase/Cmb": {
+      "get": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "لیست انتخابی دیتابیس ها",
+        "operationId": "SqlDatabaseCmb",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SqlDatabaseCmbDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/SqlDatabase/BindPaging": {
+      "post": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست دیتابیس ها",
+        "operationId": "GetSqlDatabaseWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SqlDatabaseWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfSqlDatabaseWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/SqlDatabase": {
+      "post": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "ثبت دیتابیس جدید",
+        "operationId": "CreateSqlDatabase",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSqlDatabaseCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "ویرایش دیتابیس",
+        "operationId": "UpdateSqlDatabase",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSqlDatabaseCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/SqlDatabase/{Guid}": {
+      "get": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "واکشی دیتابیس با کلید",
+        "operationId": "GetSqlDatabaseById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SqlDatabaseFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "SqlDatabase"
+        ],
+        "description": "حذف دیتابیس",
+        "operationId": "DeleteSqlDatabase",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Table/FindAll/{SqlDatabaseGUID}": {
+      "get": {
+        "tags": [
+          "Table"
+        ],
+        "description": "نمایش کامل لیست جدول ها",
+        "operationId": "TableFindAll",
+        "parameters": [
+          {
+            "name": "SqlDatabaseGUID",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Table/Cmb": {
+      "get": {
+        "tags": [
+          "Table"
+        ],
+        "description": "لیست انتخابی جدول ها",
+        "operationId": "TableCmb",
+        "parameters": [
+          {
+            "name": "SqlDatabaseGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableCmbDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Table/BindPaging": {
+      "post": {
+        "tags": [
+          "Table"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست جدول ها",
+        "operationId": "GetTableWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfTableWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/Table": {
+      "post": {
+        "tags": [
+          "Table"
+        ],
+        "description": "ثبت جدول جدید",
+        "operationId": "CreateTable",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTableCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Table"
+        ],
+        "description": "ویرایش جدول",
+        "operationId": "UpdateTable",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTableCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/Table/{Guid}": {
+      "get": {
+        "tags": [
+          "Table"
+        ],
+        "description": "واکشی جدول با کلید",
+        "operationId": "GetTableById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Table"
+        ],
+        "description": "حذف جدول",
+        "operationId": "DeleteTable",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/TableRelation/FindAll": {
+      "get": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "نمایش کامل لیست جدول ها",
+        "operationId": "TableRelationFindAll",
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableRelationFindAllDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/TableRelation/TableRelationGetRelations": {
+      "get": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "دریافت مسیر های ممکن",
+        "operationId": "TableRelationGetRelations",
+        "parameters": [
+          {
+            "name": "ReportGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          },
+          {
+            "name": "TargetTableGUID",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 2
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TableRelationGetRelationsDTO"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/TableRelation/BindPaging": {
+      "post": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "نمایش صفحه بندی شده ی لیست جدول ها",
+        "operationId": "GetTableRelationWithPagination",
+        "requestBody": {
+          "x-name": "query",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableRelationWithPaginationQuery"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedListOfTableRelationWithPaginationDTO"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/Report/TableRelation": {
+      "post": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "ثبت جدول جدید",
+        "operationId": "CreateTableRelation",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTableRelationCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "string",
+                  "format": "guid"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "ویرایش جدول",
+        "operationId": "UpdateTableRelation",
+        "requestBody": {
+          "x-name": "command",
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateTableRelationCommand"
+              }
+            }
+          },
+          "required": true,
+          "x-position": 1
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "400": {
+            "description": ""
+          }
+        }
+      }
+    },
+    "/Report/TableRelation/{Guid}": {
+      "get": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "واکشی جدول با کلید",
+        "operationId": "GetTableRelationById",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableRelationFindByIdDTO"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "TableRelation"
+        ],
+        "description": "حذف جدول",
+        "operationId": "DeleteTableRelation",
+        "parameters": [
+          {
+            "name": "Guid",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "guid"
+            },
+            "x-position": 1
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": ""
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ConditionGroupFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "pConditionGroupGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گروه پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ConditionGroupFindByReportDTO": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/TreeNodeOfConditionGroupFindByReportDataAndConditionGroupFindByReportDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "TreeNodeOfConditionGroupFindByReportDataAndConditionGroupFindByReportDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "label": {
+            "type": "string"
+          },
+          "data": {
+            "nullable": true,
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConditionGroupFindByReportData"
+              }
+            ]
+          },
+          "children": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConditionGroupFindByReportDTO"
+            }
+          },
+          "leaf": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "expanded": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "selectable": {
+            "type": "boolean",
+            "nullable": true
+          },
+          "key": {
+            "type": "string",
+            "format": "guid"
+          }
+        }
+      },
+      "ConditionGroupFindByReportData": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "targetFieldName": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "فیلد جهت مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isGroup": {
+            "type": "boolean",
+            "PropName": "رکورد از نوع گروه شرط می باشد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "operatorName": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "نوع مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "targetValue": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "مقدار جهت مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfConditionGroupWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConditionGroupWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConditionGroupWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "pConditionGroupGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گروه پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ConditionGroupWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfConditionGroupAndConditionGroupWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfConditionGroupAndConditionGroupWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "Filter": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "filterBy": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "operatorType": {
+            "type": "string"
+          }
+        }
+      },
+      "CreateConditionGroupCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "pConditionGroupGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گروه پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "targetFieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "فیلد جهت مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isGroup": {
+            "type": "boolean",
+            "PropName": "رکورد از نوع گروه شرط می باشد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "operatorGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "نوع مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "targetValue": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "مقدار جهت مقایسه",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateConditionGroupCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ConditionGroupFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "pConditionGroupGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گروه پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "conditionCombinationType": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "نوع ترکیب شرط",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "FieldFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldType": {
+            "type": "string",
+            "PropName": "نوع فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "FieldCmbDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfFieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FieldWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "FieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tableName": {
+            "type": "string",
+            "PropName": "جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldType": {
+            "type": "string",
+            "PropName": "نوع فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "FieldWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfFieldAndFieldWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tableGUID": {
+                "type": "string",
+                "format": "guid"
+              }
+            }
+          }
+        ]
+      },
+      "PageFilterOfFieldAndFieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateFieldCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldType": {
+            "type": "string",
+            "PropName": "نوع فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateFieldCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldType": {
+            "type": "string",
+            "PropName": "نوع فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "FieldFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "tableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldType": {
+            "type": "string",
+            "PropName": "نوع فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "OperatorFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gkey": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "کد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfOperatorWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OperatorWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "OperatorWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gkey": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "کد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "OperatorWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfOperatorAndOperatorWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfOperatorAndOperatorWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateOperatorCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gkey": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "کد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateOperatorCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gkey": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "کد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "OperatorFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gkey": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "کد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportCategoryFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentGuid": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "دسته بندی والد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "PropName": "ترتیب",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfReportCategoryWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportCategoryWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportCategoryWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentGuid": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "دسته بندی والد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "PropName": "ترتیب",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportCategoryWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfReportCategoryAndReportCategoryWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfReportCategoryAndReportCategoryWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateReportCategoryCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentGuid": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "دسته بندی والد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "PropName": "ترتیب",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateReportCategoryCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentGuid": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "دسته بندی والد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "PropName": "ترتیب",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportCategoryFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentGuid": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "دسته بندی والد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "sortOrder": {
+            "type": "integer",
+            "format": "int32",
+            "nullable": true,
+            "PropName": "ترتیب",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfReportWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfReportAndReportWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfReportAndReportWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateReportCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportCreateFromDesignerCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "کد گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateReportCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "PropName": "Name",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "persianName": {
+            "type": "string",
+            "PropName": "PersianName",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "filterTypeBy": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "FilterTypeBy",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportGetQueryDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string",
+            "PropName": "کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfObject": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {}
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportGetResultQuery": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGuid": {
+            "type": "string",
+            "format": "guid"
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "ReportFieldFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFieldGetByTableDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldEnName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldFaName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfReportFieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportFieldWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportFieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFieldWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfReportFieldAndReportFieldWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfReportFieldAndReportFieldWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateReportFieldCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateReportFieldCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFieldUpdateIsActiveCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFieldUpdateAllIsActiveCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportFieldFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "fieldGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "فیلد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "gorder": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "ترتیب نمایش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "نمایش در گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول فرزند در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "Level",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "tableRelationGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableFindByReportDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "کد جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableEnName": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableFaName": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "عنوان فارسی جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "isActive": {
+            "type": "boolean",
+            "PropName": "تمامی فیلد ها فعال می باشد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfReportTableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTableWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ReportTableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول فرزند در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "Level",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "tableRelationGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfReportTableAndReportTableWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfReportTableAndReportTableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateReportTableCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول فرزند در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "Level",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "tableRelationGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableInsertRelationsCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "hash": {
+            "type": "string",
+            "PropName": "کد مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کد گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "targetTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کد جدول",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateReportTableCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول فرزند در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "Level",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "tableRelationGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableUpdateParentTableAliasCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTableFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reportGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentColumnName": {
+            "type": "string",
+            "PropName": "ستون در جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول فرزند در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableAlias": {
+            "type": "string",
+            "PropName": "نام جدول پدر در کوری",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "Level",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "tableRelationGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "گزارش",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "childTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول فرزند",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "parentTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "nullable": true,
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "SqlDatabaseFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "faName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "SqlDatabaseCmbDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfSqlDatabaseWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SqlDatabaseWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SqlDatabaseWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "faName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "SqlDatabaseWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfSqlDatabaseAndSqlDatabaseWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfSqlDatabaseAndSqlDatabaseWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateSqlDatabaseCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "faName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateSqlDatabaseCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "faName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "SqlDatabaseFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "faName": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sqlDatabaseGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دیتا بیس",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "keyName": {
+            "type": "string",
+            "PropName": "عنوان کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "schema": {
+            "type": "string",
+            "PropName": "اسکیما",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableCmbDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "PropName": "عنوان",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "PaginatedListOfTableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sqlDatabaseFaName": {
+            "type": "string",
+            "PropName": "دیتا بیس",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "keyName": {
+            "type": "string",
+            "PropName": "عنوان کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "schema": {
+            "type": "string",
+            "PropName": "اسکیما",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "category": {
+            "type": "string",
+            "nullable": true,
+            "PropName": "دسته بندی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfTableAndTableWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sqlDatabaseGUID": {
+                "type": "string",
+                "format": "guid"
+              }
+            }
+          }
+        ]
+      },
+      "PageFilterOfTableAndTableWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateTableCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sqlDatabaseGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دیتا بیس",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "keyName": {
+            "type": "string",
+            "PropName": "عنوان کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "schema": {
+            "type": "string",
+            "PropName": "اسکیما",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "categoryGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دسته بندی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateTableCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sqlDatabaseGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دیتا بیس",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "keyName": {
+            "type": "string",
+            "PropName": "عنوان کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "schema": {
+            "type": "string",
+            "PropName": "اسکیما",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "categoryGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دسته بندی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sqlDatabaseGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دیتا بیس",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "name": {
+            "type": "string",
+            "PropName": "عنوان فارسی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "enName": {
+            "type": "string",
+            "PropName": "عنوان اصلی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "keyName": {
+            "type": "string",
+            "PropName": "عنوان کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "schema": {
+            "type": "string",
+            "PropName": "اسکیما",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "categoryGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "دسته بندی",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableRelationFindAllDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "srcTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "srcKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مقصد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableRelationGetRelationsDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "hash": {
+            "type": "string",
+            "PropName": "کد مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "path": {
+            "type": "string",
+            "PropName": "توضیحات مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "level": {
+            "type": "integer",
+            "format": "int32",
+            "PropName": "تعداد مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "start": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کد شروع مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "reportTables": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReportTable"
+            },
+            "PropName": "کد شروع مسیر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "ReportTable": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "reportGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "childColumnName": {
+                "type": "string"
+              },
+              "parentColumnName": {
+                "type": "string"
+              },
+              "childTableAlias": {
+                "type": "string"
+              },
+              "parentTableAlias": {
+                "type": "string"
+              },
+              "level": {
+                "type": "integer",
+                "format": "int32"
+              },
+              "tableRelationGUID": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "childTableGUID": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "parentTableGUID": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "pathIdentifier": {
+                "type": "integer",
+                "format": "int32",
+                "nullable": true
+              },
+              "childTable": {
+                "$ref": "#/components/schemas/Table"
+              },
+              "report": {
+                "$ref": "#/components/schemas/Report"
+              },
+              "parentTable": {
+                "$ref": "#/components/schemas/Table"
+              },
+              "tableRelation": {
+                "$ref": "#/components/schemas/TableRelation"
+              }
+            }
+          }
+        ],
+        "ClassName": "جدول استفاده شده در گزارش"
+      },
+      "Table": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuditedEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "sqlDatabaseGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enName": {
+                "type": "string"
+              },
+              "keyName": {
+                "type": "string"
+              },
+              "schema": {
+                "type": "string"
+              },
+              "categoryGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "category": {
+                "nullable": true,
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ReportCategory"
+                  }
+                ]
+              },
+              "sqlDatabase": {
+                "$ref": "#/components/schemas/SqlDatabase"
+              },
+              "fields": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Field"
+                }
+              },
+              "sourceRelations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TableRelation"
+                }
+              },
+              "destinationRelations": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TableRelation"
+                }
+              },
+              "reports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Report"
+                }
+              }
+            }
+          }
+        ],
+        "ClassName": "جدول"
+      },
+      "ReportCategory": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PrivateAuditedEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "parentGuid": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "title": {
+                "type": "string"
+              },
+              "sortOrder": {
+                "type": "integer",
+                "format": "int32",
+                "nullable": true
+              },
+              "inverseParent": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReportCategory"
+                }
+              },
+              "parent": {
+                "$ref": "#/components/schemas/ReportCategory"
+              },
+              "tables": {
+                "type": "array",
+                "nullable": true,
+                "items": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          }
+        ],
+        "ClassName": "دسته بندی گزارش"
+      },
+      "PrivateAuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PrivateModificationAuditedEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "deleted": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "deletedBy": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "deletedByIP": {
+                "type": "string",
+                "nullable": true
+              },
+              "isDelete": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
+      "PrivateModificationAuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PrivateCreateAuditedEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "lastModified": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastModifiedBy": {
+                "type": "string",
+                "format": "guid"
+              },
+              "lastModifiedByIP": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "PrivateCreateAuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PrivateBaseEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "createdBy": {
+                "type": "string",
+                "format": "guid"
+              },
+              "createdByIP": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "PrivateBaseEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "orglocationGUID": {
+                "type": "string",
+                "format": "guid"
+              }
+            }
+          }
+        ]
+      },
+      "BaseEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseEvent"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "guid": {
+                "type": "string",
+                "format": "guid"
+              },
+              "created": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        ]
+      },
+      "BaseEvent": {
+        "type": "object",
+        "x-abstract": true,
+        "additionalProperties": false
+      },
+      "SqlDatabase": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuditedEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "faName": {
+                "type": "string"
+              },
+              "enName": {
+                "type": "string"
+              },
+              "tables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Table"
+                }
+              }
+            }
+          }
+        ],
+        "ClassName": "دیتابیس"
+      },
+      "AuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ModificationAuditedEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "deleted": {
+                "type": "string",
+                "format": "date-time",
+                "nullable": true
+              },
+              "deletedBy": {
+                "type": "string",
+                "format": "guid",
+                "nullable": true
+              },
+              "deletedByIP": {
+                "type": "string",
+                "nullable": true
+              },
+              "isDelete": {
+                "type": "boolean"
+              }
+            }
+          }
+        ]
+      },
+      "ModificationAuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/CreateAuditedEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "lastModified": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "lastModifiedBy": {
+                "type": "string",
+                "format": "guid"
+              },
+              "lastModifiedByIP": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "CreateAuditedEntity": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseEntity"
+          },
+          {
+            "type": "object",
+            "x-abstract": true,
+            "additionalProperties": false,
+            "properties": {
+              "createdBy": {
+                "type": "string",
+                "format": "guid"
+              },
+              "createdByIP": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "Field": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuditedEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "tableGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "name": {
+                "type": "string"
+              },
+              "enName": {
+                "type": "string"
+              },
+              "fieldType": {
+                "type": "string"
+              },
+              "table": {
+                "$ref": "#/components/schemas/Table"
+              }
+            }
+          }
+        ],
+        "ClassName": "فیلد"
+      },
+      "TableRelation": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AuditedEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "srcTableGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "destTableGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "srcKey": {
+                "type": "string"
+              },
+              "destKey": {
+                "type": "string"
+              },
+              "srcTable": {
+                "$ref": "#/components/schemas/Table"
+              },
+              "destTable": {
+                "$ref": "#/components/schemas/Table"
+              }
+            }
+          }
+        ],
+        "ClassName": "جدول"
+      },
+      "Report": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/BaseEntity"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "targetTableGUID": {
+                "type": "string",
+                "format": "guid"
+              },
+              "reportTables": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ReportTable"
+                }
+              },
+              "targetTable": {
+                "$ref": "#/components/schemas/Table"
+              }
+            }
+          }
+        ],
+        "ClassName": "گزارش"
+      },
+      "PaginatedListOfTableRelationWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TableRelationWithPaginationDTO"
+            }
+          },
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalPages": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "totalCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "hasPreviousPage": {
+            "type": "boolean"
+          },
+          "hasNextPage": {
+            "type": "boolean"
+          }
+        }
+      },
+      "TableRelationWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "srcTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "srcKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مقصد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableRelationWithPaginationQuery": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/PageFilterOfTableRelationAndTableRelationWithPaginationDTO"
+          },
+          {
+            "type": "object",
+            "additionalProperties": false
+          }
+        ]
+      },
+      "PageFilterOfTableRelationAndTableRelationWithPaginationDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "pageNumber": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "pageSize": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "sortBy": {
+            "type": "string"
+          },
+          "isDescending": {
+            "type": "boolean"
+          },
+          "filters": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Filter"
+            }
+          }
+        }
+      },
+      "CreateTableRelationCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "srcTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "srcKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مقصد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "UpdateTableRelationCommand": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "srcTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "srcKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مقصد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      },
+      "TableRelationFindByIdDTO": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "srcTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destTableGUID": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "جدول پدر",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "srcKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مبدا",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "destKey": {
+            "type": "string",
+            "PropName": "عنوان ستون مقصد",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          },
+          "guid": {
+            "type": "string",
+            "format": "guid",
+            "PropName": "کلید",
+            "MaxLenght": 256,
+            "MinLenght": 0,
+            "MaxNumber": 9223372036854775807,
+            "MinNumber": 0
+          }
+        }
+      }
+    },
+    "securitySchemes": {
+      "JWT": {
+        "type": "apiKey",
+        "description": "Type into the textbox: Bearer {your JWT token}.",
+        "name": "Authorization",
+        "in": "header"
+      }
+    }
+  },
+  "security": [
+    {
+      "JWT": []
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+namespace Application.Core.ReportField_core.Queries;
+
+public record ReportFieldGetByTableQuery(Guid ReportGUID, Guid? ReportTableGUID)
+    : IRequest<List<ReportFieldGetByTableDTO>>
+{
+}
+
+public record ReportFieldGetByTableDTO : IMapFrom<ReportField>
+{
+    [PropConfig("فیلد")] public Guid FieldGUID { get; init; }
+    [PropConfig("عنوان اصلی")] public string FieldEnName { get; init; }
+    [PropConfig("عنوان فارسی")] public string FieldFaName { get; init; }
+    [PropConfig("ترتیب نمایش")] public int Gorder { get; init; }
+
+    [PropConfig("نمایش در گزارش")] public bool IsActive { get; init; }
+
+    [PropConfig("کلید")] public Guid GUID { get; init; }
+
+
+    public void Mapping(Profile profile)
+    {
+        profile.CreateMap<ReportField, ReportFieldGetByTableDTO>()
+            .ForMember(dest => dest.FieldFaName, opt => opt.MapFrom(src => src.Field.Name))
+            .ForMember(dest => dest.FieldEnName, opt => opt.MapFrom(src => src.Field.EnName));
+    }
+}
+
+public class
+    ReportFieldGetByTableQueryHandler : IRequestHandler<ReportFieldGetByTableQuery,
+    List<ReportFieldGetByTableDTO>>
+{
+    private ReportFieldService ReportFieldService;
+    private DapperRepository DapperRepository;
+
+    public ReportFieldGetByTableQueryHandler(ReportFieldService reportFieldService, DapperRepository dapperRepository)
+    {
+        ReportFieldService = reportFieldService;
+        DapperRepository = dapperRepository;
+    }
+
+    public async Task<List<ReportFieldGetByTableDTO>> Handle(ReportFieldGetByTableQuery request,
+        CancellationToken cancellationToken)
+    {
+        
+     
+        
+        return await ReportFieldService.Table.AsNoTracking().Where(a =>
+                a.ReportGUID == request.ReportGUID && (request.ReportTableGUID.HasValue == false||request.ReportTableGUID==Guid.Empty ||
+                                                       a.ReportTableGUID == request.ReportTableGUID))
+            .ProjectTo<ReportFieldGetByTableDTO>(ReportFieldService.mapper.ConfigurationProvider).ToListAsync();
+    }
+}

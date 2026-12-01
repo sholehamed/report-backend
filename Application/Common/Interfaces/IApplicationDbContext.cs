@@ -1,0 +1,18 @@
+
+namespace Application.Common.Interfaces;
+public interface IApplicationDbContext
+{
+    public DbSet<ConditionGroup> ConditionGroup { get; set; }
+    public DbSet<Field> Field { get; set; }
+    public DbSet<Operator> Operator { get; set; }
+    public DbSet<Report> Report { get; set; }
+    public DbSet<ReportField> ReportField { get; set; }
+    public DbSet<ReportTable> ReportTable { get; set; }
+    public DbSet<SqlDatabase> SqlDatabase { get; set; }
+    public DbSet<Table> Table { get; set; }
+    public DbSet<TableRelation> TableRelation { get; set; }
+
+
+    Task<int> SaveChangesAsync(CancellationToken cancellationToken);
+}
+
