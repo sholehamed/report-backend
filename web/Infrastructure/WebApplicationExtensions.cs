@@ -9,7 +9,7 @@ public static class WebApplicationExtensions
         var groupName = group.GetType().Name;
 
         return app
-            .MapGroup($"/Identity/{groupName}")
+            .MapGroup($"/Report/{groupName}")
             .WithGroupName(groupName)
             .WithTags(groupName);
     }
