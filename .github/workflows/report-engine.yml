@@ -1,7 +1,7 @@
 name: Report engine baseline
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'rpt-01/report-engine-baseline']
   workflow_dispatch:
 permissions:
   contents: read
