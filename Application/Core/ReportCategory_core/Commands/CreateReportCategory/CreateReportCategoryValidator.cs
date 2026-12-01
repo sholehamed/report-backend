@@ -7,8 +7,8 @@ public class CreateReportCategoryValidator : AbstractValidator<CreateReportCateg
     public CreateReportCategoryValidator()
     {
        RuleFor(v => v.ParentGuid);
-       RuleFor(v => v.Title).MaximumLength(256).WithMessage(ValidatorMassege.GetMaxLengthErrorMessage("عنوان",256)).NotNull().WithMessage(ValidatorMassege.GetNotEmptyErrorMessage("عنوان"));
-       RuleFor(v => v.SortOrder);
+       RuleFor(v => v.Title).NotEmpty().MaximumLength(100).WithMessage("عنوان دسته بندی الزامی و حداکثر ۱۰۰ کاراکتر است.");
+       RuleFor(v => v.SortOrder).GreaterThanOrEqualTo(0).When(v=>v.SortOrder.HasValue);
 
     }
 }

@@ -34,11 +34,13 @@ public class UpdateReportCategoryCommandHandler : IRequestHandler<UpdateReportCa
     public async Task Handle(UpdateReportCategoryCommand request, CancellationToken cancellationToken)
     {
         ReportCategory? OldEntity = await ReportCategoryService.Table
-            .FindAsync(request.GUID, cancellationToken);
+            .FirstOrDefaultAsync(x=>x.GUID==request.GUID && !x.IsDelete,cancellationToken);
 
         Guard.Against.NotFound(request.GUID, OldEntity);
         
+        await Application.Core.ReportCategory_core.Commands.CategoryHierarchy.ValidateAsync(ReportCategoryService.db,request.GUID,request.ParentGuid,cancellationToken);
         ReportCategoryService.mapper.Map(request, OldEntity);
+        OldEntity.Title = OldEntity.Title.Trim();
         
         await ReportCategoryService.SaveChangesAsync(cancellationToken);
     }
