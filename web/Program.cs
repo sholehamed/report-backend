@@ -21,7 +21,9 @@ builder.AddWebServices();
 builder.Services.AddAuthentication()
    ;
 var app = builder.Build();
+app.UseRouting();
 app.UseCors("AllowSpecificOrigins");
+app.UseExceptionHandler(_ => { });
 // Configure the HTTP request pipeline.
 
 

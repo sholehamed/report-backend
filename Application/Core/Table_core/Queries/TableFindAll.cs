@@ -2,7 +2,7 @@
 
 namespace Application.Core.Table_core.Queries;
 
-public record TableFindAllQuery(Guid SqlDatabaseGUID) : IRequest<List<TableFindAllDTO>>
+public record TableFindAllQuery(Guid SqlDatabaseGUID, bool ForDesigner = false) : IRequest<List<TableFindAllDTO>>
 {
 
 }
@@ -44,16 +44,20 @@ public class
     List<TableFindAllDTO>>
 {
     private TableService TableService;
-    public TableFindAllQueryHandler(TableService TableService)
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
+    public TableFindAllQueryHandler(TableService TableService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.TableService = TableService;
+        this.policy = policy;
     }
 
     public async Task<List<TableFindAllDTO>> Handle(TableFindAllQuery request,
         CancellationToken cancellationToken)
     {
         
-        return await TableService.Table.AsNoTracking().Where(x=>x.SqlDatabaseGUID== request.SqlDatabaseGUID)
+        var sources = TableService.Table.AsNoTracking().Where(x=>x.SqlDatabaseGUID==request.SqlDatabaseGUID);
+        if(request.ForDesigner){var allowed=policy.AllowedFields(policy.Role);sources=sources.Where(t=>allowed.Any(f=>f.TableGUID==t.GUID));}
+        return await sources
             .ProjectTo<TableFindAllDTO>(TableService.mapper.ConfigurationProvider).ToListAsync();
     }
 }

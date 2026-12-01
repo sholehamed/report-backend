@@ -23,16 +23,19 @@ public class
 {
     private ReportService ReportService;
     private readonly SqlSourceMetadata metadata;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata)
+    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.ReportService = ReportService;
         this.metadata = metadata;
+        this.policy = policy;
     }
 
     public async Task<ReportGetQueryDTO> Handle(ReportGetQueryQuery request,
         CancellationToken cancellationToken)
     {
+        await policy.ValidateReport(request.GUID,cancellationToken);
         ReportGetQueryDTO ReportGetQueryDTO = new ReportGetQueryDTO();
         List<ReportTable> reportTables = await ReportService.db.ReportTable
             .Include(a => a.ChildTable).ThenInclude(table => table.SqlDatabase)
@@ -129,7 +132,7 @@ public class
             .Include(a => a.TargetField).ThenInclude(a => a.ReportTable)
             .Include(a => a.TargetField).ThenInclude(a => a.Field)
             .Include(a => a.Operator)
-            .Where(a => a.PConditionGroupGUID == ConditionGroup.GUID).OrderBy(a => a.IsGroup).ToList();
+            .Where(a => a.PConditionGroupGUID == ConditionGroup.GUID && a.ReportGUID == ConditionGroup.ReportGUID).OrderBy(a => a.IsGroup).ToList();
 
         if (_conditionGroups.Any() == false)
         {

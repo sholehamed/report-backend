@@ -26,14 +26,23 @@ public record CreateConditionGroupCommand : IRequest<Guid>, IMapFrom<ConditionGr
 public class CreateConditionGroupCommandHandler : IRequestHandler<CreateConditionGroupCommand, Guid>
 {
     private ConditionGroupService ConditionGroupService;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public CreateConditionGroupCommandHandler(ConditionGroupService ConditionGroupService)
+    public CreateConditionGroupCommandHandler(ConditionGroupService ConditionGroupService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.ConditionGroupService = ConditionGroupService;
+        this.policy = policy;
     }
 
     public async Task<Guid> Handle(CreateConditionGroupCommand request, CancellationToken cancellationToken)
     {
+        if (request.PConditionGroupGUID is Guid parent && !await ConditionGroupService.Table.AnyAsync(c=>c.GUID==parent && c.ReportGUID==request.ReportGUID && c.IsGroup,cancellationToken))
+            throw new Application.Common.Exceptions.ServiceExeption("گروه والد معتبر نیست.");
+        if (!request.IsGroup)
+        {
+            if (request.TargetFieldGUID is not Guid field) throw new Application.Common.Exceptions.ServiceExeption("فیلد شرط الزامی است.");
+            await policy.RequireReportField(request.ReportGUID,field,cancellationToken);
+        }
         ConditionGroup entity = ConditionGroupService.mapper.Map<ConditionGroup>(request);
 
         entity.ConditionCombinationType = 1;

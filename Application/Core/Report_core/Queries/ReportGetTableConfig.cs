@@ -22,15 +22,18 @@ public class
     ReportGetTableConfigHandler : IRequestHandler<ReportGetTableConfigQuery,ICollection< TableConfig>>
 {
     private readonly DapperRepository dapper;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportGetTableConfigHandler(DapperRepository dapper)
+    public ReportGetTableConfigHandler(DapperRepository dapper, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.dapper = dapper;
+        this.policy = policy;
     }
 
     public async Task<ICollection<TableConfig>> Handle(ReportGetTableConfigQuery request,
         CancellationToken cancellationToken)
     {
+        await policy.ValidateReport(request.reportId,cancellationToken);
         string cmd = "GetTableConfig";
         List<DapperParam> dapperParams = new List<DapperParam>();
         dapperParams.Add(new DapperParam("@reportId", request.reportId));

@@ -17,6 +17,8 @@ public static class DependencyInjection
         
         builder.Services.AddScoped<AuthService, AuthService>();
         builder.Services.AddScoped<Application.Core.Permission_core.PermissionScopeReader>();
+        builder.Services.AddScoped<Application.Core.Permission_core.CurrentReportRole>();
+        builder.Services.AddScoped<Application.Core.Permission_core.ReportFieldPolicy>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.SqlSourceMetadata>();
 
         builder.Services.AddRepositories(Assembly.GetExecutingAssembly());

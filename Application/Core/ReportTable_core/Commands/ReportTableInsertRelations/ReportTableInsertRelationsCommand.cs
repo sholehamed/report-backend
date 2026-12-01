@@ -21,16 +21,19 @@ public class ReportTableInsertRelationsCommandHandler : IRequestHandler<ReportTa
     private ReportTableService ReportTableService;
 
     private ReportFieldService ReportFieldService;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportTableInsertRelationsCommandHandler(TableRelationService tableRelationService, ReportTableService reportTableService, ReportFieldService reportFieldService)
+    public ReportTableInsertRelationsCommandHandler(TableRelationService tableRelationService, ReportTableService reportTableService, ReportFieldService reportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         TableRelationService = tableRelationService;
         ReportTableService = reportTableService;
         ReportFieldService = reportFieldService;
+        this.policy = policy;
     }
 
     public async Task<Guid> Handle(ReportTableInsertRelationsCommand request, CancellationToken cancellationToken)
     {
+        await policy.RequireSource(request.TargetTableGUID,cancellationToken);
         List<TableRelationGetRelationsDTO> relationDatas =
             await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID);
 
