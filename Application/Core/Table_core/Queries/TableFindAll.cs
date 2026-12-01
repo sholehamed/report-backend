@@ -13,6 +13,9 @@ public record TableFindAllDTO : IMapFrom<Table>
     [PropConfig("دیتا بیس")]
     public Guid SqlDatabaseGUID { get; init; }
 
+    [PropConfig("گروه جدول")]
+    public Guid CategoryGUID { get; init; }
+
     [PropConfig("عنوان فارسی")]
     public string Name { get; init; }
 
