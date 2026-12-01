@@ -15,14 +15,18 @@ public class Table : EndpointGroupBase
     {
         app.MapGroup(this)
  //.RequireAuthorization()
-            .MapGet(TableFindAll, "FindAll/{SqlDatabaseGUID}").MapGet(TableCmb, "Cmb")
+            .MapGet(InspectSource, "InspectSource").MapGet(TableFindAll, "FindAll/{SqlDatabaseGUID}").MapGet(TableCmb, "Cmb")
             .MapPost(GetTableWithPagination,"BindPaging")
             .MapPost(CreateTable)
             .MapPut(UpdateTable)
             .MapGet(GetTableById, "{Guid}")
             .MapDelete(DeleteTable, "{Guid}")
               ;
+        app.MapGet("/Report/Table/InspectSource", InspectSource);
     }
+
+    public async Task<Ok<Application.Core.Report_core.Queries.SqlSourceInfo>> InspectSource(ISender sender, Guid sqlDatabaseGUID, string schema, string name, CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(new InspectSourceQuery(sqlDatabaseGUID,schema,name),ct));
 [OpenApiOperation( "","   لیست انتخابی جدول ها")]
     public async Task<Ok<List<TableCmbDTO>>> TableCmb(ISender sender,[FromQuery]Guid SqlDatabaseGUID)
     {

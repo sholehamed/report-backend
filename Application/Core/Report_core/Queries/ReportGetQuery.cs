@@ -8,6 +8,8 @@ public record ReportGetQueryQuery(Guid GUID) : IRequest<ReportGetQueryDTO>;
 public record ReportGetQueryDTO : IMapFrom<Report>
 {
     [PropConfig("کوری")] public string Query { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public List<DapperParam> Parameters { get; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public bool RequiresOrgLocation { get; set; }
 
 
     public void Mapping(Profile profile)
@@ -20,20 +22,22 @@ public class
     ReportGetQueryQueryHandler : IRequestHandler<ReportGetQueryQuery, ReportGetQueryDTO>
 {
     private ReportService ReportService;
+    private readonly SqlSourceMetadata metadata;
 
-    public ReportGetQueryQueryHandler(ReportService ReportService)
+    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata)
     {
         this.ReportService = ReportService;
+        this.metadata = metadata;
     }
 
     public async Task<ReportGetQueryDTO> Handle(ReportGetQueryQuery request,
         CancellationToken cancellationToken)
     {
         ReportGetQueryDTO ReportGetQueryDTO = new ReportGetQueryDTO();
-        List<ReportTable> reportTables = ReportService.db.ReportTable
+        List<ReportTable> reportTables = await ReportService.db.ReportTable
             .Include(a => a.ChildTable).ThenInclude(table => table.SqlDatabase)
             .Include(a => a.ParentTable).ThenInclude(table => table.SqlDatabase)
-            .Where(table => table.ReportGUID == request.GUID).OrderBy(table => table.Level).ThenBy(table => table.GUID).ToList();
+            .Where(table => table.ReportGUID == request.GUID).OrderBy(table => table.Level).ThenBy(table => table.GUID).ToListAsync(cancellationToken);
 
         StringBuilder stringBuilder = new StringBuilder();
 
@@ -41,6 +45,11 @@ public class
             .FirstOrDefaultAsync(a => a.GUID == request.GUID, cancellationToken);
         if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
         string TargetTableAlias = report.TargetTable.EnName;
+        static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
+        var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
+        var sources = await metadata.ReadAsync(references,cancellationToken);
+        ReportGetQueryDTO.RequiresOrgLocation = sources.Values.Any(s => s.RequiresOrgLocation);
+        var rootPredicates = SqlSourceMetadata.Predicates(sources[Reference(report.TargetTable)],TargetTableAlias).ToList();
 
         stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
@@ -73,15 +82,18 @@ public class
                 ? TargetTableAlias : reportTable.ChildTableAlias;
             if (!knownAliases.Contains(childAlias) || !knownAliases.Add(reportTable.ParentTableAlias))
                 throw new ServiceExeption("مسیر ارتباط جداول گزارش معتبر نیست.");
+            var joinPredicates = SqlSourceMetadata.Predicates(sources[Reference(reportTable.ParentTable)],reportTable.ParentTableAlias);
             stringBuilder.AppendLine(
-                $"join {GetTableName(reportTable.ParentTable)} as {QuoteIdentifier(reportTable.ParentTableAlias)} on {QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(reportTable.ParentColumnName)}={QuoteIdentifier(childAlias)}.{QuoteIdentifier(reportTable.ChildColumnName)}");
+                $"join {GetTableName(reportTable.ParentTable)} as {QuoteIdentifier(reportTable.ParentTableAlias)} on {QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(reportTable.ParentColumnName)}={QuoteIdentifier(childAlias)}.{QuoteIdentifier(reportTable.ChildColumnName)}" + (joinPredicates.Count == 0 ? "" : " AND " + string.Join(" AND ",joinPredicates)));
         }
 
 
         if (FieldsQuery.Count == 0) throw new ServiceExeption("حداقل یک فیلد برای گزارش انتخاب کنید.");
         string fields = string.Join(",", FieldsQuery.Select(a => "\r\n" + a + "\r\n"));
 
-        stringBuilder.AppendLine(GetWhere(request.GUID));
+        var userWhere = GetWhere(request.GUID,ReportGetQueryDTO.Parameters);
+        if (!string.IsNullOrWhiteSpace(userWhere)) rootPredicates.Add(userWhere);
+        if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
         ReportGetQueryDTO.Query = stringBuilder.ToString();
 
         ReportGetQueryDTO.Query = ReportGetQueryDTO.Query.Replace("@@Fields", fields);
@@ -91,7 +103,7 @@ public class
     }
 
 
-    private string GetWhere(Guid ReportGUID)
+    private string GetWhere(Guid ReportGUID,List<DapperParam> parameters)
     {
         ConditionGroup? FirstGroup =
             ReportService.db.ConditionGroup.FirstOrDefault(a => a.ReportGUID == ReportGUID && a.Level == 1);
@@ -100,17 +112,17 @@ public class
             return "";
         }
 
-        string Query = SetConditionGroupWhere(FirstGroup);
+        string Query = SetConditionGroupWhere(FirstGroup,parameters);
 
         if (!string.IsNullOrEmpty(Query))
         {
-            return "where " + Query;
+            return Query;
         }
 
         return "";
     }
 
-    private string SetConditionGroupWhere(ConditionGroup ConditionGroup)
+    private string SetConditionGroupWhere(ConditionGroup ConditionGroup,List<DapperParam> parameters)
     {
         List<ConditionGroup> _conditionGroups = ReportService.db.ConditionGroup
             .Include(a => a.TargetField).ThenInclude(a => a.Report).ThenInclude(a => a.TargetTable)
@@ -130,7 +142,7 @@ public class
         {
             if (_conditionGroup.IsGroup)
             {
-                string _q = SetConditionGroupWhere(_conditionGroup);
+                string _q = SetConditionGroupWhere(_conditionGroup,parameters);
                 if (!string.IsNullOrWhiteSpace(_q))
                 {
                     Conditions.Add(_q);
@@ -138,7 +150,7 @@ public class
             }
             else
             {
-                Conditions.Add(GetCondition(_conditionGroup));
+                Conditions.Add(GetCondition(_conditionGroup,parameters));
             }
         }
 
@@ -154,7 +166,7 @@ public class
         }
     }
 
-    private string GetCondition(ConditionGroup conditionGroup)
+    private string GetCondition(ConditionGroup conditionGroup,List<DapperParam> parameters)
     {
         string FieldName = "";
 
@@ -169,63 +181,9 @@ public class
                         QuoteIdentifier(conditionGroup.TargetField.Field.EnName);
         }
 
-        string Operator = "";
-        string Value = conditionGroup.TargetValue;
-        switch (conditionGroup.Operator.Gkey)
-        {
-            case 1:
-            {
-                Operator = "=";
-                break;
-            }
-            case 2:
-            {
-                Operator = "<>";
-                break;
-            }
-            case 3:
-            {
-                Operator = ">";
-                break;
-            }
-            case 4:
-            {
-                Operator = "<";
-                break;
-            }
-            case 5:
-            {
-                Operator = ">=";
-                break;
-            }
-            case 6:
-            {
-                Operator = "<=";
-                break;
-            }
-            case 7:
-            {
-                Operator = "like";
-                Value="N'"+Value+"%'";
-                break;
-            }
-            case 8:
-            {
-                Operator = "like";
-                Value="N'%"+Value+"'";
-                break;
-            }
-            case 9:
-            {
-                Operator = "like";
-                Value="N'%"+Value+"%'";
-                break;
-            }
-        }
-
-        string query = $" {FieldName} {Operator} {Value} ";
-
-        return query;
+        var value = conditionGroup.TargetValue;
+        var op = conditionGroup.Operator?.Gkey ?? 0;
+        return ReportConditionSql.Build(FieldName,op,value,parameters);
     }
 
     private static string QuoteIdentifier(string identifier)

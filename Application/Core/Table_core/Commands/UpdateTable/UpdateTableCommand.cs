@@ -32,10 +32,12 @@ public record UpdateTableCommand : IRequest, IMapFrom<Table>
 public class UpdateTableCommandHandler : IRequestHandler<UpdateTableCommand>
 {
     private TableService TableService;
+    private readonly IMediator mediator;
 
-    public UpdateTableCommandHandler(TableService TableService)
+    public UpdateTableCommandHandler(TableService TableService, IMediator mediator)
     {
         this.TableService = TableService;
+        this.mediator = mediator;
     }
 
     public async Task Handle(UpdateTableCommand request, CancellationToken cancellationToken)
@@ -45,6 +47,7 @@ public class UpdateTableCommandHandler : IRequestHandler<UpdateTableCommand>
 
         Guard.Against.NotFound(request.GUID, OldEntity);
         
+        await mediator.Send(new Application.Core.Table_core.Queries.InspectSourceQuery(request.SqlDatabaseGUID,request.Schema,request.EnName),cancellationToken);
         TableService.mapper.Map(request, OldEntity);
         
         await TableService.SaveChangesAsync(cancellationToken);

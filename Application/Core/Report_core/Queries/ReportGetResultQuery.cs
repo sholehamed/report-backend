@@ -30,12 +30,14 @@ public class
     private readonly DapperRepository dapperRepository;
     private readonly AuthService authService;
     private readonly IMediator mediator;
+    private readonly Application.Repository.ExternalService externalService;
 
-    public ReportGetResultHandler(DapperRepository dapperRepository, AuthService authService, IMediator mediator)
+    public ReportGetResultHandler(DapperRepository dapperRepository, AuthService authService, IMediator mediator, Application.Repository.ExternalService externalService)
     {
         this.dapperRepository = dapperRepository;
         this.authService = authService;
         this.mediator = mediator;
+        this.externalService = externalService;
     }
 
     public async Task<PaginatedList<object>> Handle(ReportGetResultQuery request,
@@ -54,6 +56,10 @@ public class
             new("reportOffset", ReportPagingSql.Offset(request.PageNumber, request.PageSize)),
             new("reportPageSize", request.PageSize)
         };
+
+        parameters.AddRange(res.Parameters);
+        if (res.RequiresOrgLocation)
+            parameters.Add(new DapperParam("CurrentOrgLocationGUID",await externalService.GetCurrentOrgLocation()));
 
         var (count, rows) = await dapperRepository.GetReportPageAsync(
             ReportPagingSql.BuildBatch(res.Query), parameters, cancellationToken);
