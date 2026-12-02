@@ -10,6 +10,7 @@ public record ReportGetQueryDTO : IMapFrom<Report>
     [PropConfig("کوری")] public string Query { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public List<DapperParam> Parameters { get; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public bool RequiresOrgLocation { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore] public List<TableConfig> Columns { get; } = new();
 
 
     public void Mapping(Profile profile)
@@ -59,28 +60,22 @@ public class
         var allActiveFields = await ReportService.db.ReportField.Include(a => a.Field)
             .Where(a => a.ReportGUID == request.GUID && a.IsActive == true)
             .OrderBy(a => a.Gorder).ThenBy(a => a.GUID).ToListAsync(cancellationToken);
-        var reportFields = allActiveFields.Where(a => a.ReportTableGUID == null).ToList();
-
-        List<string> FieldsQuery = new List<string>();
-        if (reportFields.Count > 0)
+        var byJoin = reportTables.ToDictionary(t=>t.GUID);
+        var outputColumns = new List<OutputSqlColumn>();
+        foreach(var field in allActiveFields)
         {
-            FieldsQuery.Add(string.Join(",",
-                reportFields.Select(a =>
-                    $"{QuoteIdentifier(TargetTableAlias)}.{QuoteIdentifier(a.Field.EnName)} as {QuoteIdentifier(report.TargetTable.EnName + "_" + a.Field.EnName)}")));
+            var sourceTable=field.ReportTableGUID is Guid joinId ? byJoin[joinId].ParentTable : report.TargetTable;
+            var alias=field.ReportTableGUID is Guid id ? byJoin[id].ParentTableAlias : TargetTableAlias;
+            var column=sources[Reference(sourceTable)].Columns.FirstOrDefault(c=>c.ColumnName==field.Field.EnName)
+                ?? throw new ServiceExeption("ستون خروجی در منبع SQL یافت نشد.");
+            outputColumns.Add(ReportOutputSql.Build(alias,field.Field.EnName,alias+"_"+field.Field.EnName,field.Field.Name,column.SystemTypeId,
+                new OutputSettings(field.OutputMode,field.OutputLabel,ReportOutputSql.ReadCase(field.CaseDefinitionJson)),ReportGetQueryDTO.Parameters));
         }
-
+        var output=ReportOutputSql.Compose(outputColumns);
+        ReportGetQueryDTO.Columns.AddRange(outputColumns.Select(col=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0}));
         var knownAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetTableAlias };
         foreach (ReportTable reportTable in reportTables)
         {
-            var reportTableFields = allActiveFields.Where(a => a.ReportTableGUID == reportTable.GUID).ToList();
-
-            if (reportTableFields.Any())
-            {
-                FieldsQuery.Add(string.Join(",",
-                    reportTableFields.Select(a =>
-                        $"{QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(a.Field.EnName)} as {QuoteIdentifier(reportTable.ParentTableAlias + "_" + a.Field.EnName)}")));
-            }
-
             var childAlias = string.IsNullOrWhiteSpace(reportTable.ChildTableAlias) && reportTable.ChildTableGUID == report.TargetTableGUID
                 ? TargetTableAlias : reportTable.ChildTableAlias;
             if (!knownAliases.Contains(childAlias) || !knownAliases.Add(reportTable.ParentTableAlias))
@@ -91,15 +86,14 @@ public class
         }
 
 
-        if (FieldsQuery.Count == 0) throw new ServiceExeption("حداقل یک فیلد برای گزارش انتخاب کنید.");
-        string fields = string.Join(",", FieldsQuery.Select(a => "\r\n" + a + "\r\n"));
-
         var userWhere = GetWhere(request.GUID,ReportGetQueryDTO.Parameters);
         if (!string.IsNullOrWhiteSpace(userWhere)) rootPredicates.Add(userWhere);
         if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
+        if (!string.IsNullOrEmpty(output.GroupBy)) stringBuilder.AppendLine(output.GroupBy);
+        if(ReportGetQueryDTO.Parameters.Count>2000)throw new ServiceExeption("تعداد پارامترهای گزارش بیش از حد مجاز است.");
         ReportGetQueryDTO.Query = stringBuilder.ToString();
 
-        ReportGetQueryDTO.Query = ReportGetQueryDTO.Query.Replace("@@Fields", fields);
+        ReportGetQueryDTO.Query = ReportGetQueryDTO.Query.Replace("@@Fields", output.Select);
 
 
         return ReportGetQueryDTO;

@@ -23,10 +23,17 @@ public class Report : EndpointGroupBase
             .MapGet(GetReportById, "{Guid}")
             .MapGet(GetTableConfig, "GetTableConfig/{reportId}")
             .MapGet(GetQuery, "GetQuery/{Guid}")
+            .MapGet(GetOutputDesign,"OutputDesign/{reportGuid:guid}")
+            .MapPut(SaveOutputDesign,"OutputDesign")
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
     }
+
+    public async Task<Ok<OutputDesignDto>> GetOutputDesign(ISender sender,Guid reportGuid,CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(new GetOutputDesignQuery(reportGuid),ct));
+    public async Task<Ok<OutputDesignDto>> SaveOutputDesign(ISender sender,SaveOutputDesignCommand command,CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(command,ct));
 
     [OpenApiOperation("", "دریافت کانفیگ جدول گززارش")]
     public async Task<Ok<ICollection<TableConfig>>> GetTableConfig(ISender sender, Guid reportId)

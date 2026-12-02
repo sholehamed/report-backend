@@ -46,8 +46,9 @@ public class
         
      
         
-        return await policy.VisibleReportFields(policy.Role).AsNoTracking().Where(a =>
+        var rows = await policy.VisibleReportFields(policy.Role).AsNoTracking().Where(a =>
                 a.ReportGUID == request.ReportGUID && (!request.ReportTableGUID.HasValue || (request.ReportTableGUID==Guid.Empty ? a.ReportTableGUID==null : a.ReportTableGUID==request.ReportTableGUID)))
-            .ProjectTo<ReportFieldGetByTableDTO>(ReportFieldService.mapper.ConfigurationProvider).ToListAsync(cancellationToken);
+            .Include(a=>a.Field).ToListAsync(cancellationToken);
+        return rows.Select(a=>new ReportFieldGetByTableDTO{GUID=a.GUID,FieldGUID=a.FieldGUID,FieldFaName=a.Field.Name,FieldEnName=a.Field.EnName,Gorder=a.Gorder,IsActive=a.IsActive}).ToList();
     }
 }
