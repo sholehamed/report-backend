@@ -36,6 +36,7 @@ public class UpdateTableRelationCommandHandler : IRequestHandler<UpdateTableRela
 
     public async Task Handle(UpdateTableRelationCommand request, CancellationToken cancellationToken)
     {
+        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken,request.GUID);
         TableRelation? OldEntity = await TableRelationService.Table
             .FindAsync(request.GUID, cancellationToken);
 

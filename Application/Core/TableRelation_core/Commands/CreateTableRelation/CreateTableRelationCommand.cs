@@ -33,6 +33,7 @@ public class CreateTableRelationCommandHandler : IRequestHandler<CreateTableRela
 
     public async Task<Guid> Handle(CreateTableRelationCommand request, CancellationToken cancellationToken)
     {
+        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken);
         TableRelation entity = TableRelationService.mapper.Map<TableRelation>(request);
 
         TableRelationService.Table.Add(entity);

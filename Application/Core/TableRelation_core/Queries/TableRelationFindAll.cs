@@ -47,8 +47,8 @@ public class
         CancellationToken cancellationToken)
     {
         
-        return await TableRelationService.Table.AsNoTracking()
-            .ProjectTo<TableRelationFindAllDTO>(TableRelationService.mapper.ConfigurationProvider).ToListAsync();
+        var rows=await TableRelationService.Table.AsNoTracking().ToListAsync(cancellationToken);
+        return rows.Select(r=>new TableRelationFindAllDTO{GUID=r.GUID,SrcTableGUID=r.SrcTableGUID,DestTableGUID=r.DestTableGUID,SrcKey=r.SrcKey,DestKey=r.DestKey}).ToList();
     }
 }
 

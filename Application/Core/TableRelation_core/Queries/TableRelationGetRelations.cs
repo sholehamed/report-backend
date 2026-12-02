@@ -27,16 +27,19 @@ public class
 {
     private TableRelationService TableRelationService;
 
-    public TableRelationGetRelationsQueryHandler(TableRelationService tableRelationService)
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
+    public TableRelationGetRelationsQueryHandler(TableRelationService tableRelationService,Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         TableRelationService = tableRelationService;
+        this.policy=policy;
     }
 
     public async Task<List<TableRelationGetRelationsDTO>> Handle(TableRelationGetRelationsQuery request,
         CancellationToken cancellationToken)
     {
+        await policy.RequireSource(request.TargetTableGUID,cancellationToken);
         List<TableRelationGetRelationsDTO> Data =
-            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID);
+            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID,cancellationToken);
 
         foreach (var item in Data)
         {

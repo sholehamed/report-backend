@@ -1,7 +1,7 @@
 name: Report engine baseline
 on:
   pull_request:
-    branches: [main, 'rpt-01/report-engine-baseline', 'rpt-02/catalog-metadata', 'rpt-03/source-policies', 'rpt-04/field-permission-storage', 'rpt-05/field-permission-enforcement']
+    branches: [main, 'rpt-01/report-engine-baseline', 'rpt-02/catalog-metadata', 'rpt-03/source-policies', 'rpt-04/field-permission-storage', 'rpt-05/field-permission-enforcement', 'rpt-06/designer-workspace']
   workflow_dispatch:
 permissions:
   contents: read

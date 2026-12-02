@@ -1,3 +1,5 @@
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
 using Application.Core.TableRelation_core.Queries;
 
 namespace Application.Core.ReportTable_core.Commands.ReportTableInsertRelations;
@@ -22,31 +24,48 @@ public class ReportTableInsertRelationsCommandHandler : IRequestHandler<ReportTa
 
     private ReportFieldService ReportFieldService;
     private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
+    private readonly SqlSourceMetadata metadata;
 
-    public ReportTableInsertRelationsCommandHandler(TableRelationService tableRelationService, ReportTableService reportTableService, ReportFieldService reportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy)
+    public ReportTableInsertRelationsCommandHandler(TableRelationService tableRelationService, ReportTableService reportTableService, ReportFieldService reportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy,SqlSourceMetadata metadata)
     {
         TableRelationService = tableRelationService;
         ReportTableService = reportTableService;
         ReportFieldService = reportFieldService;
         this.policy = policy;
+        this.metadata=metadata;
     }
 
     public async Task<Guid> Handle(ReportTableInsertRelationsCommand request, CancellationToken cancellationToken)
     {
         await policy.RequireSource(request.TargetTableGUID,cancellationToken);
         List<TableRelationGetRelationsDTO> relationDatas =
-            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID);
+            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID,cancellationToken);
 
-        TableRelationGetRelationsDTO dto = relationDatas.First(a => a.Hash == request.Hash);
-
-        List<ReportTable> reportTables = dto.ReportTables;
-        
-        ReportTableService.db.ReportTable.AddRange(reportTables);
-
-        await ReportTableService.SaveChangesAsync(cancellationToken);
-
-        await ReportFieldService.AutoInsertFields(request.ReportGUID);
-        
-        return Guid.Empty;
+        var dto=relationDatas.SingleOrDefault(a=>a.Hash==request.Hash)
+            ??throw new ServiceExeption("مسیر ارتباط تغییر کرده است؛ دوباره مسیر را انتخاب کنید.");
+        var db=ReportTableService.db;
+        var joins=dto.ReportTables;
+        // Validate actual key columns again; registration may predate schema changes.
+        var ids=joins.SelectMany(j=>new[]{j.ChildTableGUID!.Value,j.ParentTableGUID!.Value}).Distinct().ToList();
+        var tables=await db.Table.AsNoTracking().Where(t=>ids.Contains(t.GUID)).Include(t=>t.SqlDatabase).ToDictionaryAsync(t=>t.GUID,cancellationToken);
+        static SourceReference Ref(Table t)=>new(t.SqlDatabase.EnName,t.Schema,t.EnName);
+        var physical=await metadata.ReadAsync(tables.Values.Select(Ref),cancellationToken);
+        foreach(var j in joins)
+        {
+            if(!tables.TryGetValue(j.ChildTableGUID!.Value,out var child)||!tables.TryGetValue(j.ParentTableGUID!.Value,out var parent)
+                ||!physical[Ref(child)].Columns.Any(c=>c.ColumnName==j.ChildColumnName)
+                ||!physical[Ref(parent)].Columns.Any(c=>c.ColumnName==j.ParentColumnName))
+                throw new ServiceExeption("ستون ارتباط در منبع SQL موجود نیست.");
+        }
+        var targetIds=joins.Select(j=>j.ParentTableGUID!.Value).Distinct().ToList();
+        var fields=await db.Field.AsNoTracking().Where(f=>targetIds.Contains(f.TableGUID)).OrderBy(f=>f.EnName).ToListAsync(cancellationToken);
+        var order=await db.ReportField.Where(f=>f.ReportGUID==request.ReportGUID).Select(f=>(int?)f.Gorder).MaxAsync(cancellationToken)??0;
+        db.ReportTable.AddRange(joins);
+        foreach(var join in joins)
+            foreach(var field in fields.Where(f=>f.TableGUID==join.ParentTableGUID))
+                db.ReportField.Add(new ReportField{ReportGUID=request.ReportGUID,ReportTableGUID=join.GUID,FieldGUID=field.GUID,Gorder=++order,IsActive=false});
+        // One EF SaveChanges transaction for joins and available fields; do not change existing output document.
+        await db.SaveChangesAsync(cancellationToken);
+        return joins.Last().GUID;
     }
 }

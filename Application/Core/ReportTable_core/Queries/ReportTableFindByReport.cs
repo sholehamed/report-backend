@@ -16,6 +16,10 @@ public record ReportTableFindByReportDTO : IMapFrom<ReportTable>
     [PropConfig("تمامی فیلد ها فعال می باشد")] public bool IsActive { get; init; }
 
     [PropConfig("کلید")] public Guid GUID { get; init; }
+    public string? ChildTableAlias { get; init; }
+    public string? ChildColumnName { get; init; }
+    public string? ParentColumnName { get; init; }
+    public int Level { get; init; }
     
 
     public void Mapping(Profile profile)
@@ -45,7 +49,7 @@ public class
     {
         List<ReportTableFindByReportDTO> ReportTableFindByReportDTOs = (await DapperRepository.GetAllAsync<ReportTableFindByReportDTO>(
                     @"
-select [Table].EnName ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,null GUID,
+select [Table].EnName ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,CAST('00000000-0000-0000-0000-000000000000' as uniqueidentifier) GUID,CAST(NULL as nvarchar(256)) ChildTableAlias,CAST(NULL as nvarchar(256)) ChildColumnName,CAST(NULL as nvarchar(256)) ParentColumnName,1 Level,
 case 
  when exists (select top(1)1 from ReportField where ReportField.IsActive=0 and ReportField.ReportGUID=@ReportGUID and ReportField.ReportTableGUID is null) then 0
  else 1
@@ -56,7 +60,7 @@ where Report.GUID=@ReportGUID
 
 union all
 
-select ReportTable.ParentTableAlias ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,ReportTable.GUID GUID,
+select ReportTable.ParentTableAlias ParentTableAlias,[Table].GUID ParentTableGUID,[Table].EnName ParentTableEnName,[Table].Name ParentTableFaName,ReportTable.GUID GUID,ReportTable.ChildTableAlias,ReportTable.ChildColumnName,ReportTable.ParentColumnName,ReportTable.Level,
 case 
  when exists (select top(1)1 from ReportField where ReportField.IsActive=0 and ReportField.ReportGUID=@ReportGUID and ReportField.ReportTableGUID=ReportTable.GUID) then 0
  else 1
@@ -64,6 +68,7 @@ end IsActive
 from ReportTable
 join [Table] on [Table].GUID=ReportTable.ParentTableGUID
  where ReportTable.ReportGUID=@ReportGUID
+ order by Level,GUID
 ",
                     new List<DapperParam>()
                     {
