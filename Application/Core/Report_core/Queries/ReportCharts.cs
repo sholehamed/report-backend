@@ -93,6 +93,12 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         if(chartGuid.HasValue&&charts.Count==0)throw new ServiceExeption("نمودار یافت نشد.");
         if(charts.Count==0)return Array.Empty<ChartData>();
         var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
+        // Stored charts referencing hidden columns are not returned (including their titles).
+        if(draft==null)
+        {
+            var visible=compiled.Columns.Select(c=>c.OutputGuid).ToHashSet();
+            charts=charts.Where(c=>ReportOutputVisibility.ChartVisible(c,visible)).ToList();
+        }
         var results=new Dictionary<Guid,ChartData>();var valid=new List<ChartDefinition>();
         foreach(var c in charts)
         {

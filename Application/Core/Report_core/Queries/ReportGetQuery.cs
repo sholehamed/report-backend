@@ -51,7 +51,14 @@ public class
         if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
         var explicitColumns=OutputColumnDocument.Read(report.OutputColumnsJson);
         var explicitIds=explicitColumns?.Select(c=>c.ReportFieldGuid).Distinct().ToArray();
-        await policy.ValidateReport(request.GUID,cancellationToken,explicitIds,report.FilterDesignJson==null);
+        // Execute only the intersection of saved output fields and current role grants.
+        var fieldQuery=policy.VisibleReportFields(policy.Role).AsNoTracking().Include(a=>a.Field).Where(a=>a.ReportGUID==request.GUID);
+        var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)))
+            .OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(cancellationToken);
+        var fieldMap=allFields.ToDictionary(f=>f.GUID);
+        var definitions=explicitColumns==null?OutputColumnDocument.Legacy(allFields):ReportOutputVisibility.Select(explicitColumns,fieldMap.Keys);
+        if(definitions.Count==0)throw new ServiceExeption("هیچ ستون خروجی مجازی برای نقش جاری وجود ندارد.");
+        await policy.ValidateReport(request.GUID,cancellationToken,definitions.Select(c=>c.ReportFieldGuid).Distinct().ToArray(),report.FilterDesignJson==null);
         string TargetTableAlias = report.TargetTable.EnName;
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
@@ -61,11 +68,6 @@ public class
 
         stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
-        var fieldQuery=ReportService.db.ReportField.AsNoTracking().Include(a=>a.Field).Where(a=>a.ReportGUID==request.GUID);
-        var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)))
-            .OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(cancellationToken);
-        var fieldMap=allFields.ToDictionary(f=>f.GUID);
-        var definitions=explicitColumns??OutputColumnDocument.Legacy(allFields);
         var byJoin=reportTables.ToDictionary(t=>t.GUID);
         var outputColumns=new List<OutputSqlColumn>();
         foreach(var definition in definitions)

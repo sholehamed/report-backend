@@ -70,9 +70,13 @@ public sealed class ReportFilterService(IApplicationDbContext db,ReportFieldPoli
         var report=await Report(id,ct);_=policy.Role;
         if(report.FilterDesignJson==null)return Array.Empty<RuntimeFilterDto>();
         var doc=ReportFilterSql.Read(report.FilterDesignJson);var bound=await Bind(report,ReportFilterSql.FieldIds(doc),ct);
+        doc=VisibleRuntime(doc,bound.Bindings);
         ReportFilterSql.Compile(doc,bound.Bindings,null,new());
         return doc.Filters.Select(f=>new RuntimeFilterDto(f,ReportFilterSql.Type(bound.Bindings[f.FieldGuid].SqlType))).ToList();
     }
+    // Optional filters on hidden fields are not offered; fixed predicates remain fail-closed.
+    private static FilterDocument VisibleRuntime(FilterDocument doc,IReadOnlyDictionary<Guid,FilterBinding> bindings)
+        => doc with {Filters=doc.Filters.Where(f=>bindings.ContainsKey(f.FieldGuid)).ToList()};
     public async Task<string> Compile(Report report,IReadOnlyList<RuntimeValue>? values,List<DapperParam> args,CancellationToken ct)
     {
         if(report.FilterDesignJson==null)
@@ -81,7 +85,7 @@ public sealed class ReportFilterService(IApplicationDbContext db,ReportFieldPoli
             return "";
         }
         var doc=ReportFilterSql.Read(report.FilterDesignJson);var bound=await Bind(report,ReportFilterSql.FieldIds(doc),ct);
-        return ReportFilterSql.Compile(doc,bound.Bindings,values,args);
+        return ReportFilterSql.Compile(VisibleRuntime(doc,bound.Bindings),bound.Bindings,values,args);
     }
 }
 public sealed class GetFilterDesignHandler(ReportFilterService s):IRequestHandler<GetFilterDesignQuery,FilterDesignDto>{public Task<FilterDesignDto> Handle(GetFilterDesignQuery r,CancellationToken ct)=>s.Design(r.ReportGuid,ct);}
