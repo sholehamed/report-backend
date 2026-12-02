@@ -31,11 +31,22 @@ public class Report : EndpointGroupBase
             .MapGet(GetChartDesign,"ChartDesign/{reportGuid:guid}")
             .MapPut(SaveChartDesign,"ChartDesign")
             .MapGet(ReadCharts,"Charts/{reportGuid:guid}")
+            .MapPost(ReadFilteredCharts,"Charts/{reportGuid:guid}")
+            .MapGet(GetFilterDesign,"FilterDesign/{reportGuid:guid}")
+            .MapPut(SaveFilterDesign,"FilterDesign")
+            .MapGet(GetRuntimeFilters,"Filters/{reportGuid:guid}")
             .MapPost(PreviewChart,"ChartPreview/{reportGuid:guid}")
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
     }
+
+    public sealed record ChartFilterRequest(Guid? ChartGuid,List<RuntimeValue>? Filters);
+    public async Task<Ok<IReadOnlyList<ChartData>>> ReadFilteredCharts(ISender sender,Guid reportGuid,ChartFilterRequest request,CancellationToken ct)
+        =>TypedResults.Ok(await sender.Send(new ReadReportChartsQuery(reportGuid,request.ChartGuid,request.Filters),ct));
+    public async Task<Ok<FilterDesignDto>> GetFilterDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetFilterDesignQuery(reportGuid),ct));
+    public async Task<Ok<FilterDesignDto>> SaveFilterDesign(ISender sender,SaveFilterDesignCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
+    public async Task<Ok<IReadOnlyList<RuntimeFilterDto>>> GetRuntimeFilters(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetRuntimeFiltersQuery(reportGuid),ct));
 
     public async Task<Ok<ChartDesignDto>> GetChartDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetChartDesignQuery(reportGuid),ct));
     public async Task<Ok<ChartDesignDto>> SaveChartDesign(ISender sender,SaveChartDesignCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
@@ -47,7 +58,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<OutputColumnsDto>> SaveOutputColumns(ISender sender,SaveOutputColumnsCommand command,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<ReportPreviewDto>> Preview(ISender sender,Guid reportGuid,ReportGetResultQuery request,CancellationToken ct)
-        => TypedResults.Ok(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize),ct));
+        => TypedResults.Ok(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize,request.Filters),ct));
 
     public async Task<Ok<OutputDesignDto>> GetOutputDesign(ISender sender,Guid reportGuid,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(new GetOutputDesignQuery(reportGuid),ct));
@@ -63,7 +74,7 @@ public class Report : EndpointGroupBase
     [OpenApiOperation("", "واکشی اطلاعات گزارش")]
     public async Task<Ok<PaginatedList<object>>> GetQueryResult(ISender sender, Guid reportId,ReportGetResultQuery rgrq)
     {
-        var Response = await sender.Send(new ReportGetResultQuery(reportId,rgrq.PageNumber,rgrq.PageSize));
+        var Response = await sender.Send(new ReportGetResultQuery(reportId,rgrq.PageNumber,rgrq.PageSize){Filters=rgrq.Filters});
         return TypedResults.Ok(Response);
     }
 

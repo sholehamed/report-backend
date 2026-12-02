@@ -13,7 +13,7 @@ public sealed record ChartSeries(string Label,IReadOnlyList<double?> Values);
 public sealed record ChartData(ChartDefinition Definition,IReadOnlyList<string> Labels,IReadOnlyList<ChartSeries> Series,string? Error);
 public sealed record GetChartDesignQuery(Guid ReportGuid):IRequest<ChartDesignDto>;
 public sealed record SaveChartDesignCommand(Guid ReportGuid,string Revision,List<ChartDefinition> Charts):IRequest<ChartDesignDto>;
-public sealed record ReadReportChartsQuery(Guid ReportGuid,Guid? ChartGuid=null):IRequest<IReadOnlyList<ChartData>>;
+public sealed record ReadReportChartsQuery(Guid ReportGuid,Guid? ChartGuid=null,IReadOnlyList<RuntimeValue>? Filters=null):IRequest<IReadOnlyList<ChartData>>;
 public sealed record PreviewChartCommand(Guid ReportGuid,ChartDefinition Chart):IRequest<ChartData>;
 
 public static class ChartDocument
@@ -83,7 +83,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است.");}
         return new(ChartDocument.Revision(report.ChartsJson),compiled.Columns,ChartDocument.Read(report.ChartsJson));
     }
-    public async Task<IReadOnlyList<ChartData>> Read(Guid id,Guid? chartGuid,CancellationToken ct,ChartDefinition? draft=null)
+    public async Task<IReadOnlyList<ChartData>> Read(Guid id,Guid? chartGuid,CancellationToken ct,ChartDefinition? draft=null,IReadOnlyList<RuntimeValue>? filters=null)
     {
         var report=await Report(id,ct);
         // Empty chart list must still resolve the current role; report access remains the existing gateway responsibility.
@@ -92,7 +92,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         if(chartGuid.HasValue)charts=charts.Where(c=>c.Guid==chartGuid.Value).ToList();
         if(chartGuid.HasValue&&charts.Count==0)throw new ServiceExeption("نمودار یافت نشد.");
         if(charts.Count==0)return Array.Empty<ChartData>();
-        var compiled=await sender.Send(new ReportGetQueryQuery(id),ct);
+        var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
         var results=new Dictionary<Guid,ChartData>();var valid=new List<ChartDefinition>();
         foreach(var c in charts)
         {
@@ -117,5 +117,5 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
 }
 public sealed class GetChartDesignHandler(ReportChartService s):IRequestHandler<GetChartDesignQuery,ChartDesignDto>{public Task<ChartDesignDto> Handle(GetChartDesignQuery r,CancellationToken ct)=>s.Design(r.ReportGuid,ct);}
 public sealed class SaveChartDesignHandler(ReportChartService s):IRequestHandler<SaveChartDesignCommand,ChartDesignDto>{public Task<ChartDesignDto> Handle(SaveChartDesignCommand r,CancellationToken ct)=>s.Save(r,ct);}
-public sealed class ReadReportChartsHandler(ReportChartService s):IRequestHandler<ReadReportChartsQuery,IReadOnlyList<ChartData>>{public Task<IReadOnlyList<ChartData>> Handle(ReadReportChartsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,r.ChartGuid,ct);}
+public sealed class ReadReportChartsHandler(ReportChartService s):IRequestHandler<ReadReportChartsQuery,IReadOnlyList<ChartData>>{public Task<IReadOnlyList<ChartData>> Handle(ReadReportChartsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,r.ChartGuid,ct,filters:r.Filters);}
 public sealed class PreviewChartHandler(ReportChartService s):IRequestHandler<PreviewChartCommand,ChartData>{public async Task<ChartData> Handle(PreviewChartCommand r,CancellationToken ct)=>(await s.Read(r.ReportGuid,null,ct,r.Chart)).Single();}

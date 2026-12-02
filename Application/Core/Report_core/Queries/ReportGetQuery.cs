@@ -3,7 +3,7 @@ using Application.Common.Exceptions;
 
 namespace Application.Core.Report_core.Queries;
 
-public record ReportGetQueryQuery(Guid GUID) : IRequest<ReportGetQueryDTO>;
+public record ReportGetQueryQuery(Guid GUID,IReadOnlyList<RuntimeValue>? Filters=null) : IRequest<ReportGetQueryDTO>;
 
 public record ReportGetQueryDTO : IMapFrom<Report>
 {
@@ -24,13 +24,15 @@ public class
 {
     private ReportService ReportService;
     private readonly SqlSourceMetadata metadata;
+    private readonly ReportFilterService filters;
     private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata, Application.Core.Permission_core.ReportFieldPolicy policy)
+    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata, Application.Core.Permission_core.ReportFieldPolicy policy,ReportFilterService filters)
     {
         this.ReportService = ReportService;
         this.metadata = metadata;
         this.policy = policy;
+        this.filters=filters;
     }
 
     public async Task<ReportGetQueryDTO> Handle(ReportGetQueryQuery request,
@@ -49,7 +51,7 @@ public class
         if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
         var explicitColumns=OutputColumnDocument.Read(report.OutputColumnsJson);
         var explicitIds=explicitColumns?.Select(c=>c.ReportFieldGuid).Distinct().ToArray();
-        await policy.ValidateReport(request.GUID,cancellationToken,explicitIds);
+        await policy.ValidateReport(request.GUID,cancellationToken,explicitIds,report.FilterDesignJson==null);
         string TargetTableAlias = report.TargetTable.EnName;
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
@@ -92,7 +94,8 @@ public class
         }
 
 
-        var userWhere = GetWhere(request.GUID,ReportGetQueryDTO.Parameters);
+        var runtimeWhere=await filters.Compile(report,request.Filters,ReportGetQueryDTO.Parameters,cancellationToken);
+        var userWhere=report.FilterDesignJson==null?GetWhere(request.GUID,ReportGetQueryDTO.Parameters):runtimeWhere;
         if (!string.IsNullOrWhiteSpace(userWhere)) rootPredicates.Add(userWhere);
         if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
         if (!string.IsNullOrEmpty(output.GroupBy)) stringBuilder.AppendLine(output.GroupBy);
