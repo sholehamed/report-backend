@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Hosting;
 
 
 namespace Application.Core.Table_core.Queries;
@@ -45,10 +47,14 @@ public class
 {
     private TableService TableService;
     private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
-    public TableFindAllQueryHandler(TableService TableService, Application.Core.Permission_core.ReportFieldPolicy policy)
+    private readonly ILogger<TableFindAllQueryHandler> logger;
+    private readonly IHostEnvironment environment;
+    public TableFindAllQueryHandler(TableService TableService, Application.Core.Permission_core.ReportFieldPolicy policy, ILogger<TableFindAllQueryHandler> logger, IHostEnvironment environment)
     {
         this.TableService = TableService;
         this.policy = policy;
+        this.logger = logger;
+        this.environment = environment;
     }
 
     public async Task<List<TableFindAllDTO>> Handle(TableFindAllQuery request,
@@ -56,9 +62,18 @@ public class
     {
         
         var sources = TableService.Table.AsNoTracking().Where(x=>x.SqlDatabaseGUID==request.SqlDatabaseGUID);
-        if(request.ForDesigner){var allowed=policy.AllowedFields(policy.Role);sources=sources.Where(t=>allowed.Any(f=>f.TableGUID==t.GUID));}
-        return await sources
-            .ProjectTo<TableFindAllDTO>(TableService.mapper.ConfigurationProvider).ToListAsync();
+        Guid? role = null;
+        if (request.ForDesigner)
+        {
+            role = policy.Role;
+            var allowed = policy.AllowedFields(role);
+            sources = sources.Where(t=>allowed.Any(f=>f.TableGUID==t.GUID));
+        }
+        var result = await sources.ProjectTo<TableFindAllDTO>(TableService.mapper.ConfigurationProvider).ToListAsync(cancellationToken);
+        if (request.ForDesigner && environment.IsDevelopment())
+            logger.LogInformation("DesignerSources: RoleGUID={RoleGuid}, SqlDatabaseGUID={CatalogGuid}, SourceCount={SourceCount}",
+                role, request.SqlDatabaseGUID, result.Count);
+        return result;
     }
 }
 
