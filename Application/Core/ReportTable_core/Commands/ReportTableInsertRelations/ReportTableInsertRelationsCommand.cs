@@ -56,6 +56,7 @@ public class ReportTableInsertRelationsCommandHandler : IRequestHandler<ReportTa
                 ||!physical[Ref(child)].Columns.Any(c=>c.ColumnName==j.ChildColumnName)
                 ||!physical[Ref(parent)].Columns.Any(c=>c.ColumnName==j.ParentColumnName))
                 throw new ServiceExeption("ستون ارتباط در منبع SQL موجود نیست.");
+            JoinConditionSql.Compile(j.JoinConditionsJson,physical[Ref(child)],physical[Ref(parent)],j.ChildTableAlias,j.ParentTableAlias,new());
         }
         var targetIds=joins.Select(j=>j.ParentTableGUID!.Value).Distinct().ToList();
         var fields=await db.Field.AsNoTracking().Where(f=>targetIds.Contains(f.TableGUID)).OrderBy(f=>f.EnName).ToListAsync(cancellationToken);

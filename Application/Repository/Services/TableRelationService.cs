@@ -20,7 +20,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
         var relations=await Table.AsNoTracking().ToListAsync(ct);
         var edges=relations.Where(r=>tables.ContainsKey(r.SrcTableGUID)&&tables.ContainsKey(r.DestTableGUID)
             &&!string.IsNullOrWhiteSpace(r.SrcKey)&&!string.IsNullOrWhiteSpace(r.DestKey))
-            .Select(r=>new RelationEdge(r.GUID,r.SrcTableGUID,r.DestTableGUID,r.SrcKey,r.DestKey)).ToList();
+            .Select(r=>new RelationEdge(r.GUID,r.SrcTableGUID,r.DestTableGUID,r.SrcKey,r.DestKey,r.JoinConditionsJson)).ToList();
         var paths=RelationGraph.Find(anchors,edges,targetId,(a,s)=>existing.Any(r=>r.ChildTableGUID==a.TableGuid
             &&(r.ChildTableAlias==a.Alias||(a.Guid==Guid.Empty&&string.IsNullOrWhiteSpace(r.ChildTableAlias)))
             &&r.ParentTableGUID==s.To&&r.TableRelationGUID==s.RelationGuid
@@ -39,9 +39,10 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
                 var alias=name;int n=1;while(!used.Add(alias))alias=name+"_"+n++;
                 var join=new ReportTable{ReportGUID=reportId,TableRelationGUID=step.RelationGuid,
                     ChildTableGUID=step.From,ParentTableGUID=step.To,ChildTableAlias=child.Alias,ParentTableAlias=alias,
-                    ChildColumnName=step.FromKey,ParentColumnName=step.ToKey,Level=child.Level+1};
+                    ChildColumnName=step.FromKey,ParentColumnName=step.ToKey,Level=child.Level+1,JoinConditionsJson=step.ConditionsJson};
                 joins.Add(join);
-                labels.Add($"{child.Alias}.{step.FromKey} = {alias}.{step.ToKey}");
+                var extra=JoinConditionSql.Describe(step.ConditionsJson,child.Alias,alias);
+                labels.Add($"{child.Alias}.{step.FromKey} = {alias}.{step.ToKey}"+(extra.Length==0?"":" AND "+extra));
                 child=new RelationAnchor(join.GUID,step.To,alias,join.Level);
             }
             result.Add(new TableRelationGetRelationsDTO{Hash=path.Hash(reportId),Start=path.Anchor.Guid,Level=joins.Count,
@@ -50,7 +51,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
         return result;
     }
 
-    public async Task ValidateKeys(Guid src,Guid dest,string srcKey,string destKey,CancellationToken ct,Guid? current=null)
+    public async Task ValidateKeys(Guid src,Guid dest,string srcKey,string destKey,CancellationToken ct,Guid? current=null,string? conditionsJson=null)
     {
         if(src==Guid.Empty||dest==Guid.Empty||string.IsNullOrWhiteSpace(srcKey)||string.IsNullOrWhiteSpace(destKey))
             throw new ServiceExeption("منبع و ستون هر دو طرف رابطه الزامی است.");
@@ -71,6 +72,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
         if(!comparable.Contains(left.SystemTypeId)||!comparable.Contains(right.SystemTypeId)||
             (left.SystemTypeId!=right.SystemTypeId&&!(numeric.Contains(left.SystemTypeId)&&numeric.Contains(right.SystemTypeId))&&!(text.Contains(left.SystemTypeId)&&text.Contains(right.SystemTypeId))))
             throw new ServiceExeption("نوع داده ستون‌های رابطه سازگار نیست.");
+        JoinConditionSql.Compile(conditionsJson,physical[a],physical[b],"src","dest",new());
         if(await Table.AnyAsync(r=>(!current.HasValue||r.GUID!=current.Value)&&
             ((r.SrcTableGUID==src&&r.DestTableGUID==dest&&r.SrcKey==srcKey&&r.DestKey==destKey)||
              (r.SrcTableGUID==dest&&r.DestTableGUID==src&&r.SrcKey==destKey&&r.DestKey==srcKey)),ct))
