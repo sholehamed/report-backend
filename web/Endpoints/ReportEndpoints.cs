@@ -28,6 +28,8 @@ public class Report : EndpointGroupBase
             .MapGet(GetOutputColumns,"OutputColumns/{reportGuid:guid}")
             .MapPut(SaveOutputColumns,"OutputColumns")
             .MapPost(Preview,"Preview/{reportGuid:guid}")
+            .MapPost(Export,"Export/{reportGuid:guid}/{format}")
+            .MapPost(ExportPdfData,"ExportPdfData/{reportGuid:guid}")
             .MapGet(GetChartDesign,"ChartDesign/{reportGuid:guid}")
             .MapPut(SaveChartDesign,"ChartDesign")
             .MapGet(ReadCharts,"Charts/{reportGuid:guid}")
@@ -39,6 +41,18 @@ public class Report : EndpointGroupBase
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
+    }
+
+    public async Task<IResult> Export(ISender sender,Guid reportGuid,string format,ExportRequest request,HttpContext context,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        var file=await sender.Send(new ExportReportQuery(reportGuid,format,request.Filters),ct);
+        return Results.File(file.Content,file.ContentType,file.FileName);
+    }
+    public async Task<Ok<Application.Core.Report_core.Queries.ExportPdfData>> ExportPdfData(ISender sender,Guid reportGuid,ExportRequest request,HttpContext context,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters),ct));
     }
 
     public sealed record ChartFilterRequest(Guid? ChartGuid,List<RuntimeValue>? Filters);
