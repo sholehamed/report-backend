@@ -21,6 +21,12 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         if(columns<1||columns>500)throw new ServiceExeption("تعداد ستون‌های خروجی معتبر نیست.");
         return format=="pdf"?Math.Min(1000,10000/columns):Math.Min(50000,1000000/columns);
     }
+    public static string BuildSql(string selectSql,IReadOnlyList<TableConfig> columns)
+    {
+        if(columns.Count==0)throw new ServiceExeption("ستون خروجی وجود ندارد.");
+        var projection=string.Join(",",columns.Select(c=>"[export_rows]."+SqlSourceMetadata.Quote(c.Name)));
+        return "SELECT TOP (@exportLimit) "+projection+" FROM ("+selectSql.Trim().TrimEnd(';')+") AS [export_rows]";
+    }
     private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
@@ -30,8 +36,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         var parameters=new DynamicParameters();
         foreach(var p in await execution.Parameters(compiled))parameters.Add(p.Name.TrimStart('@'),p.Value);
         parameters.Add("exportLimit",limit+1);
-        var projection=string.Join(",",columns.Select(c=>"[export_rows]."+SqlSourceMetadata.Quote(c.Name)));
-        var sql="SELECT TOP (@exportLimit) "+projection+" FROM ("+compiled.Query.Trim().TrimEnd(';')+") AS [export_rows]";
+        var sql=BuildSql(compiled.Query,columns);
         var rows=new List<object?[]>();long chars=0;
         using var reader=await repository.Connection.ExecuteReaderAsync(new CommandDefinition(sql,parameters,commandTimeout:120,cancellationToken:ct));
         while(reader is DbDataReader asyncReader?await asyncReader.ReadAsync(ct):reader.Read())
@@ -93,7 +98,7 @@ public static class ReportExportWriter
         if(!Numeric(value)&&value is not bool)
         {
             var trimmed=text.TrimStart().TrimStart('\uFEFF').TrimStart();
-            if((trimmed.Length>0&&"=+-@".Contains(trimmed[0]))||text.StartsWith('\t')||text.StartsWith('\r')||text.StartsWith('\n'))text="'"+text;
+            if((trimmed.Length>0&&"=+-@＝＋－＠".Contains(trimmed[0]))||text.StartsWith('\t')||text.StartsWith('\r')||text.StartsWith('\n'))text="'"+text;
         }
         return "\""+text.Replace("\"","\"\"")+"\"";
     }
@@ -121,6 +126,8 @@ public static class ReportExportWriter
         if(!Numeric(value))return false;
         // Excel stores 15 significant decimal digits; retain larger IDs/precise decimals as text.
         if(value is double d&&!double.IsFinite(d)||value is float f&&!float.IsFinite(f))return false;
+        if(value is byte or sbyte or short or ushort or int or uint or long or ulong)
+            return text.TrimStart('-','+').Length<=15;
         var mantissa=text.Split('E','e')[0].Replace("-","").Replace("+","").Replace(".","").TrimStart('0').TrimEnd('0');
         return mantissa.Length<=15;
     }
@@ -150,7 +157,7 @@ public static class ReportExportWriter
         {
             Entry(zip,"[Content_Types].xml","""<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>""");
             Entry(zip,"_rels/.rels","""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""");
-            Entry(zip,"xl/workbook.xml","""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>""");
+            Entry(zip,"xl/workbook.xml","""<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><bookViews><workbookView/></bookViews><sheets><sheet name="Report" sheetId="1" r:id="rId1"/></sheets></workbook>""");
             Entry(zip,"xl/_rels/workbook.xml.rels","""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>""");
             Entry(zip,"xl/styles.xml","""<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF176E69"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""");
             using var x=XmlWriter.Create(zip.CreateEntry("xl/worksheets/sheet1.xml",CompressionLevel.Fastest).Open(),new XmlWriterSettings{Encoding=new UTF8Encoding(false),CloseOutput=true});

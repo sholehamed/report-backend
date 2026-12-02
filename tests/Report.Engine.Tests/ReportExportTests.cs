@@ -3,6 +3,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Xml.Linq;
 using Xunit;
+using Dapper;
+using Microsoft.Data.SqlClient;
 namespace Report.Engine.Tests;
 public class ReportExportTests
 {
@@ -28,6 +30,22 @@ public class ReportExportTests
         Assert.Equal("inlineStr",(string?)cells["C2"].Attribute("t"));Assert.Equal("123456789012345678",cells["C2"].Value);
         Assert.Equal("001",cells["C3"].Value);Assert.Empty(xml.Descendants(ns+"f"));
         Assert.Equal("1",(string?)xml.Descendants(ns+"sheetView").Single().Attribute("rightToLeft"));
+    }
+    [Fact]
+    public async Task ExportSqlUsesFullFilteredResultAndCompilerColumnOrder()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs)){Assert.False(Environment.GetEnvironmentVariable("CI")=="true");return;}
+        await using var con=new SqlConnection(cs);await con.OpenAsync();
+        var columns=new[]{new TableConfig{Name="value",PersianName="Value"},new TableConfig{Name="rowId",PersianName="Id"}};
+        var compiled="SELECT n AS rowId, n*2 AS value FROM (SELECT TOP (1200) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) q WHERE n<=@max";
+        var sql=ReportExportService.BuildSql(compiled,columns);
+        var rows=(await con.QueryAsync(sql,new{max=600,exportLimit=50001})).ToList();
+        Assert.Equal(600,rows.Count);
+        var first=(IDictionary<string,object>)rows[0];
+        Assert.Equal(new[]{"value","rowId"},first.Keys.ToArray());
+        Assert.All(rows,r=>Assert.True(Convert.ToInt64(((IDictionary<string,object>)r)["rowId"])<=600));
+        Assert.Equal(11,(await con.QueryAsync(sql,new{max=600,exportLimit=11})).Count());
     }
     [Fact]
     public void LimitsBoundBothRowsAndCells()
