@@ -24,6 +24,8 @@ public record TableRelationFindAllDTO : IMapFrom<TableRelation>
 
     [PropConfig("کلید")]
     public Guid GUID { get; init; }
+    public string? SrcTableName { get; init; }
+    public string? DestTableName { get; init; }
 
 
 
@@ -48,7 +50,8 @@ public class
     {
         
         var rows=await TableRelationService.Table.AsNoTracking().ToListAsync(cancellationToken);
-        return rows.Select(r=>new TableRelationFindAllDTO{GUID=r.GUID,SrcTableGUID=r.SrcTableGUID,DestTableGUID=r.DestTableGUID,SrcKey=r.SrcKey,DestKey=r.DestKey}).ToList();
+        var sources=await TableRelationService.db.Table.AsNoTracking().ToDictionaryAsync(t=>t.GUID,t=>t.Name+" ("+t.Schema+"."+t.EnName+")",cancellationToken);
+        return rows.Select(r=>new TableRelationFindAllDTO{GUID=r.GUID,SrcTableGUID=r.SrcTableGUID,DestTableGUID=r.DestTableGUID,SrcKey=r.SrcKey,DestKey=r.DestKey,SrcTableName=sources.GetValueOrDefault(r.SrcTableGUID),DestTableName=sources.GetValueOrDefault(r.DestTableGUID)}).ToList();
     }
 }
 
