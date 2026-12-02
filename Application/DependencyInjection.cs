@@ -20,6 +20,8 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Permission_core.ReportFieldPolicy>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.SqlSourceMetadata>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.OutputDesignService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.OutputColumnsService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportResultService>();
 
         builder.Services.AddRepositories(Assembly.GetExecutingAssembly());
 

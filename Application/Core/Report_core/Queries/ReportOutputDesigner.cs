@@ -33,6 +33,7 @@ public sealed class OutputDesignService(IApplicationDbContext db,ReportFieldPoli
             throw new ServiceExeption("فهرست ستون‌ها معتبر نیست (حداکثر ۵۰۰ ستون در هر ذخیره).");
         if(request.Fields.Any(f=>f.Guid==Guid.Empty || f.Gorder<0 || f.Gorder>1000000))throw new ServiceExeption("ترتیب یا شناسه ستون معتبر نیست.");
         var report=await db.Report.AsNoTracking().SingleOrDefaultAsync(r=>r.GUID==request.ReportGuid,ct)??throw new ServiceExeption("گزارش یافت نشد.");
+        if(report.OutputColumnsJson!=null)throw new ServiceExeption("این گزارش از ساختار جدید ستون‌های خروجی استفاده می‌کند.");
         var role=policy.Role;
         var ids=request.Fields.Select(f=>f.Guid).ToList();
         var rows=await policy.VisibleReportFields(role).Where(r=>r.ReportGUID==request.ReportGuid && ids.Contains(r.GUID))

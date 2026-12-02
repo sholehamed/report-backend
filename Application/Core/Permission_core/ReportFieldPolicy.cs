@@ -39,12 +39,14 @@ public sealed class ReportFieldPolicy(IApplicationDbContext db, ExternalService 
             throw new ServiceExeption("فیلد شرط متعلق به گزارش نیست یا دسترسی ندارد.");
     }
 
-    public async Task ValidateReport(Guid reportId,CancellationToken ct)
+    public async Task ValidateReport(Guid reportId,CancellationToken ct,IReadOnlyCollection<Guid>? outputIds=null)
     {
         var role = Role;
         // Include inactive condition fields; predicates can reveal data even without projecting it.
-        var output = await db.ReportField.AsNoTracking().Where(f=>f.ReportGUID==reportId && f.IsActive)
+        var outputQuery=db.ReportField.AsNoTracking().Where(f=>f.ReportGUID==reportId);
+        var output=await (outputIds==null?outputQuery.Where(f=>f.IsActive):outputQuery.Where(f=>outputIds.Contains(f.GUID)))
             .Select(f=>new {f.GUID,f.FieldGUID,f.ReportTableGUID}).ToListAsync(ct);
+        if(outputIds!=null && output.Count!=outputIds.Distinct().Count())throw new ServiceExeption("فیلد مبنای یکی از ستون‌های خروجی وجود ندارد.");
         var conditions = await db.ConditionGroup.AsNoTracking().Where(c=>c.ReportGUID==reportId && !c.IsGroup && c.TargetFieldGUID.HasValue)
             .Select(c=>c.TargetFieldGUID!.Value).Distinct().ToListAsync(ct);
         var conditionFields = await db.ReportField.AsNoTracking().Where(f=>conditions.Contains(f.GUID) && f.ReportGUID==reportId)

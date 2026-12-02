@@ -28,12 +28,13 @@ public static class ReportOutputSql
         var label=string.IsNullOrWhiteSpace(settings.Label)?defaultLabel:settings.Label.Trim();
         var expression=SqlSourceMetadata.Quote(sourceAlias)+"."+SqlSourceMetadata.Quote(physicalName);
         SqlSourceMetadata.Quote(alias);
+        if (mode=="countRows" && settings.Case!=null) throw new ServiceExeption("شمارش همه ردیف‌ها با CASE قابل ترکیب نیست.");
         if (settings.Case is { } definition)
         {
             expression=BuildCase(expression,type,definition,parameters);
             type=231; // CASE returns Unicode text.
         }
-        var aggregate = mode is "sum" or "avg" or "count" or "countDistinct" or "min" or "max";
+        var aggregate = mode is "sum" or "avg" or "count" or "countDistinct" or "countRows" or "min" or "max";
         if(mode is "sum" or "avg")
         {
             if(!Numeric.Contains(type)) throw new ServiceExeption("SUM و AVG فقط برای فیلد عددی بدون CASE متنی مجاز هستند.");
@@ -42,6 +43,7 @@ public static class ReportOutputSql
                 ? (mode=="avg"?$"CAST({expression} AS decimal(38,6))":$"CAST({expression} AS decimal(38,0))") : expression;
             expression=(mode=="sum"?"SUM":"AVG")+"("+operand+")";
         }
+        else if(mode=="countRows") expression="COUNT_BIG(*)";
         else if(mode=="count") expression="COUNT_BIG("+expression+")";
         else if(mode=="countDistinct")
         {

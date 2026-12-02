@@ -36,7 +36,6 @@ public class
     public async Task<ReportGetQueryDTO> Handle(ReportGetQueryQuery request,
         CancellationToken cancellationToken)
     {
-        await policy.ValidateReport(request.GUID,cancellationToken);
         ReportGetQueryDTO ReportGetQueryDTO = new ReportGetQueryDTO();
         List<ReportTable> reportTables = await ReportService.db.ReportTable
             .Include(a => a.ChildTable).ThenInclude(table => table.SqlDatabase)
@@ -48,6 +47,9 @@ public class
         Report? report = await ReportService.Table.Include(a => a.TargetTable).ThenInclude(a => a.SqlDatabase)
             .FirstOrDefaultAsync(a => a.GUID == request.GUID, cancellationToken);
         if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
+        var explicitColumns=OutputColumnDocument.Read(report.OutputColumnsJson);
+        var explicitIds=explicitColumns?.Select(c=>c.ReportFieldGuid).Distinct().ToArray();
+        await policy.ValidateReport(request.GUID,cancellationToken,explicitIds);
         string TargetTableAlias = report.TargetTable.EnName;
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
@@ -57,19 +59,23 @@ public class
 
         stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
-        var allActiveFields = await ReportService.db.ReportField.Include(a => a.Field)
-            .Where(a => a.ReportGUID == request.GUID && a.IsActive == true)
-            .OrderBy(a => a.Gorder).ThenBy(a => a.GUID).ToListAsync(cancellationToken);
-        var byJoin = reportTables.ToDictionary(t=>t.GUID);
-        var outputColumns = new List<OutputSqlColumn>();
-        foreach(var field in allActiveFields)
+        var fieldQuery=ReportService.db.ReportField.AsNoTracking().Include(a=>a.Field).Where(a=>a.ReportGUID==request.GUID);
+        var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)))
+            .OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(cancellationToken);
+        var fieldMap=allFields.ToDictionary(f=>f.GUID);
+        var definitions=explicitColumns??OutputColumnDocument.Legacy(allFields);
+        var byJoin=reportTables.ToDictionary(t=>t.GUID);
+        var outputColumns=new List<OutputSqlColumn>();
+        foreach(var definition in definitions)
         {
+            if(!fieldMap.TryGetValue(definition.ReportFieldGuid,out var field))throw new ServiceExeption("فیلد مبنای ستون خروجی یافت نشد.");
             var sourceTable=field.ReportTableGUID is Guid joinId ? byJoin[joinId].ParentTable : report.TargetTable;
             var alias=field.ReportTableGUID is Guid id ? byJoin[id].ParentTableAlias : TargetTableAlias;
             var column=sources[Reference(sourceTable)].Columns.FirstOrDefault(c=>c.ColumnName==field.Field.EnName)
-                ?? throw new ServiceExeption("ستون خروجی در منبع SQL یافت نشد.");
-            outputColumns.Add(ReportOutputSql.Build(alias,field.Field.EnName,alias+"_"+field.Field.EnName,field.Field.Name,column.SystemTypeId,
-                new OutputSettings(field.OutputMode,field.OutputLabel,ReportOutputSql.ReadCase(field.CaseDefinitionJson)),ReportGetQueryDTO.Parameters));
+                ??throw new ServiceExeption("ستون خروجی در منبع SQL یافت نشد.");
+            var outputAlias=explicitColumns==null?alias+"_"+field.Field.EnName:OutputColumnDocument.Alias(definition.Guid);
+            outputColumns.Add(ReportOutputSql.Build(alias,field.Field.EnName,outputAlias,field.Field.Name,column.SystemTypeId,
+                new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),ReportGetQueryDTO.Parameters));
         }
         var output=ReportOutputSql.Compose(outputColumns);
         ReportGetQueryDTO.Columns.AddRange(outputColumns.Select(col=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0}));

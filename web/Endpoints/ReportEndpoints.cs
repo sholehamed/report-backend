@@ -25,10 +25,20 @@ public class Report : EndpointGroupBase
             .MapGet(GetQuery, "GetQuery/{Guid}")
             .MapGet(GetOutputDesign,"OutputDesign/{reportGuid:guid}")
             .MapPut(SaveOutputDesign,"OutputDesign")
+            .MapGet(GetOutputColumns,"OutputColumns/{reportGuid:guid}")
+            .MapPut(SaveOutputColumns,"OutputColumns")
+            .MapPost(Preview,"Preview/{reportGuid:guid}")
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
     }
+
+    public async Task<Ok<OutputColumnsDto>> GetOutputColumns(ISender sender,Guid reportGuid,CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(new GetOutputColumnsQuery(reportGuid),ct));
+    public async Task<Ok<OutputColumnsDto>> SaveOutputColumns(ISender sender,SaveOutputColumnsCommand command,CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(command,ct));
+    public async Task<Ok<ReportPreviewDto>> Preview(ISender sender,Guid reportGuid,ReportGetResultQuery request,CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize),ct));
 
     public async Task<Ok<OutputDesignDto>> GetOutputDesign(ISender sender,Guid reportGuid,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(new GetOutputDesignQuery(reportGuid),ct));

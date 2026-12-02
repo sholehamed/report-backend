@@ -24,46 +24,36 @@ public record ReportGetResultQuery : IRequest<PaginatedList<object>>
 
 
 
-public class
-    ReportGetResultHandler : IRequestHandler<ReportGetResultQuery, PaginatedList<object>>
+public sealed record ReportPreviewQuery(Guid ReportGuid,int PageNumber=1,int PageSize=25):IRequest<ReportPreviewDto>;
+public sealed record ReportPreviewDto(IReadOnlyList<TableConfig> Columns,IReadOnlyList<object> Data,int TotalCount,int PageNumber,int PageSize,int TotalPages);
+
+public sealed class ReportResultService(DapperRepository dapperRepository,AuthService authService,ISender mediator,Application.Repository.ExternalService externalService)
 {
-    private readonly DapperRepository dapperRepository;
-    private readonly AuthService authService;
-    private readonly IMediator mediator;
-    private readonly Application.Repository.ExternalService externalService;
-
-    public ReportGetResultHandler(DapperRepository dapperRepository, AuthService authService, IMediator mediator, Application.Repository.ExternalService externalService)
+    public async Task<ReportPreviewDto> Read(Guid reportId,int page,int size,CancellationToken ct)
     {
-        this.dapperRepository = dapperRepository;
-        this.authService = authService;
-        this.mediator = mediator;
-        this.externalService = externalService;
-    }
-
-    public async Task<PaginatedList<object>> Handle(ReportGetResultQuery request,
-        CancellationToken cancellationToken)
-    {
-        if (request.PageNumber < 1 || request.PageSize < 1)
-            throw new Application.Common.Exceptions.ServiceExeption("شماره صفحه و تعداد رکورد باید بیشتر از صفر باشد.");
-
-        var userId = authService.GetUserGUID();
-        var username = authService.GetUsernameFromToken().Replace("Username:", "").Trim();
-        var res = await mediator.Send(new ReportGetQueryQuery(request.ReportGuid), cancellationToken);
-        var parameters = new List<DapperParam>
+        if(page<1 || size<1 || size>500)
+            throw new Application.Common.Exceptions.ServiceExeption("شماره صفحه و تعداد رکورد معتبر نیست (حداکثر ۵۰۰).");
+        var compiled=await mediator.Send(new ReportGetQueryQuery(reportId),ct);
+        var parameters=new List<DapperParam>
         {
-            new("UserGUID", userId),
-            new("Username", username),
-            new("reportOffset", ReportPagingSql.Offset(request.PageNumber, request.PageSize)),
-            new("reportPageSize", request.PageSize)
+            new("UserGUID",authService.GetUserGUID()),new("Username",authService.GetUsernameFromToken().Replace("Username:","").Trim()),
+            new("reportOffset",ReportPagingSql.Offset(page,size)),new("reportPageSize",size)
         };
-
-        parameters.AddRange(res.Parameters);
-        if (res.RequiresOrgLocation)
-            parameters.Add(new DapperParam("CurrentOrgLocationGUID",await externalService.GetCurrentOrgLocation()));
-
-        var (count, rows) = await dapperRepository.GetReportPageAsync(
-            ReportPagingSql.BuildBatch(res.Query), parameters, cancellationToken);
-
-        return new PaginatedList<object>(rows, count, request.PageNumber, request.PageSize);
+        parameters.AddRange(compiled.Parameters);
+        if(compiled.RequiresOrgLocation)parameters.Add(new("CurrentOrgLocationGUID",await externalService.GetCurrentOrgLocation()));
+        var (count,rows)=await dapperRepository.GetReportPageAsync(ReportPagingSql.BuildBatch(compiled.Query),parameters,ct);
+        return new(compiled.Columns,rows,count,page,size,(int)Math.Ceiling(count/(double)size));
+    }
+}
+public sealed class ReportPreviewHandler(ReportResultService service):IRequestHandler<ReportPreviewQuery,ReportPreviewDto>
+{
+    public Task<ReportPreviewDto> Handle(ReportPreviewQuery request,CancellationToken ct)=>service.Read(request.ReportGuid,request.PageNumber,request.PageSize,ct);
+}
+public sealed class ReportGetResultHandler(ReportResultService service):IRequestHandler<ReportGetResultQuery,PaginatedList<object>>
+{
+    public async Task<PaginatedList<object>> Handle(ReportGetResultQuery request,CancellationToken ct)
+    {
+        var result=await service.Read(request.ReportGuid,request.PageNumber,request.PageSize,ct);
+        return new PaginatedList<object>(result.Data,result.TotalCount,result.PageNumber,result.PageSize);
     }
 }
