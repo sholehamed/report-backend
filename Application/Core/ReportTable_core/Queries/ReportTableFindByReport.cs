@@ -1,3 +1,5 @@
+using Application.Core.Report_core.Queries;
+
 namespace Application.Core.ReportTable_core.Queries;
 
 public record ReportTableFindByReportQuery(Guid ReportGUID) : IRequest<List<ReportTableFindByReportDTO>>
@@ -20,6 +22,8 @@ public record ReportTableFindByReportDTO : IMapFrom<ReportTable>
     public string? ChildColumnName { get; init; }
     public string? ParentColumnName { get; init; }
     public int Level { get; init; }
+    public string? SourceLabel { get; init; }
+    public string? SourcePath { get; init; }
     
 
     public void Mapping(Profile profile)
@@ -76,6 +80,9 @@ join [Table] on [Table].GUID=ReportTable.ParentTableGUID
                     }))
                 .ToList();
 
-        return ReportTableFindByReportDTOs;
+        var root=ReportTableFindByReportDTOs.FirstOrDefault(r=>r.GUID==Guid.Empty)?.ParentTableGUID;
+        if(!root.HasValue)return ReportTableFindByReportDTOs;
+        var labels=await ReportSourceLabels.Read(ReportTableService.db,request.ReportGUID,root.Value,cancellationToken);
+        return ReportTableFindByReportDTOs.Select(r=>labels.TryGetValue(r.GUID,out var label)?r with{SourceLabel=label.Label,SourcePath=label.Path}:r).ToList();
     }
 }

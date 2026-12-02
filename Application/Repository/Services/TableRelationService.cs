@@ -25,6 +25,8 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
             &&(r.ChildTableAlias==a.Alias||(a.Guid==Guid.Empty&&string.IsNullOrWhiteSpace(r.ChildTableAlias)))
             &&r.ParentTableGUID==s.To&&r.TableRelationGUID==s.RelationGuid
             &&r.ChildColumnName==s.FromKey&&r.ParentColumnName==s.ToKey));
+        var keyIds=paths.SelectMany(p=>p.Steps.SelectMany(s=>new[]{s.From,s.To})).Concat(existing.SelectMany(j=>new[]{j.ChildTableGUID??Guid.Empty,j.ParentTableGUID??Guid.Empty})).Append(root.GUID);
+        var keys=await ReportSourceLabels.Keys(db,keyIds,ct);
         var result=new List<TableRelationGetRelationsDTO>();
         foreach(var path in paths)
         {
@@ -43,7 +45,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
                 child=new RelationAnchor(join.GUID,step.To,alias,join.Level);
             }
             result.Add(new TableRelationGetRelationsDTO{Hash=path.Hash(reportId),Start=path.Anchor.Guid,Level=joins.Count,
-                Path=string.Join(" → ",labels),ReportTables=joins});
+                Path=string.Join(" → ",labels),DisplayPath=ReportSourceLabels.Build(root,existing.Concat(joins),tables,keys).GetValueOrDefault(joins.Last().GUID)?.Path,ReportTables=joins});
         }
         return result;
     }

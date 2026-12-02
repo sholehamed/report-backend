@@ -36,13 +36,14 @@ public sealed class ReportFilterService(IApplicationDbContext db,ReportFieldPoli
         static SourceReference Ref(Table t)=>new(t.SqlDatabase.EnName,t.Schema,t.EnName);
         var physical=await metadata.ReadAsync(rows.Select(r=>Ref(r.Field.Table)),ct);
         var fields=new List<FilterField>();var bindings=new Dictionary<Guid,FilterBinding>();
+        var labels=only==null?await ReportSourceLabels.Read(db,report.GUID,report.TargetTableGUID,ct):null;
         foreach(var r in rows)
         {
             if(r.ReportTableGUID.HasValue?(r.ReportTable==null||r.ReportTable.ReportGUID!=report.GUID||r.ReportTable.ParentTableGUID!=r.Field.TableGUID):r.Field.TableGUID!=root.GUID)continue;
             var column=physical[Ref(r.Field.Table)].Columns.FirstOrDefault(c=>c.ColumnName==r.Field.EnName);
             if(column==null)continue;
             var alias=r.ReportTable?.ParentTableAlias??root.EnName;
-            fields.Add(new(r.GUID,r.Field.Name,r.ReportTable==null?root.Name:alias,r.Field.EnName,ReportFilterSql.Type(column.SystemTypeId)));
+            fields.Add(new(r.GUID,r.Field.Name,labels?.GetValueOrDefault(r.ReportTableGUID??Guid.Empty)?.Path??(r.ReportTable==null?root.Name:alias),r.Field.EnName,ReportFilterSql.Type(column.SystemTypeId)));
             bindings[r.GUID]=new(SqlSourceMetadata.Quote(alias)+"."+SqlSourceMetadata.Quote(column.ColumnName),column.SystemTypeId);
         }
         return(fields.OrderBy(f=>f.Source).ThenBy(f=>f.Label).ToList(),bindings);

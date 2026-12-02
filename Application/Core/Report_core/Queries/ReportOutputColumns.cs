@@ -11,7 +11,7 @@ namespace Application.Core.Report_core.Queries;
 // OutputColumnDefinition independently identifies an ordered output expression.
 public sealed record OutputColumnDefinition(Guid Guid,Guid ReportFieldGuid,string Mode,string? Label,
     [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition);
-public sealed record OutputSourceField(Guid Guid,Guid FieldGuid,Guid? ReportTableGuid,string SourceName,string Name,string EnName,string FieldType);
+public sealed record OutputSourceField(Guid Guid,Guid FieldGuid,Guid? ReportTableGuid,string SourceName,string Name,string EnName,string FieldType,string? SourceLabel=null,string? SourceAlias=null);
 public sealed record OutputColumnsDto(Guid ReportGuid,string ReportName,string Revision,IReadOnlyList<OutputSourceField> Fields,
     IReadOnlyList<OutputColumnDefinition> Columns,int HiddenColumnCount);
 public sealed record GetOutputColumnsQuery(Guid ReportGuid):IRequest<OutputColumnsDto>;
@@ -62,9 +62,12 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
         var role=policy.Role;
         var rows=await policy.VisibleReportFields(role).AsNoTracking().Where(f=>f.ReportGUID==id)
             .Include(f=>f.Field).Include(f=>f.ReportTable).OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(ct);
-        var root=await db.Table.AsNoTracking().Where(t=>t.GUID==report.TargetTableGUID).Select(t=>t.Name).SingleOrDefaultAsync(ct)??"جدول مبنا";
-        var available=rows.Select(f=>new OutputSourceField(f.GUID,f.FieldGUID,f.ReportTableGUID,
-            f.ReportTable==null?root:f.ReportTable.ParentTableAlias,f.Field.Name,f.Field.EnName,f.Field.FieldType)).ToList();
+        var labels=await ReportSourceLabels.Read(db,id,report.TargetTableGUID,ct);
+        var available=rows.Select(f=>{
+            var label=labels.GetValueOrDefault(f.ReportTableGUID??Guid.Empty);
+            return new OutputSourceField(f.GUID,f.FieldGUID,f.ReportTableGUID,
+                label?.Path??f.ReportTable?.ParentTableAlias??"جدول مبنا",f.Field.Name,f.Field.EnName,f.Field.FieldType,label?.Label,label?.Alias);
+        }).ToList();
         var definitions=await Definitions(report,ct);
         var permitted=available.Select(f=>f.Guid).ToHashSet();
         var visible=definitions.Where(c=>permitted.Contains(c.ReportFieldGuid)).ToList();
