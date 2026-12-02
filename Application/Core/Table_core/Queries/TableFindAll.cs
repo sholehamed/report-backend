@@ -69,7 +69,19 @@ public class
             var allowed = policy.AllowedFields(role);
             sources = sources.Where(t=>allowed.Any(f=>f.TableGUID==t.GUID));
         }
-        var result = await sources.ProjectTo<TableFindAllDTO>(TableService.mapper.ConfigurationProvider).ToListAsync(cancellationToken);
+        // Materialize the fully filtered source query before mapping. Keep the role
+        // and catalog predicates in SQL; avoid AutoMapper's IQueryable projection.
+        var rows = await sources.ToListAsync(cancellationToken);
+        var result = rows.Select(t => new TableFindAllDTO
+        {
+            GUID = t.GUID,
+            SqlDatabaseGUID = t.SqlDatabaseGUID,
+            CategoryGUID = t.CategoryGUID,
+            Name = t.Name,
+            EnName = t.EnName,
+            KeyName = t.KeyName,
+            Schema = t.Schema
+        }).ToList();
         if (request.ForDesigner && environment.IsDevelopment())
             logger.LogInformation("DesignerSources: RoleGUID={RoleGuid}, SqlDatabaseGUID={CatalogGuid}, SourceCount={SourceCount}",
                 role, request.SqlDatabaseGUID, result.Count);
