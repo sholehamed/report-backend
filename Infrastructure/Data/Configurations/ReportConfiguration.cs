@@ -11,6 +11,7 @@ public class ReportConfiguration : IEntityTypeConfiguration<Report>
     {
         builder.HasKey(u=>u.GUID);
         builder.Property(t=>t.OutputColumnsJson).IsConcurrencyToken();
+        builder.Property(t=>t.ChartsJson).IsConcurrencyToken();
         
 
 

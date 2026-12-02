@@ -10,6 +10,8 @@ public record TableConfig
     public string PersianName { get; set; }
     [PropConfig("FilterTypeBy")]
     public int FilterTypeBy { get; set; }
+    public Guid OutputGuid { get; set; }
+    public bool IsNumeric { get; set; }
 
 
     public void Mapping(Profile profile)

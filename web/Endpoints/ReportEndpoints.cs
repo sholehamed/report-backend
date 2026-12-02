@@ -28,10 +28,19 @@ public class Report : EndpointGroupBase
             .MapGet(GetOutputColumns,"OutputColumns/{reportGuid:guid}")
             .MapPut(SaveOutputColumns,"OutputColumns")
             .MapPost(Preview,"Preview/{reportGuid:guid}")
+            .MapGet(GetChartDesign,"ChartDesign/{reportGuid:guid}")
+            .MapPut(SaveChartDesign,"ChartDesign")
+            .MapGet(ReadCharts,"Charts/{reportGuid:guid}")
+            .MapPost(PreviewChart,"ChartPreview/{reportGuid:guid}")
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
     }
+
+    public async Task<Ok<ChartDesignDto>> GetChartDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetChartDesignQuery(reportGuid),ct));
+    public async Task<Ok<ChartDesignDto>> SaveChartDesign(ISender sender,SaveChartDesignCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
+    public async Task<Ok<IReadOnlyList<ChartData>>> ReadCharts(ISender sender,Guid reportGuid,Guid? chartGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new ReadReportChartsQuery(reportGuid,chartGuid),ct));
+    public async Task<Ok<ChartData>> PreviewChart(ISender sender,Guid reportGuid,ChartDefinition chart,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new PreviewChartCommand(reportGuid,chart),ct));
 
     public async Task<Ok<OutputColumnsDto>> GetOutputColumns(ISender sender,Guid reportGuid,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(new GetOutputColumnsQuery(reportGuid),ct));

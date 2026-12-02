@@ -78,7 +78,7 @@ public class
                 new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),ReportGetQueryDTO.Parameters));
         }
         var output=ReportOutputSql.Compose(outputColumns);
-        ReportGetQueryDTO.Columns.AddRange(outputColumns.Select(col=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0}));
+        ReportGetQueryDTO.Columns.AddRange(outputColumns.Select((col,i)=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0,OutputGuid=definitions[i].Guid,IsNumeric=col.IsNumeric}));
         var knownAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetTableAlias };
         foreach (ReportTable reportTable in reportTables)
         {

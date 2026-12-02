@@ -10,6 +10,7 @@ public class Report:BaseEntity
     
     // Null means legacy ReportField output selection; an empty JSON array is an explicit empty output.
     public string? OutputColumnsJson { get; set; }
+    public string? ChartsJson { get; set; }
     public virtual ICollection<ReportTable> ReportTables { get; set; } = new List<ReportTable>();
     public virtual Table TargetTable { get; set; } = null!;
 }

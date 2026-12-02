@@ -29,18 +29,21 @@ public sealed record ReportPreviewDto(IReadOnlyList<TableConfig> Columns,IReadOn
 
 public sealed class ReportResultService(DapperRepository dapperRepository,AuthService authService,ISender mediator,Application.Repository.ExternalService externalService)
 {
+    public async Task<List<DapperParam>> Parameters(ReportGetQueryDTO compiled)
+    {
+        var parameters=new List<DapperParam>{new("UserGUID",authService.GetUserGUID()),new("Username",authService.GetUsernameFromToken().Replace("Username:","").Trim())};
+        parameters.AddRange(compiled.Parameters);
+        if(compiled.RequiresOrgLocation)parameters.Add(new("CurrentOrgLocationGUID",await externalService.GetCurrentOrgLocation()));
+        return parameters;
+    }
     public async Task<ReportPreviewDto> Read(Guid reportId,int page,int size,CancellationToken ct)
     {
         if(page<1 || size<1 || size>500)
             throw new Application.Common.Exceptions.ServiceExeption("شماره صفحه و تعداد رکورد معتبر نیست (حداکثر ۵۰۰).");
         var compiled=await mediator.Send(new ReportGetQueryQuery(reportId),ct);
-        var parameters=new List<DapperParam>
-        {
-            new("UserGUID",authService.GetUserGUID()),new("Username",authService.GetUsernameFromToken().Replace("Username:","").Trim()),
-            new("reportOffset",ReportPagingSql.Offset(page,size)),new("reportPageSize",size)
-        };
-        parameters.AddRange(compiled.Parameters);
-        if(compiled.RequiresOrgLocation)parameters.Add(new("CurrentOrgLocationGUID",await externalService.GetCurrentOrgLocation()));
+        var parameters=await Parameters(compiled);
+        parameters.Add(new("reportOffset",ReportPagingSql.Offset(page,size)));
+        parameters.Add(new("reportPageSize",size));
         var (count,rows)=await dapperRepository.GetReportPageAsync(ReportPagingSql.BuildBatch(compiled.Query),parameters,ct);
         return new(compiled.Columns,rows,count,page,size,(int)Math.Ceiling(count/(double)size));
     }
