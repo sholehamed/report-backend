@@ -40,12 +40,12 @@ public class UpdateTableRelationCommandHandler : IRequestHandler<UpdateTableRela
 
     public async Task Handle(UpdateTableRelationCommand request, CancellationToken cancellationToken)
     {
-        var json=JoinConditionSql.Write(request.Conditions);
-        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken,request.GUID,json);
         TableRelation? OldEntity = await TableRelationService.Table
             .SingleOrDefaultAsync(r=>r.GUID==request.GUID,cancellationToken);
 
         Guard.Against.NotFound(request.GUID, OldEntity);
+        var json=request.Conditions==null?OldEntity!.JoinConditionsJson:JoinConditionSql.Write(request.Conditions);
+        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken,request.GUID,json);
         
         if(request.ApplyToExistingReports)
         {

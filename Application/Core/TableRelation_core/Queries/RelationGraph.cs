@@ -5,7 +5,7 @@ namespace Application.Core.TableRelation_core.Queries;
 
 public sealed record RelationEdge(Guid Guid,Guid From,Guid To,string FromKey,string ToKey,string? ConditionsJson=null);
 public sealed record RelationAnchor(Guid Guid,Guid TableGuid,string Alias,int Level);
-public sealed record RelationStep(Guid RelationGuid,Guid From,Guid To,string FromKey,string ToKey);
+public sealed record RelationStep(Guid RelationGuid,Guid From,Guid To,string FromKey,string ToKey,string? ConditionsJson=null);
 public sealed record RelationPath(RelationAnchor Anchor,IReadOnlyList<RelationStep> Steps)
 {
     public string Hash(Guid reportGuid)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
