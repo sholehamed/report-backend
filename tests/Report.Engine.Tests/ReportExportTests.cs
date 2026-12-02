@@ -45,12 +45,35 @@ public class ReportExportTests
         var first=(IDictionary<string,object>)rows[0];
         Assert.Equal(new[]{"value","rowId"},first.Keys.ToArray());
         Assert.All(rows,r=>Assert.True(Convert.ToInt64(((IDictionary<string,object>)r)["rowId"])<=600));
-        Assert.Equal(11,(await con.QueryAsync(sql,new{max=600,exportLimit=11})).Count());
+        Assert.Equal(600,(await con.QueryAsync(sql,new{max=600,exportLimit=11})).Count());
+        Assert.Equal(11,(await con.QueryAsync(ReportExportService.BuildSql(compiled,columns,true),new{max=600,exportLimit=11})).Count());
+    }
+    [Fact]
+    public async Task ExcelSplitsSheetsWithoutDroppingRows()
+    {
+        async IAsyncEnumerable<object?[]> Rows()
+        {
+            await Task.CompletedTask;
+            for(var i=1;i<=5;i++)yield return new object?[]{i};
+        }
+        using var stream=new MemoryStream();
+        await ReportExportWriter.ExcelToAsync(stream,new[]{"Number"},Rows(),maxDataRows:2);
+        stream.Position=0;
+        using var zip=new ZipArchive(stream,ZipArchiveMode.Read);
+        XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var values=new List<string>();
+        for(var i=1;i<=3;i++)
+        {
+            using var entry=zip.GetEntry($"xl/worksheets/sheet{i}.xml")!.Open();
+            var xml=XDocument.Load(entry);
+            values.AddRange(xml.Descendants(ns+"v").Select(v=>v.Value));
+        }
+        Assert.Equal(new[]{"1","2","3","4","5"},values);
     }
     [Fact]
     public void LimitsBoundBothRowsAndCells()
     {
-        Assert.Equal(50000,ReportExportService.RowLimit("csv",2));Assert.Equal(2000,ReportExportService.RowLimit("xlsx",500));
+        Assert.Equal(int.MaxValue,ReportExportService.RowLimit("csv",2));Assert.Equal(int.MaxValue,ReportExportService.RowLimit("xlsx",500));
         Assert.Equal(100,ReportExportService.RowLimit("pdf",100));
     }
 }
