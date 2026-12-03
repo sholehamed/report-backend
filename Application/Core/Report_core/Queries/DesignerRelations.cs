@@ -5,8 +5,9 @@ namespace Application.Core.Report_core.Queries;
 
 // All inputs are semantic field/source identifiers; physical SQL identifiers are resolved only here.
 public sealed record DesignerRelationFieldsQuery(Guid ReportGuid,Guid TargetGuid):IRequest<IReadOnlyList<DesignerItem>>;
+public sealed record DesignerRelationMutationResult(DesignerItem? DetachedSource);
 public sealed record DesignerRelationMutationCommand(Guid ReportGuid,string Revision,string Operation,
-    Guid? JoinGuid=null,Guid? FromFieldGuid=null,Guid? ToFieldGuid=null,Guid? TargetTableGuid=null,string? JoinMode=null):IRequest;
+    Guid? JoinGuid=null,Guid? FromFieldGuid=null,Guid? ToFieldGuid=null,Guid? TargetTableGuid=null,string? JoinMode=null):IRequest<DesignerRelationMutationResult>;
 
 public sealed class DesignerRelationFieldsHandler(IApplicationDbContext db,ReportFieldPolicy policy)
     :IRequestHandler<DesignerRelationFieldsQuery,IReadOnlyList<DesignerItem>>
@@ -48,9 +49,9 @@ public static class DesignerRelationTree
 }
 
 public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,ReportFieldPolicy policy,OutputColumnsService outputs,TableRelationService relations)
-    :IRequestHandler<DesignerRelationMutationCommand>
+    :IRequestHandler<DesignerRelationMutationCommand,DesignerRelationMutationResult>
 {
-    public async Task Handle(DesignerRelationMutationCommand cmd,CancellationToken ct)
+    public async Task<DesignerRelationMutationResult> Handle(DesignerRelationMutationCommand cmd,CancellationToken ct)
     {
         var report=await db.Report.Include(r=>r.TargetTable).SingleOrDefaultAsync(r=>r.GUID==cmd.ReportGuid,ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
@@ -68,7 +69,8 @@ public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,Rep
         var settings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
         var existing=cmd.JoinGuid.HasValue?joins.SingleOrDefault(j=>j.GUID==cmd.JoinGuid.Value):null;
         if(cmd.JoinGuid.HasValue&&existing==null)throw new ServiceExeption("ارتباط یافت نشد.");
-        if(cmd.Operation=="delete")
+        DesignerItem? detached=null;
+        if(cmd.Operation is "delete" or "detach")
         {
             if(existing==null)throw new ServiceExeption("منبع اصلی قابل حذف نیست.");
             if(joins.Any(j=>j.GUID!=existing.GUID&&string.Equals(j.ChildTableAlias,existing.ParentTableAlias,StringComparison.OrdinalIgnoreCase)))
@@ -79,6 +81,12 @@ public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,Rep
                (report.OutputColumnsJson==null&&fields.Any(f=>f.IsActive))||
                await db.ConditionGroup.AnyAsync(c=>c.ReportGUID==cmd.ReportGuid&&c.TargetFieldGUID.HasValue&&ids.Contains(c.TargetFieldGUID.Value),ct))
                 throw new ServiceExeption("ابتدا ستون‌ها، محاسبات و شرط‌های وابسته به این منبع را حذف کنید.");
+            if(cmd.Operation=="detach")
+            {
+                var table=await db.Table.AsNoTracking().SingleOrDefaultAsync(t=>t.GUID==existing.ParentTableGUID,ct)
+                    ??throw new ServiceExeption("منبع مقصد یافت نشد.");
+                detached=new DesignerItem(table.GUID,SemanticLabels.Title(table.Name,table.EnName,"منبع اطلاعاتی"));
+            }
             db.ReportField.RemoveRange(fields);db.ReportTable.Remove(existing);
             settings.Positions.Remove(existing.GUID);settings.JoinModes.Remove(existing.GUID);
         }
@@ -138,5 +146,6 @@ public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,Rep
         // Force a new optimistic-concurrency version even for key-only changes.
         report.DesignerSettingsJson=DesignerSettingsDocument.Write(settings with{GraphRevision=Guid.NewGuid()});
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("گزارش هم‌زمان تغییر کرده است؛ بازخوانی کنید.");}
+        return new DesignerRelationMutationResult(detached);
     }
 }
