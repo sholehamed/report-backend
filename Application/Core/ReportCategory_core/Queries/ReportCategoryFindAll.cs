@@ -44,7 +44,7 @@ public class
         CancellationToken cancellationToken)
     {
         
-        return await ReportCategoryService.Table.AsNoTracking()
+        return await ReportCategoryService.Table.AsNoTracking().Where(x => !x.IsDelete).OrderBy(x=>x.SortOrder).ThenBy(x=>x.Title)
             .ProjectTo<ReportCategoryFindAllDTO>(ReportCategoryService.mapper.ConfigurationProvider).ToListAsync();
     }
 }

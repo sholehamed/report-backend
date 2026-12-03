@@ -1,0 +1,32 @@
+name: Report engine baseline
+on:
+  pull_request:
+    branches: [main, 'rpt-01/report-engine-baseline', 'rpt-02/catalog-metadata', 'rpt-03/source-policies', 'rpt-04/field-permission-storage', 'rpt-05/field-permission-enforcement', 'rpt-06/designer-workspace', 'rpt-07/source-relations', 'rpt-08/chart-designer', 'rpt-09/condition-filters', 'rpt-10/export-engine', 'rpt-11/semantic-designer', 'rpt-12/diagram-relations', 'rpt-13/sort-aggregate-filters', 'rpt-14/advanced-calculations', 'rpt-15/dynamic-lookup', 'rpt-16/regression-review']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  engine:
+    runs-on: ubuntu-latest
+    env:
+      REPORT_TEST_SQL: "Server=127.0.0.1,1433;Database=tempdb;User Id=sa;Password=Report_CI_Local!42;TrustServerCertificate=True"
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: "Report_CI_Local!42"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Report_CI_Local!42' -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - run: dotnet build web/web.csproj --configuration Release
+      - run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj --configuration Release

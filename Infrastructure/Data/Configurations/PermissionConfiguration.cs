@@ -8,7 +8,12 @@ namespace Domain.Models.Configurations
     {
         public void Configure(EntityTypeBuilder<Permission> entity)
         {
+            entity.ToTable("Permission");
             entity.HasKey(e => e.GUID).HasName("PK_TableReportCategorie");
+            entity.HasIndex(e => new { e.RoleGuid, e.FieldGuid, e.OrglocationGUID })
+                .IsUnique().HasFilter("[IsDelete] = 0 AND [RoleGUID] IS NOT NULL")
+                .HasDatabaseName("UX_Permission_ActiveRoleFieldOrg");
+            entity.HasOne(e => e.Field).WithMany().HasForeignKey(e => e.FieldGuid).OnDelete(DeleteBehavior.Restrict);
 
             entity.Property(e => e.GUID)
                 .ValueGeneratedNever()
@@ -17,7 +22,7 @@ namespace Domain.Models.Configurations
                 .IsRequired()
                 .HasMaxLength(256)
                 .HasColumnName("CreatedByIP");
-            entity.Property(e => e.Deleted)
+            entity.Property(e => e.DeletedByIP)
                 .HasMaxLength(256)
                 .HasColumnName("DeletedByIP");
             entity.Property(e => e.FieldGuid).HasColumnName("FieldGUID");

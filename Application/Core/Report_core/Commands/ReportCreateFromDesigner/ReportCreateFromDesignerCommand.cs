@@ -18,11 +18,13 @@ public class ReportCreateFromDesignerCommandHandler : IRequestHandler<ReportCrea
 {
     private ReportService ReportService;
     private ReportFieldService ReportFieldService;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportCreateFromDesignerCommandHandler(ReportService reportService, ReportFieldService reportFieldService)
+    public ReportCreateFromDesignerCommandHandler(ReportService reportService, ReportFieldService reportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         ReportService = reportService;
         ReportFieldService = reportFieldService;
+        this.policy = policy;
     }
 
     public async Task<Guid> Handle(ReportCreateFromDesignerCommand request, CancellationToken cancellationToken)
@@ -30,6 +32,7 @@ public class ReportCreateFromDesignerCommandHandler : IRequestHandler<ReportCrea
         Guid ReportGUID = Guid.Empty;
         if (request.ReportGUID.HasValue == false)
         {
+            await policy.RequireSource(request.ChildTableGUID,cancellationToken);
             Report entity = ReportService.mapper.Map<Report>(request);
             entity.TargetTableGUID = request.ChildTableGUID;
             ReportService.Table.Add(entity);

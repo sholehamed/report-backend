@@ -10,6 +10,10 @@ public class ReportConfiguration : IEntityTypeConfiguration<Report>
     public void Configure(EntityTypeBuilder<Report> builder)
     {
         builder.HasKey(u=>u.GUID);
+        builder.Property(t=>t.OutputColumnsJson).IsConcurrencyToken();
+        builder.Property(t=>t.ChartsJson).IsConcurrencyToken();
+        builder.Property(t=>t.FilterDesignJson).IsConcurrencyToken();
+        builder.Property(t=>t.DesignerSettingsJson).IsConcurrencyToken();
         
 
 
