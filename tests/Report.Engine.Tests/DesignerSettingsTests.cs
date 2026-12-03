@@ -22,6 +22,21 @@ public class DesignerSettingsTests
         Assert.NotEqual(DesignerSettingsDocument.Revision(null),DesignerSettingsDocument.Revision(json));
     }
     [Fact]
+    public void DimensionsRoundTripAndLegacyPositionsRemainValid()
+    {
+        var id=Guid.NewGuid();
+        var legacy=DesignerSettingsDocument.Read("{\"positions\":{},\"joinModes\":{}}");
+        Assert.Empty(legacy.Positions);
+        var settings=new DesignerSettings(new(){{id,new(1,2,500,400)}},new(),Guid.NewGuid());
+        var restored=DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(settings));
+        Assert.Equal(500d,restored.Positions[id].Width!.Value);
+        Assert.Equal(400d,restored.Positions[id].Height!.Value);
+        Assert.Equal(settings.GraphRevision,restored.GraphRevision);
+        DesignerSettingsDocument.ValidatePositions(restored.Positions,new HashSet<Guid>{id});
+        Assert.Throws<ServiceExeption>(()=>DesignerSettingsDocument.ValidatePositions(new(){{id,new(1,2,299,400)}},new HashSet<Guid>{id}));
+        Assert.Throws<ServiceExeption>(()=>DesignerSettingsDocument.ValidatePositions(new(){{id,new(1,2,400,1001)}},new HashSet<Guid>{id}));
+    }
+    [Fact]
     public async Task OptionalRelationshipRetainsRootRowsWithoutRelaxingDestinationPredicates()
     {
         var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");

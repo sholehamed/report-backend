@@ -38,12 +38,14 @@ public class ReportTableInsertRelationsCommandHandler : IRequestHandler<ReportTa
     public async Task<Guid> Handle(ReportTableInsertRelationsCommand request, CancellationToken cancellationToken)
     {
         await policy.RequireSource(request.TargetTableGUID,cancellationToken);
+        var db=ReportTableService.db;
+        var report=await db.Report.SingleOrDefaultAsync(r=>r.GUID==request.ReportGUID,cancellationToken)
+            ??throw new ServiceExeption("گزارش یافت نشد.");
         List<TableRelationGetRelationsDTO> relationDatas =
             await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID,cancellationToken);
 
         var dto=relationDatas.SingleOrDefault(a=>a.Hash==request.Hash)
             ??throw new ServiceExeption("مسیر ارتباط تغییر کرده است؛ دوباره مسیر را انتخاب کنید.");
-        var db=ReportTableService.db;
         var joins=dto.ReportTables;
         // Validate actual key columns again; registration may predate schema changes.
         var ids=joins.SelectMany(j=>new[]{j.ChildTableGUID!.Value,j.ParentTableGUID!.Value}).Distinct().ToList();
@@ -66,7 +68,9 @@ public class ReportTableInsertRelationsCommandHandler : IRequestHandler<ReportTa
             foreach(var field in fields.Where(f=>f.TableGUID==join.ParentTableGUID))
                 db.ReportField.Add(new ReportField{ReportGUID=request.ReportGUID,ReportTableGUID=join.GUID,FieldGUID=field.GUID,Gorder=++order,IsActive=false});
         // One EF SaveChanges transaction for joins and available fields; do not change existing output document.
-        await db.SaveChangesAsync(cancellationToken);
+        var settings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
+        report.DesignerSettingsJson=DesignerSettingsDocument.Write(settings with{GraphRevision=Guid.NewGuid()});
+        try{await db.SaveChangesAsync(cancellationToken);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("نقشه هم‌زمان تغییر کرده است؛ مسیرها را بازخوانی کنید.");}
         return joins.Last().GUID;
     }
 }

@@ -35,11 +35,12 @@ public class ReportCreateFromDesignerCommandHandler : IRequestHandler<ReportCrea
             await policy.RequireSource(request.ChildTableGUID,cancellationToken);
             Report entity = ReportService.mapper.Map<Report>(request);
             entity.TargetTableGUID = request.ChildTableGUID;
+            entity.OutputColumnsJson = "[]"; // A new design starts without selected output columns.
             ReportService.Table.Add(entity);
             ReportGUID = entity.GUID;
 
             await ReportService.SaveChangesAsync(cancellationToken);
-            await ReportFieldService.AutoInsertFields(ReportGUID);
+            await ReportFieldService.AutoInsertFields(ReportGUID, selectByDefault: false);
         }
 
         return ReportGUID;

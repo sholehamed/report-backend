@@ -51,7 +51,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
         return result;
     }
 
-    public async Task ValidateKeys(Guid src,Guid dest,string srcKey,string destKey,CancellationToken ct,Guid? current=null,string? conditionsJson=null)
+    public async Task ValidateKeys(Guid src,Guid dest,string srcKey,string destKey,CancellationToken ct,Guid? current=null,string? conditionsJson=null,bool validateDuplicate=true)
     {
         if(src==Guid.Empty||dest==Guid.Empty||string.IsNullOrWhiteSpace(srcKey)||string.IsNullOrWhiteSpace(destKey))
             throw new ServiceExeption("منبع و ستون هر دو طرف رابطه الزامی است.");
@@ -73,7 +73,7 @@ public class TableRelationService(IApplicationDbContext context,IMapper mapper,S
             (left.SystemTypeId!=right.SystemTypeId&&!(numeric.Contains(left.SystemTypeId)&&numeric.Contains(right.SystemTypeId))&&!(text.Contains(left.SystemTypeId)&&text.Contains(right.SystemTypeId))))
             throw new ServiceExeption("نوع داده ستون‌های رابطه سازگار نیست.");
         JoinConditionSql.Compile(conditionsJson,physical[a],physical[b],"src","dest",new());
-        if(await Table.AnyAsync(r=>(!current.HasValue||r.GUID!=current.Value)&&
+        if(validateDuplicate&&await Table.AnyAsync(r=>(!current.HasValue||r.GUID!=current.Value)&&
             ((r.SrcTableGUID==src&&r.DestTableGUID==dest&&r.SrcKey==srcKey&&r.DestKey==destKey)||
              (r.SrcTableGUID==dest&&r.DestTableGUID==src&&r.SrcKey==destKey&&r.DestKey==srcKey)),ct))
             throw new ServiceExeption("این رابطه قبلاً ثبت شده است.");

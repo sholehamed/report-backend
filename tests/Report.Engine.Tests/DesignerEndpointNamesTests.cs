@@ -1,0 +1,26 @@
+using Application.Core.Report_core.Queries;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public class DesignerEndpointNamesTests
+{
+    [Fact]
+    public async Task TableAndReportDesignerEndpointNamesAreGloballyDistinct()
+    {
+        var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Production"});
+        builder.Services.AddMediatR(cfg=>cfg.RegisterServicesFromAssembly(typeof(DesignerSourcesQuery).Assembly));
+        await using var app=builder.Build();
+        new global::Web.Endpoints.Table().Map(app);
+        new global::Web.Endpoints.Report().Map(app);
+        var names=((IEndpointRouteBuilder)app).DataSources.SelectMany(s=>s.Endpoints)
+            .Select(e=>e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName)
+            .Where(n=>n!=null).ToList();
+        Assert.Contains("DesignerSources",names);
+        Assert.Contains("ReportDesignerSources",names);
+        Assert.Empty(names.GroupBy(n=>n,StringComparer.Ordinal).Where(g=>g.Count()>1));
+    }
+}
