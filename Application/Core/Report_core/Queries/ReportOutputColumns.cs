@@ -10,7 +10,7 @@ namespace Application.Core.Report_core.Queries;
 // ReportField identifies an available field in a particular source instance.
 // OutputColumnDefinition independently identifies an ordered output expression.
 public sealed record OutputColumnDefinition(Guid Guid,Guid ReportFieldGuid,string Mode,string? Label,
-    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition);
+    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition,string? SortDirection=null,int? SortPriority=null,List<AggregateCondition>? AggregateConditions=null,ReportFormula? Formula=null);
 public sealed record OutputSourceField(Guid Guid,Guid FieldGuid,Guid? ReportTableGuid,string SourceName,string Name,string EnName,string FieldType,string? SourceLabel=null,string? SourceAlias=null);
 public sealed record OutputColumnsDto(Guid ReportGuid,string ReportName,string Revision,IReadOnlyList<OutputSourceField> Fields,
     IReadOnlyList<OutputColumnDefinition> Columns,int HiddenColumnCount);
@@ -39,6 +39,7 @@ public static class OutputColumnDocument
         if(columns==null || columns.Count>500 || columns.Any(c=>c==null || c.Guid==Guid.Empty || c.ReportFieldGuid==Guid.Empty) ||
             columns.Select(c=>c.Guid).Distinct().Count()!=columns.Count)
             throw new ServiceExeption("شناسه یا تعداد ستون‌های خروجی معتبر نیست (حداکثر ۵۰۰ ستون).");
+        foreach(var c in columns)ReportFormulaSql.Validate(c);
         if(columns.Any(c=>string.IsNullOrWhiteSpace(c.Label)||c.Label.Trim().Length>256))
             throw new ServiceExeption("عنوان هر ستون خروجی الزامی و حداکثر ۲۵۶ کاراکتر است.");
     }
@@ -70,7 +71,7 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
         }).ToList();
         var definitions=await Definitions(report,ct);
         var permitted=available.Select(f=>f.Guid).ToHashSet();
-        var visible=definitions.Where(c=>permitted.Contains(c.ReportFieldGuid)).ToList();
+        var visible=ReportOutputVisibility.Select(definitions,permitted);
         return new(id,report.Name,OutputColumnDocument.Revision(report.OutputColumnsJson,definitions),available,visible,definitions.Count-visible.Count);
     }
     public async Task<OutputColumnsDto> Save(SaveOutputColumnsCommand request,CancellationToken ct)
@@ -82,7 +83,7 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
             throw new ServiceExeption("تنظیمات گزارش تغییر کرده است؛ صفحه را بازخوانی کنید.");
         var role=policy.Role;
         // Never silently remove hidden columns when a restricted role saves a full document.
-        var ids=previous.Concat(request.Columns).Select(c=>c.ReportFieldGuid).Distinct().ToArray();
+        var ids=previous.Concat(request.Columns).SelectMany(ReportFormulaSql.Dependencies).Distinct().ToArray();
         var rows=new List<ReportField>();
         foreach(var chunk in ids.Chunk(500))
             rows.AddRange(await policy.VisibleReportFields(role).AsNoTracking().Where(f=>f.ReportGUID==report.GUID && chunk.Contains(f.GUID))
@@ -91,11 +92,11 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
         var map=rows.ToDictionary(f=>f.GUID);
         var joins=await db.ReportTable.AsNoTracking().Where(t=>t.ReportGUID==report.GUID).ToDictionaryAsync(t=>t.GUID,ct);
         static SourceReference Reference(Field f)=>new(f.Table.SqlDatabase.EnName,f.Table.Schema,f.Table.EnName);
-        var physical=await metadata.ReadAsync(request.Columns.Select(c=>Reference(map[c.ReportFieldGuid].Field)),ct);
+        var physical=await metadata.ReadAsync(request.Columns.SelectMany(ReportFormulaSql.Dependencies).Distinct().Select(id=>Reference(map[id].Field)),ct);
         var output=new List<OutputSqlColumn>();var parameters=new List<DapperParam>();
-        foreach(var definition in request.Columns)
+        (ReportField Row,string Alias,int Type) Resolve(Guid id)
         {
-            var row=map[definition.ReportFieldGuid];
+            var row=map[id];
             var source=Reference(row.Field);string alias;
             if(row.ReportTableGUID is Guid joinId)
             {
@@ -109,10 +110,17 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
             }
             var column=physical[source].Columns.FirstOrDefault(c=>c.ColumnName==row.Field.EnName)
                 ??throw new ServiceExeption("ستون در منبع SQL موجود نیست.");
-            output.Add(ReportOutputSql.Build(alias,row.Field.EnName,OutputColumnDocument.Alias(definition.Guid),row.Field.Name,column.SystemTypeId,
+            return (row,alias,column.SystemTypeId);
+        }
+        FilterBinding Bind(Guid id){var r=Resolve(id);return new(SqlSourceMetadata.Quote(r.Alias)+"."+SqlSourceMetadata.Quote(r.Row.Field.EnName),r.Type);}
+        foreach(var definition in request.Columns)
+        {
+            var r=Resolve(definition.ReportFieldGuid);
+            output.Add(definition.Mode=="formula"?ReportFormulaSql.Build(definition,OutputColumnDocument.Alias(definition.Guid),r.Row.Field.Name,Bind,parameters):
+                ReportOutputSql.Build(r.Alias,r.Row.Field.EnName,OutputColumnDocument.Alias(definition.Guid),r.Row.Field.Name,r.Type,
                 new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),parameters));
         }
-        if(output.Count>0)ReportOutputSql.Compose(output);
+        if(output.Count>0){ReportOutputSql.Compose(output);ReportResultRules.Compile(request.Columns,output,parameters);}
         report.OutputColumnsJson=OutputColumnDocument.Write(request.Columns.Select(c=>c with{Label=c.Label!.Trim()}).ToList());
         try{await db.SaveChangesAsync(ct);}
         catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید.");}

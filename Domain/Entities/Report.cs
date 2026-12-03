@@ -12,6 +12,7 @@ public class Report:BaseEntity
     public string? OutputColumnsJson { get; set; }
     public string? ChartsJson { get; set; }
     public string? FilterDesignJson { get; set; }
+    public string? DesignerSettingsJson { get; set; }
     public virtual ICollection<ReportTable> ReportTables { get; set; } = new List<ReportTable>();
     public virtual Table TargetTable { get; set; } = null!;
 }

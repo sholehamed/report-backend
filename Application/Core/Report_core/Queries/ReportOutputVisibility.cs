@@ -6,7 +6,7 @@ public static class ReportOutputVisibility
     public static List<OutputColumnDefinition> Select(IEnumerable<OutputColumnDefinition> columns,IEnumerable<Guid> allowedReportFields)
     {
         var allowed=allowedReportFields.ToHashSet();
-        return columns.Where(c=>allowed.Contains(c.ReportFieldGuid)).ToList();
+        return columns.Where(c=>ReportFormulaSql.Dependencies(c).All(allowed.Contains)).ToList();
     }
 
     public static bool ChartVisible(ChartDefinition chart,IReadOnlyCollection<Guid> visibleOutputIds)

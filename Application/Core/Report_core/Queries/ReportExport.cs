@@ -21,11 +21,11 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         if(columns<1||columns>500)throw new ServiceExeption("تعداد ستون‌های خروجی معتبر نیست.");
         return format=="pdf"?Math.Min(1000,10000/columns):int.MaxValue;
     }
-    public static string BuildSql(string selectSql,IReadOnlyList<TableConfig> columns,bool limited=false)
+    public static string BuildSql(string selectSql,IReadOnlyList<TableConfig> columns,bool limited=false,IReadOnlyList<ResultSort>? sort=null)
     {
         if(columns.Count==0)throw new ServiceExeption("ستون خروجی وجود ندارد.");
         var projection=string.Join(",",columns.Select(c=>"[export_rows]."+SqlSourceMetadata.Quote(c.Name)));
-        return (limited?"SELECT TOP (@exportLimit) ":"SELECT ")+projection+" FROM ("+selectSql.Trim().TrimEnd(';')+") AS [export_rows]";
+        return (limited?"SELECT TOP (@exportLimit) ":"SELECT ")+projection+" FROM ("+selectSql.Trim().TrimEnd(';')+") AS [export_rows]"+ReportResultRules.OrderClause(sort,"export_rows");
     }
     private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
@@ -36,7 +36,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         var parameters=new DynamicParameters();
         foreach(var p in await execution.Parameters(compiled))parameters.Add(p.Name.TrimStart('@'),p.Value);
         parameters.Add("exportLimit",limit+1);
-        var sql=BuildSql(compiled.Query,columns,true);
+        var sql=BuildSql(compiled.Query,columns,true,compiled.Sort);
         var rows=new List<object?[]>();long chars=0;
         using var reader=await repository.Connection.ExecuteReaderAsync(new CommandDefinition(sql,parameters,commandTimeout:120,cancellationToken:ct));
         while(reader is DbDataReader asyncReader?await asyncReader.ReadAsync(ct):reader.Read())
@@ -74,7 +74,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         {
             async IAsyncEnumerable<object?[]> Rows([System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken token=default)
             {
-                using var reader=await repository.Connection.ExecuteReaderAsync(new CommandDefinition(BuildSql(compiled.Query,columns),parameters,commandTimeout:120,cancellationToken:token));
+                using var reader=await repository.Connection.ExecuteReaderAsync(new CommandDefinition(BuildSql(compiled.Query,columns,sort:compiled.Sort),parameters,commandTimeout:120,cancellationToken:token));
                 while(reader is DbDataReader asyncReader?await asyncReader.ReadAsync(token):reader.Read())
                 {
                     token.ThrowIfCancellationRequested();

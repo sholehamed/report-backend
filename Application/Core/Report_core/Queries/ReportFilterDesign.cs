@@ -77,7 +77,7 @@ public sealed class ReportFilterService(IApplicationDbContext db,ReportFieldPoli
     }
     // Optional filters on hidden fields are not offered; fixed predicates remain fail-closed.
     private static FilterDocument VisibleRuntime(FilterDocument doc,IReadOnlyDictionary<Guid,FilterBinding> bindings)
-        => doc with {Filters=doc.Filters.Where(f=>bindings.ContainsKey(f.FieldGuid)).ToList()};
+        => doc with {Filters=doc.Filters.Where(f=>bindings.ContainsKey(f.FieldGuid)&&(!f.LookupLabelFieldGuid.HasValue||bindings.ContainsKey(f.LookupLabelFieldGuid.Value))).ToList()};
     public async Task<string> Compile(Report report,IReadOnlyList<RuntimeValue>? values,List<DapperParam> args,CancellationToken ct)
     {
         if(report.FilterDesignJson==null)
