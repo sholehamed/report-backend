@@ -62,13 +62,27 @@ public static class SemanticLabels
                 key=toTitle;
             var title=fields.Count>0&&!string.IsNullOrWhiteSpace(key)?key!:name;
             // Unique visible names without exposing physical aliases.
-            var original=title;int n=2;while(nodes.Any(x=>x.Title==title))title=original+" ("+n+++ ")";
+            var original=title;int n=2;while(nodes.Any(x=>x.Title==title))title=original+" ("+(n++)+")";
             var node=new DesignerNode(join.GUID,parent.Guid,title,parent.Path+" / "+title,join.Level,false,fields.Count>0,
                 from?.Guid,to?.Guid,string.IsNullOrWhiteSpace(fromTitle)?null:fromTitle,string.IsNullOrWhiteSpace(toTitle)?null:toTitle,
                 JoinConditionSql.Read(join.JoinConditionsJson).Count);
             nodes.Add(node);if(!string.IsNullOrWhiteSpace(join.ParentTableAlias))aliases[join.ParentTableAlias]=node;
         }
         return nodes;
+    }
+    public static List<TableConfig> PublicColumns(IEnumerable<TableConfig> columns)
+        => columns.Select(c=>c with{Name=OutputColumnDocument.Alias(c.OutputGuid),PersianName=string.IsNullOrWhiteSpace(c.PersianName)?"ستون خروجی":c.PersianName}).ToList();
+    public static ReportPreviewDto Preview(ReportPreviewDto data)
+    {
+        var columns=PublicColumns(data.Columns);
+        var rows=data.Data.Select(row=>{
+            var original=(IDictionary<string,object>)row;
+            var result=new Dictionary<string,object?>();
+            for(int i=0;i<columns.Count;i++)
+                result[columns[i].Name]=original.TryGetValue(data.Columns[i].Name,out var value)?value:null;
+            return (object)result;
+        }).ToList();
+        return data with{Columns=columns,Data=rows};
     }
     public static DesignerOutput Output(OutputColumnsDto output,IReadOnlyList<DesignerNode> nodes)
     {

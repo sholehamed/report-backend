@@ -6,6 +6,17 @@ namespace Report.Engine.Tests;
 public class SemanticDesignerTests
 {
     [Fact]
+    public void PreviewRekeysLegacyColumnsWithoutLosingValues()
+    {
+        var id=Guid.NewGuid();
+        var original=new ReportPreviewDto(new[]{new TableConfig{Name="Sabet_Title",PersianName="عنوان",OutputGuid=id}},new object[]{new Dictionary<string,object>{{"Sabet_Title","دوره"}}},1,1,25,1);
+        var result=SemanticLabels.Preview(original);
+        Assert.Equal(OutputColumnDocument.Alias(id),result.Columns[0].Name);
+        Assert.Equal("دوره",((IDictionary<string,object?>)result.Data[0])[result.Columns[0].Name]);
+        Assert.DoesNotContain("Sabet_Title",JsonSerializer.Serialize(result));
+        Assert.Equal("Sabet_Title",original.Columns[0].Name);
+    }
+    [Fact]
     public void RepeatedSourcesRetainIdentityWithoutPhysicalNames()
     {
         var root=new Table{GUID=Guid.NewGuid(),Name="پرسنل",EnName="RFD_Personel",KeyName="GUID"};

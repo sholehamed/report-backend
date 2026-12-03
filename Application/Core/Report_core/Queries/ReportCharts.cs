@@ -69,7 +69,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
     public async Task<ChartDesignDto> Design(Guid id,CancellationToken ct)
     {
         var report=await Report(id,ct);var compiled=await sender.Send(new ReportGetQueryQuery(id),ct);
-        return new(ChartDocument.Revision(report.ChartsJson),compiled.Columns,ChartDocument.Read(report.ChartsJson));
+        return new(ChartDocument.Revision(report.ChartsJson),SemanticLabels.PublicColumns(compiled.Columns),ChartDocument.Read(report.ChartsJson));
     }
     public async Task<ChartDesignDto> Save(SaveChartDesignCommand cmd,CancellationToken ct)
     {
@@ -81,7 +81,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         foreach(var chart in cmd.Charts)ChartDocument.Validate(chart,compiled.Columns);
         report.ChartsJson=ChartDocument.Write(cmd.Charts.Select(c=>c with{Title=c.Title.Trim()}).ToList());
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است.");}
-        return new(ChartDocument.Revision(report.ChartsJson),compiled.Columns,ChartDocument.Read(report.ChartsJson));
+        return new(ChartDocument.Revision(report.ChartsJson),SemanticLabels.PublicColumns(compiled.Columns),ChartDocument.Read(report.ChartsJson));
     }
     public async Task<IReadOnlyList<ChartData>> Read(Guid id,Guid? chartGuid,CancellationToken ct,ChartDefinition? draft=null,IReadOnlyList<RuntimeValue>? filters=null)
     {

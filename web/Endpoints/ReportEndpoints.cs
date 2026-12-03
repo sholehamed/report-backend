@@ -87,7 +87,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<OutputColumnsDto>> SaveOutputColumns(ISender sender,SaveOutputColumnsCommand command,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<ReportPreviewDto>> Preview(ISender sender,Guid reportGuid,ReportGetResultQuery request,CancellationToken ct)
-        => TypedResults.Ok(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize,request.Filters),ct));
+        => TypedResults.Ok(SemanticLabels.Preview(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize,request.Filters),ct)));
 
     public async Task<Ok<OutputDesignDto>> GetOutputDesign(ISender sender,Guid reportGuid,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(new GetOutputDesignQuery(reportGuid),ct));
