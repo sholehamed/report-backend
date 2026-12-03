@@ -6,7 +6,7 @@ using Application.Core.Permission_core;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record DesignerPosition(double X,double Y);
+public sealed record DesignerPosition(double X,double Y,double? Width=null,double? Height=null);
 public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes);
 public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings);
 public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
@@ -28,9 +28,10 @@ public static class DesignerSettingsDocument
     public static string Revision(string? json)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json??"")));
     public static string JoinKeyword(string? mode)=>mode switch{null or "inner"=>"INNER JOIN","left"=>"LEFT JOIN",_=>throw new ServiceExeption("نوع ارتباط معتبر نیست.")};
     public static string Mode(DesignerSettings settings,Guid id)=>settings.JoinModes.GetValueOrDefault(id)??"inner";
+    private static bool ValidSize(double? value,double min,double max)=>value==null||(double.IsFinite(value.Value)&&value.Value>=min&&value.Value<=max);
     public static void ValidatePositions(Dictionary<Guid,DesignerPosition> positions,IReadOnlySet<Guid> nodes)
     {
-        if(positions.Count>nodes.Count||positions.Any(p=>!nodes.Contains(p.Key)||p.Value==null||!double.IsFinite(p.Value.X)||!double.IsFinite(p.Value.Y)||p.Value.X<0||p.Value.Y<0||p.Value.X>100000||p.Value.Y>100000))
+        if(positions.Count>nodes.Count||positions.Any(p=>!nodes.Contains(p.Key)||p.Value==null||!double.IsFinite(p.Value.X)||!double.IsFinite(p.Value.Y)||p.Value.X<0||p.Value.Y<0||p.Value.X>100000||p.Value.Y>100000||!ValidSize(p.Value.Width,300,1200)||!ValidSize(p.Value.Height,220,1000)))
             throw new ServiceExeption("موقعیت منابع معتبر نیست.");
     }
 }
