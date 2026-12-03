@@ -7,7 +7,7 @@ namespace Application.Core.Report_core.Queries;
 public sealed record CaseBranch(string Operator,string? Value,string Then);
 public sealed record FieldCase(IReadOnlyList<CaseBranch> Branches,string Else);
 public sealed record OutputSettings(string? Mode,string? Label,FieldCase? Case);
-public sealed record OutputSqlColumn(string Alias,string Label,string Expression,bool Aggregate,bool GroupRequested,bool Groupable);
+public sealed record OutputSqlColumn(string Alias,string Label,string Expression,bool Aggregate,bool GroupRequested,bool Groupable,bool IsNumeric=false,int ResultType=0,bool Sortable=true);
 
 public static class ReportOutputSql
 {
@@ -57,7 +57,10 @@ public static class ReportOutputSql
             expression=(mode=="min"?"MIN":"MAX")+"("+expression+")";
         }
         else if(mode!="raw" && mode!="group") throw new ServiceExeption("نوع محاسبه معتبر نیست.");
-        return new OutputSqlColumn(alias,label,expression,aggregate,mode=="group",Comparable.Contains(type));
+        var numeric=mode is "count" or "countDistinct" or "countRows" or "sum" or "avg" || Numeric.Contains(type);
+        var resultType=mode is "count" or "countDistinct" or "countRows"?127:mode is "sum" or "avg"?106:type;
+        return new OutputSqlColumn(alias,label,expression,aggregate,mode=="group",Comparable.Contains(type),numeric,resultType,
+            aggregate||Comparable.Contains(type));
     }
 
     public static (string Select,string GroupBy) Compose(IReadOnlyList<OutputSqlColumn> columns)

@@ -11,6 +11,7 @@ public record TableRelationGetRelationsDTO : IMapFrom<TableRelation>
 {
     [PropConfig("کد مسیر")] public string Hash { get; set; }
     [PropConfig("توضیحات مسیر")] public string Path { get; set; }
+    public string? DisplayPath { get; set; }
     [PropConfig("تعداد مسیر")] public int Level { get; set; }
     [PropConfig("کد شروع مسیر")] public Guid Start { get; set; }
     [PropConfig("کد شروع مسیر")] public List<ReportTable> ReportTables { get; set; }
