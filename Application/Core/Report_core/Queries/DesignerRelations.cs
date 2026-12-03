@@ -88,6 +88,9 @@ public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,Rep
                 detached=new DesignerItem(table.GUID,SemanticLabels.Title(table.Name,table.EnName,"منبع اطلاعاتی"));
             }
             db.ReportField.RemoveRange(fields);db.ReportTable.Remove(existing);
+            if(settings.RelatedSelections?.GetValueOrDefault(existing.GUID) is { } selection)
+                await policy.ValidateReport(cmd.ReportGuid,ct,RelatedSelectionSql.Dependencies(selection),false);
+            settings.RelatedSelections?.Remove(existing.GUID);
             settings.Positions.Remove(existing.GUID);settings.JoinModes.Remove(existing.GUID);
         }
         else if(cmd.Operation=="connect")
@@ -110,6 +113,12 @@ public sealed class DesignerRelationMutationHandler(IApplicationDbContext db,Rep
                     throw new ServiceExeption("ارتباط به همان منبع معتبر نیست.");
                 var to=await visible.SingleOrDefaultAsync(f=>f.GUID==cmd.ToFieldGuid.Value&&f.ReportTableGUID==existing.GUID,ct)
                     ??throw new ServiceExeption("فیلد مقصد معتبر نیست.");
+                if(settings.RelatedSelections?.GetValueOrDefault(existing.GUID) is { } selection)
+                {
+                    await policy.ValidateReport(cmd.ReportGuid,ct,RelatedSelectionSql.Dependencies(selection),false);
+                    if(!string.Equals(existing.ChildTableAlias,fromAlias,StringComparison.OrdinalIgnoreCase)||existing.ChildTableGUID!=fromTable)
+                        throw new ServiceExeption("ابتدا تنظیمات انتخاب رکورد مرتبط را پاک کنید.");
+                }
                 targetField=to.Field;
                 if(targetField.TableGUID!=existing.ParentTableGUID)throw new ServiceExeption("منبع مقصد معتبر نیست.");
                 if(JoinConditionSql.Read(existing.JoinConditionsJson).Count>0&&
