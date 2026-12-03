@@ -1,3 +1,4 @@
+using Application.Common.Interfaces;
 using Application.Core.Report_core.Queries;
 using Application.Common.Exceptions;
 using Dapper;
