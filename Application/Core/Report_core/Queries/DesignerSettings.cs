@@ -7,7 +7,7 @@ using Application.Core.Permission_core;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record DesignerPosition(double X,double Y,double? Width=null,double? Height=null);
-public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null);
+public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null,Dictionary<Guid,RelatedSelection>? RelatedSelections=null);
 public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings);
 public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
 public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode):IRequest<DesignerSettingsDto>;
@@ -65,7 +65,7 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
         var ids=joins.Select(j=>j.GUID).ToHashSet();ids.Add(Guid.Empty);
         var output=await outputs.Read(cmd.ReportGuid,ct);
         if(output.HiddenColumnCount>0)throw new ServiceExeption("ویرایش تنظیمات با نقش جاری مجاز نیست.");
-        var current=Dto(report,ids).Settings;
+        var current=Dto(report,ids).Settings with{RelatedSelections=DesignerSettingsDocument.Read(report.DesignerSettingsJson).RelatedSelections};
         if(cmd.Positions==null&&!cmd.JoinGuid.HasValue)throw new ServiceExeption("تغییری ارسال نشده است.");
         if(cmd.Positions!=null)
         {
@@ -84,6 +84,8 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
                 var permitted=await allowed.Where(f=>chunk.Contains(f.TableGUID)).Select(f=>f.TableGUID).Distinct().ToListAsync(ct);
                 if(permitted.Count!=chunk.Length)throw new ServiceExeption("ویرایش ارتباط برای نقش جاری مجاز نیست.");
             }
+            if(current.RelatedSelections?.GetValueOrDefault(join.GUID) is { } selection)
+                await policy.ValidateReport(cmd.ReportGuid,ct,RelatedSelectionSql.Dependencies(selection),false);
             if(cmd.JoinMode=="inner")current.JoinModes.Remove(join.GUID);else current.JoinModes[join.GUID]=cmd.JoinMode;
         }
         else if(cmd.JoinMode!=null)throw new ServiceExeption("شناسه ارتباط الزامی است.");
