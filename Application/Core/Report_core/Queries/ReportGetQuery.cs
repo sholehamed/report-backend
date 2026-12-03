@@ -3,7 +3,7 @@ using Application.Common.Exceptions;
 
 namespace Application.Core.Report_core.Queries;
 
-public record ReportGetQueryQuery(Guid GUID,IReadOnlyList<RuntimeValue>? Filters=null) : IRequest<ReportGetQueryDTO>;
+public record ReportGetQueryQuery(Guid GUID,IReadOnlyList<RuntimeValue>? Filters=null,LookupProjection? Lookup=null) : IRequest<ReportGetQueryDTO>;
 
 public record ReportGetQueryDTO : IMapFrom<Report>
 {
@@ -53,20 +53,24 @@ public class
         var explicitColumns=OutputColumnDocument.Read(report.OutputColumnsJson);
         var explicitIds=explicitColumns?.SelectMany(ReportFormulaSql.Dependencies).Distinct().ToArray();
         // Execute only the intersection of saved output fields and current role grants.
+        var lookupIds=request.Lookup==null?Array.Empty<Guid>():new[]{request.Lookup.ValueFieldGuid,request.Lookup.LabelFieldGuid}.Distinct().ToArray();
         var fieldQuery=policy.VisibleReportFields(policy.Role).AsNoTracking().Include(a=>a.Field).Where(a=>a.ReportGUID==request.GUID);
-        var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)))
+        var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive||lookupIds.Contains(f.GUID)):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)||lookupIds.Contains(f.GUID)))
             .OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(cancellationToken);
         var fieldMap=allFields.ToDictionary(f=>f.GUID);
         var definitions=explicitColumns==null?OutputColumnDocument.Legacy(allFields):ReportOutputVisibility.Select(explicitColumns,fieldMap.Keys);
         ReportResultRules.GuardHiddenConditions(explicitColumns,definitions);
         if(definitions.Count==0)throw new ServiceExeption("هیچ ستون خروجی مجازی برای نقش جاری وجود ندارد.");
-        await policy.ValidateReport(request.GUID,cancellationToken,definitions.SelectMany(ReportFormulaSql.Dependencies).Distinct().ToArray(),report.FilterDesignJson==null);
+        await policy.ValidateReport(request.GUID,cancellationToken,definitions.SelectMany(ReportFormulaSql.Dependencies).Concat(lookupIds).Distinct().ToArray(),report.FilterDesignJson==null);
         string TargetTableAlias = report.TargetTable.EnName;
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
         var sources = await metadata.ReadAsync(references,cancellationToken);
-        ReportGetQueryDTO.RequiresOrgLocation = sources.Values.Any(s => s.RequiresOrgLocation);
-        var rootPredicates = SqlSourceMetadata.Predicates(sources[Reference(report.TargetTable)],TargetTableAlias).ToList();
+        // Settings are per registered source, not per physical table. Resolve once for all source instances.
+        var policies=reportTables.Select(t=>t.ParentTable).Prepend(report.TargetTable).DistinctBy(t=>t.GUID)
+            .ToDictionary(t=>t.GUID,t=>SqlSourceMetadata.ResolveFilters(sources[Reference(t)],t));
+        ReportGetQueryDTO.RequiresOrgLocation = policies.Values.Any(p=>p.RequiresOrgLocation);
+        var rootPredicates = policies[report.TargetTable.GUID].Predicates(TargetTableAlias).ToList();
 
         stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
@@ -100,7 +104,7 @@ public class
                 ? TargetTableAlias : reportTable.ChildTableAlias;
             if (!knownAliases.Contains(childAlias) || !knownAliases.Add(reportTable.ParentTableAlias))
                 throw new ServiceExeption("مسیر ارتباط جداول گزارش معتبر نیست.");
-            var joinPredicates = SqlSourceMetadata.Predicates(sources[Reference(reportTable.ParentTable)],reportTable.ParentTableAlias).ToList();
+            var joinPredicates = policies[reportTable.ParentTable.GUID].Predicates(reportTable.ParentTableAlias).ToList();
             if(!string.IsNullOrWhiteSpace(reportTable.JoinConditionsJson))
                 joinPredicates.AddRange(JoinConditionSql.Compile(reportTable.JoinConditionsJson,sources[Reference(reportTable.ChildTable)],sources[Reference(reportTable.ParentTable)],childAlias,reportTable.ParentTableAlias,ReportGetQueryDTO.Parameters));
             stringBuilder.AppendLine(
@@ -112,6 +116,13 @@ public class
         var userWhere=report.FilterDesignJson==null?GetWhere(request.GUID,ReportGetQueryDTO.Parameters):runtimeWhere;
         if (!string.IsNullOrWhiteSpace(userWhere)) rootPredicates.Add(userWhere);
         if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
+        if(request.Lookup is { } lookup)
+        {
+            var value=Bind(lookup.ValueFieldGuid);var label=Bind(lookup.LabelFieldGuid);
+            ReportGetQueryDTO.Query=stringBuilder.ToString().Replace("@@Fields",ReportLookupSql.Projection(value,label));
+            if(ReportGetQueryDTO.Parameters.Count>2000)throw new ServiceExeption("تعداد پارامترهای گزارش بیش از حد مجاز است.");
+            return ReportGetQueryDTO;
+        }
         if (!string.IsNullOrEmpty(output.GroupBy)) stringBuilder.AppendLine(output.GroupBy);
         var resultRules=ReportResultRules.Compile(definitions,outputColumns,ReportGetQueryDTO.Parameters);
         if(resultRules.Having.Length>0)stringBuilder.AppendLine(resultRules.Having);
