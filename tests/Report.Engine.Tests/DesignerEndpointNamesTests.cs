@@ -21,6 +21,8 @@ public class DesignerEndpointNamesTests
             .Where(n=>n!=null).ToList();
         Assert.Contains("DesignerSources",names);
         Assert.Contains("ReportDesignerSources",names);
+        Assert.Contains("ReportDesignerRelatedSelection",names);
+        Assert.Contains("ReportDesignerSaveRelatedSelection",names);
         Assert.Empty(names.GroupBy(n=>n,StringComparer.Ordinal).Where(g=>g.Count()>1));
     }
 }
