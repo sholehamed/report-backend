@@ -41,6 +41,8 @@ public class RegressionReviewTests
         await con.ExecuteAsync("""
             CREATE TABLE #P(Id int,Dept int,Kind int,Amount int,Active int,OrgLocationGUID uniqueidentifier,IsDeleted bit);
             CREATE TABLE #L(Id int,Kind int,Name nvarchar(50),OrgLocationGUID uniqueidentifier,IsDeleted bit);
+            """);
+        await con.ExecuteAsync("""
             INSERT #P VALUES(1,1,1,10,1,@org,0),(2,1,1,20,1,@org,0),(3,2,1,30,0,@org,0),
             (4,2,1,40,1,@org,0),(5,3,1,50,1,@org,0),(6,1,1,1000,1,@other,0),(7,1,1,1000,1,@org,1);
             INSERT #L VALUES(1,10,N'A',@org,0),(1,20,N'Wrong',@org,0),(1,10,N'Secret',@other,0),
