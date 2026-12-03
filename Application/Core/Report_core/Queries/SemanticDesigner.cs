@@ -5,7 +5,7 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record DesignerItem(Guid Guid,string Name);
 public sealed record DesignerNode(Guid Guid,Guid? ParentGuid,string Title,string Path,int Level,bool IsRoot,bool HasFields,
-    Guid? ParentFieldGuid,Guid? ChildFieldGuid,string? ParentFieldTitle,string? ChildFieldTitle,int ConditionCount);
+    Guid? ParentFieldGuid,Guid? ChildFieldGuid,string? ParentFieldTitle,string? ChildFieldTitle,int ConditionCount,string? SourceTitle=null);
 public sealed record DesignerField(Guid Guid,Guid? ReportTableGuid,string SourceName,string Name,string FieldType,string SourceLabel);
 public sealed record DesignerOutput(Guid ReportGuid,string ReportName,string Revision,IReadOnlyList<DesignerField> Fields,
     IReadOnlyList<OutputColumnDefinition> Columns,int HiddenColumnCount,IReadOnlyList<DesignerNode> Nodes);
@@ -42,7 +42,7 @@ public static class SemanticLabels
         List<OutputSourceField> Fields(Guid id)=>groups.GetValueOrDefault(id)??new();
         var rootFields=Fields(Guid.Empty);
         var rootTitle=rootFields.Count>0?Title(root.Name,root.EnName,"منبع اصلی"):"منبع اصلی";
-        var first=new DesignerNode(Guid.Empty,null,rootTitle,rootTitle,1,true,rootFields.Count>0,null,null,null,null,0);
+        var first=new DesignerNode(Guid.Empty,null,rootTitle,rootTitle,1,true,rootFields.Count>0,null,null,null,null,0,rootTitle);
         var nodes=new List<DesignerNode>{first};
         var aliases=new Dictionary<string,DesignerNode>(StringComparer.OrdinalIgnoreCase){{root.EnName,first}};
         foreach(var join in joins.OrderBy(j=>j.Level).ThenBy(j=>j.GUID))
@@ -65,7 +65,7 @@ public static class SemanticLabels
             var original=title;int n=2;while(nodes.Any(x=>x.Title==title))title=original+" ("+(n++)+")";
             var node=new DesignerNode(join.GUID,parent.Guid,title,parent.Path+" / "+title,join.Level,false,fields.Count>0,
                 from?.Guid,to?.Guid,string.IsNullOrWhiteSpace(fromTitle)?null:fromTitle,string.IsNullOrWhiteSpace(toTitle)?null:toTitle,
-                JoinConditionSql.Read(join.JoinConditionsJson).Count);
+                JoinConditionSql.Read(join.JoinConditionsJson).Count,name);
             nodes.Add(node);if(!string.IsNullOrWhiteSpace(join.ParentTableAlias))aliases[join.ParentTableAlias]=node;
         }
         return nodes;
