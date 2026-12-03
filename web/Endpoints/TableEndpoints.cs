@@ -15,14 +15,19 @@ public class Table : EndpointGroupBase
     {
         app.MapGroup(this)
  //.RequireAuthorization()
-            .MapGet(TableFindAll, "FindAll/{SqlDatabaseGUID}").MapGet(TableCmb, "Cmb")
+            .MapGet(TableFindAll, "FindAll/{SqlDatabaseGUID}").MapGet(DesignerSources,"DesignerSources/{SqlDatabaseGUID:guid}").MapGet(TableCmb, "Cmb")
             .MapPost(GetTableWithPagination,"BindPaging")
             .MapPost(CreateTable)
             .MapPut(UpdateTable)
             .MapGet(GetTableById, "{Guid}")
             .MapDelete(DeleteTable, "{Guid}")
               ;
+        // Register once at the canonical Report URL, regardless of the shared MapGroup prefix.
+        app.MapGet("/Report/Table/InspectSource", InspectSource).WithTags("Table");
     }
+
+    public async Task<Ok<Application.Core.Report_core.Queries.SqlSourceInfo>> InspectSource(ISender sender, Guid sqlDatabaseGUID, string schema, string name, CancellationToken ct, Guid? tableGuid = null)
+        => TypedResults.Ok(await sender.Send(new InspectSourceQuery(sqlDatabaseGUID,schema,name,tableGuid),ct));
 [OpenApiOperation( "","   لیست انتخابی جدول ها")]
     public async Task<Ok<List<TableCmbDTO>>> TableCmb(ISender sender,[FromQuery]Guid SqlDatabaseGUID)
     {
@@ -30,6 +35,9 @@ public class Table : EndpointGroupBase
         return TypedResults.Ok(result);
     }
     [OpenApiOperation( "","نمایش کامل لیست جدول ها")]
+    public async Task<Ok<List<TableFindAllDTO>>> DesignerSources(ISender sender, Guid SqlDatabaseGUID, CancellationToken ct)
+        => TypedResults.Ok(await sender.Send(new TableFindAllQuery(SqlDatabaseGUID,true),ct));
+
     public async Task<Ok<List<TableFindAllDTO>>> TableFindAll(ISender sender,Guid SqlDatabaseGUID)
     {
         var result = await sender.Send(new TableFindAllQuery(SqlDatabaseGUID));

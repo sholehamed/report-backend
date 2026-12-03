@@ -11,6 +11,7 @@ public class TableRelation:AuditedEntity
     [PropConfig("عنوان ستون مبدا")] public string SrcKey { get; set; }
     
     [PropConfig("عنوان ستون مقصد")] public string DestKey { get; set; }
+    public string? JoinConditionsJson { get; set; }
     public virtual Table SrcTable { get; set; } = null!;
     public virtual Table DestTable { get; set; } = null!;
 }

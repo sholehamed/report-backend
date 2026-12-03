@@ -1,0 +1,2 @@
+# Report categories
+Existing API contracts are preserved. Create/update validate title (100 characters), optional non-negative display order and parent hierarchy; list and detail exclude deleted categories. The category audit fields are populated using the existing AuthService. No new organization-scope policy or migration is introduced. Existing SQL schema is required. The merge from the local branch introduced duplicate ReportCategory DbSet declarations; removed duplicates without changing the user's /Report route prefix.
