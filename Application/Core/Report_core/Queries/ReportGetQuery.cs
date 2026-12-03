@@ -51,7 +51,7 @@ public class
             .FirstOrDefaultAsync(a => a.GUID == request.GUID, cancellationToken);
         if (report?.TargetTable == null) throw new ServiceExeption("گزارش یا جدول مبنا یافت نشد.");
         var explicitColumns=OutputColumnDocument.Read(report.OutputColumnsJson);
-        var explicitIds=explicitColumns?.Select(c=>c.ReportFieldGuid).Distinct().ToArray();
+        var explicitIds=explicitColumns?.SelectMany(ReportFormulaSql.Dependencies).Distinct().ToArray();
         // Execute only the intersection of saved output fields and current role grants.
         var fieldQuery=policy.VisibleReportFields(policy.Role).AsNoTracking().Include(a=>a.Field).Where(a=>a.ReportGUID==request.GUID);
         var allFields=await (explicitIds==null?fieldQuery.Where(f=>f.IsActive):fieldQuery.Where(f=>explicitIds.Contains(f.GUID)))
@@ -60,7 +60,7 @@ public class
         var definitions=explicitColumns==null?OutputColumnDocument.Legacy(allFields):ReportOutputVisibility.Select(explicitColumns,fieldMap.Keys);
         ReportResultRules.GuardHiddenConditions(explicitColumns,definitions);
         if(definitions.Count==0)throw new ServiceExeption("هیچ ستون خروجی مجازی برای نقش جاری وجود ندارد.");
-        await policy.ValidateReport(request.GUID,cancellationToken,definitions.Select(c=>c.ReportFieldGuid).Distinct().ToArray(),report.FilterDesignJson==null);
+        await policy.ValidateReport(request.GUID,cancellationToken,definitions.SelectMany(ReportFormulaSql.Dependencies).Distinct().ToArray(),report.FilterDesignJson==null);
         string TargetTableAlias = report.TargetTable.EnName;
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
@@ -72,15 +72,22 @@ public class
 
         var byJoin=reportTables.ToDictionary(t=>t.GUID);
         var outputColumns=new List<OutputSqlColumn>();
-        foreach(var definition in definitions)
+        (ReportField Field,string Alias,int Type) Resolve(Guid fieldId)
         {
-            if(!fieldMap.TryGetValue(definition.ReportFieldGuid,out var field))throw new ServiceExeption("فیلد مبنای ستون خروجی یافت نشد.");
+            if(!fieldMap.TryGetValue(fieldId,out var field))throw new ServiceExeption("فیلد مبنای ستون خروجی یافت نشد.");
             var sourceTable=field.ReportTableGUID is Guid joinId ? byJoin[joinId].ParentTable : report.TargetTable;
             var alias=field.ReportTableGUID is Guid id ? byJoin[id].ParentTableAlias : TargetTableAlias;
             var column=sources[Reference(sourceTable)].Columns.FirstOrDefault(c=>c.ColumnName==field.Field.EnName)
                 ??throw new ServiceExeption("ستون خروجی در منبع SQL یافت نشد.");
-            var outputAlias=explicitColumns==null?alias+"_"+field.Field.EnName:OutputColumnDocument.Alias(definition.Guid);
-            outputColumns.Add(ReportOutputSql.Build(alias,field.Field.EnName,outputAlias,field.Field.Name,column.SystemTypeId,
+            return (field,alias,column.SystemTypeId);
+        }
+        FilterBinding Bind(Guid id){var r=Resolve(id);return new(SqlSourceMetadata.Quote(r.Alias)+"."+SqlSourceMetadata.Quote(r.Field.Field.EnName),r.Type);}
+        foreach(var definition in definitions)
+        {
+            var r=Resolve(definition.ReportFieldGuid);
+            var outputAlias=explicitColumns==null?r.Alias+"_"+r.Field.Field.EnName:OutputColumnDocument.Alias(definition.Guid);
+            outputColumns.Add(definition.Mode=="formula"?ReportFormulaSql.Build(definition,outputAlias,r.Field.Field.Name,Bind,ReportGetQueryDTO.Parameters):
+                ReportOutputSql.Build(r.Alias,r.Field.Field.EnName,outputAlias,r.Field.Field.Name,r.Type,
                 new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),ReportGetQueryDTO.Parameters));
         }
         var output=ReportOutputSql.Compose(outputColumns);
