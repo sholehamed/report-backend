@@ -12,7 +12,7 @@ public class ReportFieldService:BaseRepository<ReportField>
         this.policy = policy;
 	}
 
-	public async Task AutoInsertFields(Guid ReportGUID)
+	public async Task AutoInsertFields(Guid ReportGUID, bool selectByDefault = true)
     {
          await DapperRepository.Exec(
 	        @"
@@ -23,6 +23,7 @@ insert into ReportField
 (GUID, ReportGUID, ReportTableGUID, FieldGUID, Gorder, IsActive, Created)
 select NEWID() GUID,@ReportGUID ReportGUID,null ReportTableGUID,Field.GUID FieldGUID,(ROW_NUMBER() over (order by newid()))+@MaxGoreder Gorder,
 case
+ when @SelectByDefault=0 then 0
  when @RoleGUID is not null and not exists (select 1 from Permission p where p.FieldGUID=Field.GUID and p.RoleGUID=@RoleGUID and p.OrglocationGUID='00000000-0000-0000-0000-000000000000' and p.IsDelete=0) then 0
  when Field.EnName in ('GUID','Created','CreatedBy','CreatedByIP','LastModified','LastModifiedBy','LastModifiedByIP','Deleted','DeletedBy','DeletedByIP','IsDelete','IsDeleted','OrgLocationGUID','Deactivated','DeactivatedBy','DeactivatedByIP','IsDeactivated') then 0
  else 1 end IsActive,
@@ -37,6 +38,7 @@ insert into ReportField
 (GUID, ReportGUID, ReportTableGUID, FieldGUID, Gorder, IsActive, Created)
 select NEWID() GUID,@ReportGUID ReportGUID,ReportTable.GUID ReportTableGUID,Field.GUID FieldGUID,(ROW_NUMBER() over (order by newid()))+@MaxGoreder Gorder,
 case
+ when @SelectByDefault=0 then 0
  when @RoleGUID is not null and not exists (select 1 from Permission p where p.FieldGUID=Field.GUID and p.RoleGUID=@RoleGUID and p.OrglocationGUID='00000000-0000-0000-0000-000000000000' and p.IsDelete=0) then 0
  when Field.EnName in ('GUID','Created','CreatedBy','CreatedByIP','LastModified','LastModifiedBy','LastModifiedByIP','Deleted','DeletedBy','DeletedByIP','IsDelete','IsDeleted','OrgLocationGUID','Deactivated','DeactivatedBy','DeactivatedByIP','IsDeactivated') then 0
  else 1 end IsActive,
@@ -50,6 +52,7 @@ where ReportTable.ReportGUID=@ReportGUID and Field.IsDelete=0 and [Table].IsDele
 	        {
 		        new DapperParam { Name = "ReportGUID", Value = ReportGUID},
             new DapperParam { Name = "RoleGUID", Value = policy.Role },
+            new DapperParam { Name = "SelectByDefault", Value = selectByDefault },
 	        });
     }
 }
