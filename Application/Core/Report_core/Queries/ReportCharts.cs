@@ -8,12 +8,12 @@ using Application.Core.Permission_core;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record ChartDefinition(Guid Guid,string Title,string Type,Guid? DimensionGuid,List<Guid> MeasureGuids,bool ShowLegend,bool ShowValues);
-public sealed record ChartDesignDto(string Revision,IReadOnlyList<TableConfig> Columns,IReadOnlyList<ChartDefinition> Charts);
+public sealed record ChartDesignDto(string Revision,IReadOnlyList<TableConfig> Columns,IReadOnlyList<ChartDefinition> Charts,int HiddenColumnCount=0);
 public sealed record ChartSeries(string Label,IReadOnlyList<double?> Values);
 public sealed record ChartData(ChartDefinition Definition,IReadOnlyList<string> Labels,IReadOnlyList<ChartSeries> Series,string? Error);
 public sealed record GetChartDesignQuery(Guid ReportGuid):IRequest<ChartDesignDto>;
 public sealed record SaveChartDesignCommand(Guid ReportGuid,string Revision,List<ChartDefinition> Charts):IRequest<ChartDesignDto>;
-public sealed record ReadReportChartsQuery(Guid ReportGuid,Guid? ChartGuid=null):IRequest<IReadOnlyList<ChartData>>;
+public sealed record ReadReportChartsQuery(Guid ReportGuid,Guid? ChartGuid=null,IReadOnlyList<RuntimeValue>? Filters=null):IRequest<IReadOnlyList<ChartData>>;
 public sealed record PreviewChartCommand(Guid ReportGuid,ChartDefinition Chart):IRequest<ChartData>;
 
 public static class ChartDocument
@@ -22,6 +22,13 @@ public static class ChartDocument
     public static List<ChartDefinition> Read(string? json)=>json==null?new():JsonSerializer.Deserialize<List<ChartDefinition>>(json,Options)??throw new ServiceExeption("تنظیمات نمودار معتبر نیست.");
     public static string Write(List<ChartDefinition> charts)=>JsonSerializer.Serialize(charts,Options);
     public static string Revision(string? json)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(json??"[]")));
+    public static List<ChartDefinition> VisibleDesign(IEnumerable<ChartDefinition> charts,IReadOnlyCollection<Guid> visible,int hiddenColumnCount)
+        // When all outputs are available, keep orphaned charts editable so the designer can repair them.
+        =>hiddenColumnCount==0?charts.ToList():charts.Where(c=>ReportOutputVisibility.ChartVisible(c,visible)).ToList();
+    public static void RequireFullDesign(int hiddenColumnCount)
+    {
+        if(hiddenColumnCount>0)throw new ServiceExeption("ویرایش نمودارهای این گزارش به دسترسی کامل ستون‌های خروجی نیاز دارد.");
+    }
     public static void Validate(ChartDefinition c,IReadOnlyList<TableConfig> columns)
     {
         if(c==null||c.Guid==Guid.Empty||string.IsNullOrWhiteSpace(c.Title)||c.Title.Trim().Length>256||
@@ -55,25 +62,28 @@ public static class ChartDocument
         if(!double.IsFinite(number))throw new ServiceExeption("مقدار عددی نمودار معتبر نیست.");
         return number;
     }
-    public static string BuildSql(string sql,IReadOnlyList<TableConfig> columns)
+    public static string BuildSql(string sql,IReadOnlyList<TableConfig> columns,IReadOnlyList<ResultSort>? sort=null)
     {
         // Reject over-limit datasets instead of drawing a misleading partial chart.
         var projection=string.Join(",",columns.Select(c=>"[chart_rows]."+SqlSourceMetadata.Quote(c.Name)));
-        return "SELECT TOP (1001) "+projection+" FROM ("+sql.Trim().TrimEnd(';')+") AS [chart_rows]";
+        return "SELECT TOP (1001) "+projection+" FROM ("+sql.Trim().TrimEnd(';')+") AS [chart_rows]"+ReportResultRules.OrderClause(sort,"chart_rows");
     }
 }
 
-public sealed class ReportChartService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository dapper,ReportFieldPolicy policy)
+public sealed class ReportChartService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository dapper,ReportFieldPolicy policy,OutputColumnsService outputs)
 {
     private async Task<Report> Report(Guid id,CancellationToken ct)=>await db.Report.SingleOrDefaultAsync(r=>r.GUID==id,ct)??throw new ServiceExeption("گزارش یافت نشد.");
     public async Task<ChartDesignDto> Design(Guid id,CancellationToken ct)
     {
         var report=await Report(id,ct);var compiled=await sender.Send(new ReportGetQueryQuery(id),ct);
-        return new(ChartDocument.Revision(report.ChartsJson),compiled.Columns,ChartDocument.Read(report.ChartsJson));
+        var output=await outputs.Read(id,ct);
+        var charts=ChartDocument.VisibleDesign(ChartDocument.Read(report.ChartsJson),compiled.Columns.Select(c=>c.OutputGuid).ToHashSet(),output.HiddenColumnCount);
+        return new(ChartDocument.Revision(report.ChartsJson),SemanticLabels.PublicColumns(compiled.Columns),charts,output.HiddenColumnCount);
     }
     public async Task<ChartDesignDto> Save(SaveChartDesignCommand cmd,CancellationToken ct)
     {
         var report=await Report(cmd.ReportGuid,ct);
+        ChartDocument.RequireFullDesign((await outputs.Read(cmd.ReportGuid,ct)).HiddenColumnCount);
         if(cmd.Revision!=ChartDocument.Revision(report.ChartsJson))throw new ServiceExeption("تنظیمات نمودار تغییر کرده است؛ بازخوانی کنید.");
         if(cmd.Charts==null||cmd.Charts.Count>20||cmd.Charts.Any(c=>c==null)||cmd.Charts.Select(c=>c.Guid).Distinct().Count()!=cmd.Charts.Count)
             throw new ServiceExeption("حداکثر ۲۰ نمودار با شناسه مستقل مجاز است.");
@@ -81,9 +91,9 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         foreach(var chart in cmd.Charts)ChartDocument.Validate(chart,compiled.Columns);
         report.ChartsJson=ChartDocument.Write(cmd.Charts.Select(c=>c with{Title=c.Title.Trim()}).ToList());
         try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است.");}
-        return new(ChartDocument.Revision(report.ChartsJson),compiled.Columns,ChartDocument.Read(report.ChartsJson));
+        return new(ChartDocument.Revision(report.ChartsJson),SemanticLabels.PublicColumns(compiled.Columns),ChartDocument.Read(report.ChartsJson));
     }
-    public async Task<IReadOnlyList<ChartData>> Read(Guid id,Guid? chartGuid,CancellationToken ct,ChartDefinition? draft=null)
+    public async Task<IReadOnlyList<ChartData>> Read(Guid id,Guid? chartGuid,CancellationToken ct,ChartDefinition? draft=null,IReadOnlyList<RuntimeValue>? filters=null)
     {
         var report=await Report(id,ct);
         // Empty chart list must still resolve the current role; report access remains the existing gateway responsibility.
@@ -92,7 +102,13 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         if(chartGuid.HasValue)charts=charts.Where(c=>c.Guid==chartGuid.Value).ToList();
         if(chartGuid.HasValue&&charts.Count==0)throw new ServiceExeption("نمودار یافت نشد.");
         if(charts.Count==0)return Array.Empty<ChartData>();
-        var compiled=await sender.Send(new ReportGetQueryQuery(id),ct);
+        var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
+        // Stored charts referencing hidden columns are not returned (including their titles).
+        if(draft==null)
+        {
+            var visible=compiled.Columns.Select(c=>c.OutputGuid).ToHashSet();
+            charts=charts.Where(c=>ReportOutputVisibility.ChartVisible(c,visible)).ToList();
+        }
         var results=new Dictionary<Guid,ChartData>();var valid=new List<ChartDefinition>();
         foreach(var c in charts)
         {
@@ -103,7 +119,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         {
             var ids=valid.SelectMany(c=>c.MeasureGuids.Concat(c.DimensionGuid.HasValue?new[]{c.DimensionGuid.Value}:Array.Empty<Guid>())).ToHashSet();
             var columns=compiled.Columns.Where(c=>ids.Contains(c.OutputGuid)).ToList();
-            var rows=await dapper.GetChartRowsAsync(ChartDocument.BuildSql(compiled.Query,columns),await execution.Parameters(compiled),ct);
+            var rows=await dapper.GetChartRowsAsync(ChartDocument.BuildSql(compiled.Query,columns,compiled.Sort),await execution.Parameters(compiled),ct);
             foreach(var c in valid)
             {
                 try{
@@ -117,5 +133,5 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
 }
 public sealed class GetChartDesignHandler(ReportChartService s):IRequestHandler<GetChartDesignQuery,ChartDesignDto>{public Task<ChartDesignDto> Handle(GetChartDesignQuery r,CancellationToken ct)=>s.Design(r.ReportGuid,ct);}
 public sealed class SaveChartDesignHandler(ReportChartService s):IRequestHandler<SaveChartDesignCommand,ChartDesignDto>{public Task<ChartDesignDto> Handle(SaveChartDesignCommand r,CancellationToken ct)=>s.Save(r,ct);}
-public sealed class ReadReportChartsHandler(ReportChartService s):IRequestHandler<ReadReportChartsQuery,IReadOnlyList<ChartData>>{public Task<IReadOnlyList<ChartData>> Handle(ReadReportChartsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,r.ChartGuid,ct);}
+public sealed class ReadReportChartsHandler(ReportChartService s):IRequestHandler<ReadReportChartsQuery,IReadOnlyList<ChartData>>{public Task<IReadOnlyList<ChartData>> Handle(ReadReportChartsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,r.ChartGuid,ct,filters:r.Filters);}
 public sealed class PreviewChartHandler(ReportChartService s):IRequestHandler<PreviewChartCommand,ChartData>{public async Task<ChartData> Handle(PreviewChartCommand r,CancellationToken ct)=>(await s.Read(r.ReportGuid,null,ct,r.Chart)).Single();}

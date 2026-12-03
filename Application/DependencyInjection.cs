@@ -23,6 +23,10 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Report_core.Queries.OutputColumnsService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportResultService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportChartService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportFilterService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportExportService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.SemanticDesignerService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.DesignerSettingsService>();
 
         builder.Services.AddRepositories(Assembly.GetExecutingAssembly());
 
