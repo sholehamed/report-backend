@@ -1,4 +1,7 @@
 
+using Application.Common.Exceptions;
+using Application.Core.Permission_core;
+
 namespace Application.Core.Report_core.Commands.UpdateReport;
 
 public record UpdateReportCommand : IRequest, IMapFrom<Report>
@@ -19,10 +22,19 @@ public record UpdateReportCommand : IRequest, IMapFrom<Report>
 public class UpdateReportCommandHandler : IRequestHandler<UpdateReportCommand>
 {
     private ReportService ReportService;
+    private readonly ReportFieldPolicy policy;
 
-    public UpdateReportCommandHandler(ReportService ReportService)
+    public UpdateReportCommandHandler(ReportService ReportService,ReportFieldPolicy policy)
     {
         this.ReportService = ReportService;
+        this.policy=policy;
+    }
+
+    public static string NormalizeName(string? name)
+    {
+        var value=name?.Trim();
+        if(string.IsNullOrWhiteSpace(value)||value.Length>256)throw new ServiceExeption("عنوان گزارش باید بین ۱ تا ۲۵۶ کاراکتر باشد.");
+        return value;
     }
 
     public async Task Handle(UpdateReportCommand request, CancellationToken cancellationToken)
@@ -32,7 +44,8 @@ public class UpdateReportCommandHandler : IRequestHandler<UpdateReportCommand>
 
         Guard.Against.NotFound(request.GUID, OldEntity);
         
-        ReportService.mapper.Map(request, OldEntity);
+        await policy.RequireSource(OldEntity.TargetTableGUID,cancellationToken);
+        OldEntity.Name=NormalizeName(request.Name);
         
         await ReportService.SaveChangesAsync(cancellationToken);
     }
