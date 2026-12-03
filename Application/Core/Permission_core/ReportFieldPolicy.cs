@@ -21,8 +21,11 @@ public sealed class ReportFieldPolicy(IApplicationDbContext db, ExternalService 
         return fields.Where(f=>db.Permission.Any(p=>p.FieldGuid==f.GUID && p.RoleGuid==role.Value
             && p.OrglocationGUID==Guid.Empty && !p.IsDelete));
     }
-    public IQueryable<ReportField> VisibleReportFields(Guid? role) =>
-        db.ReportField.Where(r=>AllowedFields(role).Any(f=>f.GUID==r.FieldGUID));
+    public IQueryable<ReportField> VisibleReportFields(Guid? role)
+    {
+        var allowed=AllowedFields(role);
+        return db.ReportField.Where(r=>allowed.Any(f=>f.GUID==r.FieldGUID));
+    }
     public async Task RequireSource(Guid tableId,CancellationToken ct)
     {
         if (!await AllowedFields(Role).AnyAsync(f=>f.TableGUID==tableId,ct))
@@ -39,13 +42,15 @@ public sealed class ReportFieldPolicy(IApplicationDbContext db, ExternalService 
             throw new ServiceExeption("فیلد شرط متعلق به گزارش نیست یا دسترسی ندارد.");
     }
 
-    public async Task ValidateReport(Guid reportId,CancellationToken ct)
+    public async Task ValidateReport(Guid reportId,CancellationToken ct,IReadOnlyCollection<Guid>? outputIds=null,bool legacyConditions=true)
     {
         var role = Role;
         // Include inactive condition fields; predicates can reveal data even without projecting it.
-        var output = await db.ReportField.AsNoTracking().Where(f=>f.ReportGUID==reportId && f.IsActive)
+        var outputQuery=db.ReportField.AsNoTracking().Where(f=>f.ReportGUID==reportId);
+        var output=await (outputIds==null?outputQuery.Where(f=>f.IsActive):outputQuery.Where(f=>outputIds.Contains(f.GUID)))
             .Select(f=>new {f.GUID,f.FieldGUID,f.ReportTableGUID}).ToListAsync(ct);
-        var conditions = await db.ConditionGroup.AsNoTracking().Where(c=>c.ReportGUID==reportId && !c.IsGroup && c.TargetFieldGUID.HasValue)
+        if(outputIds!=null && output.Count!=outputIds.Distinct().Count())throw new ServiceExeption("فیلد مبنای یکی از ستون‌های خروجی وجود ندارد.");
+        var conditions = !legacyConditions?new List<Guid>():await db.ConditionGroup.AsNoTracking().Where(c=>c.ReportGUID==reportId && !c.IsGroup && c.TargetFieldGUID.HasValue)
             .Select(c=>c.TargetFieldGUID!.Value).Distinct().ToListAsync(ct);
         var conditionFields = await db.ReportField.AsNoTracking().Where(f=>conditions.Contains(f.GUID) && f.ReportGUID==reportId)
             .Select(f=>new {f.GUID,f.FieldGUID,f.ReportTableGUID}).ToListAsync(ct);
