@@ -26,14 +26,16 @@ public class
     private ReportService ReportService;
     private readonly SqlSourceMetadata metadata;
     private readonly ReportFilterService filters;
+    private readonly RelatedSelectionService related;
     private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata, Application.Core.Permission_core.ReportFieldPolicy policy,ReportFilterService filters)
+    public ReportGetQueryQueryHandler(ReportService ReportService, SqlSourceMetadata metadata, Application.Core.Permission_core.ReportFieldPolicy policy,ReportFilterService filters,RelatedSelectionService related)
     {
         this.ReportService = ReportService;
         this.metadata = metadata;
         this.policy = policy;
         this.filters=filters;
+        this.related=related;
     }
 
     public async Task<ReportGetQueryDTO> Handle(ReportGetQueryQuery request,
@@ -97,6 +99,12 @@ public class
         var output=ReportOutputSql.Compose(outputColumns);
         ReportGetQueryDTO.Columns.AddRange(outputColumns.Select((col,i)=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0,OutputGuid=definitions[i].Guid,IsNumeric=col.IsNumeric}));
         var designerSettings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
+        var selections=designerSettings.RelatedSelections??new();
+        if(selections.Any(p=>!byJoin.ContainsKey(p.Key)||p.Value==null))throw new ServiceExeption("تنظیمات انتخاب رکورد متعلق به رابطه معتبر نیست.");
+        var relatedIds=selections.Values.SelectMany(RelatedSelectionSql.Dependencies).Distinct().ToArray();
+        var relatedFields=await related.Fields(request.GUID,relatedIds,cancellationToken);
+        if(relatedIds.Length>0)await policy.ValidateReport(request.GUID,cancellationToken,relatedIds,false);
+        var aliasJoins=new Dictionary<string,Guid?>(StringComparer.OrdinalIgnoreCase){{TargetTableAlias,null}};
         var knownAliases = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { TargetTableAlias };
         foreach (ReportTable reportTable in reportTables)
         {
@@ -107,8 +115,15 @@ public class
             var joinPredicates = policies[reportTable.ParentTable.GUID].Predicates(reportTable.ParentTableAlias).ToList();
             if(!string.IsNullOrWhiteSpace(reportTable.JoinConditionsJson))
                 joinPredicates.AddRange(JoinConditionSql.Compile(reportTable.JoinConditionsJson,sources[Reference(reportTable.ChildTable)],sources[Reference(reportTable.ParentTable)],childAlias,reportTable.ParentTableAlias,ReportGetQueryDTO.Parameters));
-            stringBuilder.AppendLine(
+            if(selections.TryGetValue(reportTable.GUID,out var selection))
+            {
+                stringBuilder.AppendLine(RelatedSelectionSql.Build(DesignerSettingsDocument.Mode(designerSettings,reportTable.GUID),GetTableName(reportTable.ParentTable),
+                    childAlias,reportTable.ParentTableAlias,reportTable.ChildColumnName,reportTable.ParentColumnName,
+                    sources[Reference(reportTable.ChildTable)],sources[Reference(reportTable.ParentTable)],joinPredicates,selection,relatedFields,aliasJoins[childAlias],reportTable.GUID,ReportGetQueryDTO.Parameters));
+            }
+            else stringBuilder.AppendLine(
                 $"{DesignerSettingsDocument.JoinKeyword(DesignerSettingsDocument.Mode(designerSettings,reportTable.GUID))} {GetTableName(reportTable.ParentTable)} as {QuoteIdentifier(reportTable.ParentTableAlias)} on {QuoteIdentifier(reportTable.ParentTableAlias)}.{QuoteIdentifier(reportTable.ParentColumnName)}={QuoteIdentifier(childAlias)}.{QuoteIdentifier(reportTable.ChildColumnName)}" + (joinPredicates.Count == 0 ? "" : " AND " + string.Join(" AND ",joinPredicates)));
+            aliasJoins.Add(reportTable.ParentTableAlias,reportTable.GUID);
         }
 
 
