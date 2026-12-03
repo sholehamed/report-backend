@@ -27,6 +27,7 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportExportService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.SemanticDesignerService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.DesignerSettingsService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.RelatedSelectionService>();
 
         builder.Services.AddRepositories(Assembly.GetExecutingAssembly());
 
