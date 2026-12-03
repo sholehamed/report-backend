@@ -11,6 +11,7 @@ public record TableRelationGetRelationsDTO : IMapFrom<TableRelation>
 {
     [PropConfig("کد مسیر")] public string Hash { get; set; }
     [PropConfig("توضیحات مسیر")] public string Path { get; set; }
+    public string? DisplayPath { get; set; }
     [PropConfig("تعداد مسیر")] public int Level { get; set; }
     [PropConfig("کد شروع مسیر")] public Guid Start { get; set; }
     [PropConfig("کد شروع مسیر")] public List<ReportTable> ReportTables { get; set; }
@@ -27,16 +28,19 @@ public class
 {
     private TableRelationService TableRelationService;
 
-    public TableRelationGetRelationsQueryHandler(TableRelationService tableRelationService)
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
+    public TableRelationGetRelationsQueryHandler(TableRelationService tableRelationService,Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         TableRelationService = tableRelationService;
+        this.policy=policy;
     }
 
     public async Task<List<TableRelationGetRelationsDTO>> Handle(TableRelationGetRelationsQuery request,
         CancellationToken cancellationToken)
     {
+        await policy.RequireSource(request.TargetTableGUID,cancellationToken);
         List<TableRelationGetRelationsDTO> Data =
-            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID);
+            await TableRelationService.GetNewReportTables(request.ReportGUID, request.TargetTableGUID,cancellationToken);
 
         foreach (var item in Data)
         {

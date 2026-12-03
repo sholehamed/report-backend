@@ -1,3 +1,4 @@
+using Application.Core.Report_core.Queries;
 
 
 namespace Application.Core.TableRelation_core.Queries;
@@ -24,6 +25,9 @@ public record TableRelationFindAllDTO : IMapFrom<TableRelation>
 
     [PropConfig("کلید")]
     public Guid GUID { get; init; }
+    public string? SrcTableName { get; init; }
+    public string? DestTableName { get; init; }
+    public List<JoinCondition> Conditions { get; init; } = new();
 
 
 
@@ -47,8 +51,9 @@ public class
         CancellationToken cancellationToken)
     {
         
-        return await TableRelationService.Table.AsNoTracking()
-            .ProjectTo<TableRelationFindAllDTO>(TableRelationService.mapper.ConfigurationProvider).ToListAsync();
+        var rows=await TableRelationService.Table.AsNoTracking().ToListAsync(cancellationToken);
+        var sources=await TableRelationService.db.Table.AsNoTracking().ToDictionaryAsync(t=>t.GUID,t=>t.Name+" ("+t.Schema+"."+t.EnName+")",cancellationToken);
+        return rows.Select(r=>new TableRelationFindAllDTO{GUID=r.GUID,SrcTableGUID=r.SrcTableGUID,DestTableGUID=r.DestTableGUID,SrcKey=r.SrcKey,DestKey=r.DestKey,SrcTableName=sources.GetValueOrDefault(r.SrcTableGUID),DestTableName=sources.GetValueOrDefault(r.DestTableGUID),Conditions=JoinConditionSql.Read(r.JoinConditionsJson)}).ToList();
     }
 }
 

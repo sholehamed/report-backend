@@ -44,6 +44,13 @@ public class DapperRepository
         return (count, rows);
     }
 
+    public async Task<List<object>> GetChartRowsAsync(string sql,List<DapperParam> parameters,CancellationToken ct)
+    {
+        var values=new DynamicParameters();
+        foreach(var p in parameters)values.Add(p.Name.TrimStart('@'),p.Value);
+        return (await _connection.QueryAsync<object>(new CommandDefinition(sql,values,cancellationToken:ct))).ToList();
+    }
+
     public async Task Exec(string Query, List<DapperParam> Parameters = null,CommandType commandType=CommandType.Text)
     {
         DynamicParameters _parameters = new DynamicParameters();

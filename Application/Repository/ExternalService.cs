@@ -8,6 +8,22 @@ namespace Application.Repository;
 
 public class ExternalService(IHttpContextAccessor accessor, IHostEnvironment environment, IConfiguration configuration)
 {
+    // Identity integration boundary. Replace ONLY this method with the company role resolver.
+    // The value must be the GUID of the active role, not the membership gkey or user GUID.
+    public Guid GetCurrentRoleGuid()
+    {
+        var context = accessor.HttpContext;
+        if (environment.IsDevelopment() && configuration.GetValue<bool>("Report:EnableDemoRole")
+            && context?.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)
+            && long.TryParse(context.Request.Headers["UserRole"].ToString(),out var key))
+        {
+            var role = DemoIdentityRoles.Resolve(context.Request.Headers.Authorization.ToString(),key);
+            if (role.HasValue) return role.Value;
+        }
+        // TODO(company): resolve the active membership through the real Identity service.
+        throw new ServiceExeption("نقش جاری از Identity مشخص نیست.");
+    }
+
     public Task<Guid> GetCurrentOrgLocation()
     {
         var context = accessor.HttpContext;

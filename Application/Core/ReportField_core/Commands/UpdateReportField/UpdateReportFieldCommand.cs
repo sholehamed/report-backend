@@ -31,10 +31,12 @@ public record UpdateReportFieldCommand : IRequest, IMapFrom<ReportField>
 public class UpdateReportFieldCommandHandler : IRequestHandler<UpdateReportFieldCommand>
 {
     private ReportFieldService ReportFieldService;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public UpdateReportFieldCommandHandler(ReportFieldService ReportFieldService)
+    public UpdateReportFieldCommandHandler(ReportFieldService ReportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.ReportFieldService = ReportFieldService;
+        this.policy = policy;
     }
 
     public async Task Handle(UpdateReportFieldCommand request, CancellationToken cancellationToken)
@@ -44,6 +46,7 @@ public class UpdateReportFieldCommandHandler : IRequestHandler<UpdateReportField
 
         Guard.Against.NotFound(request.GUID, OldEntity);
         
+        await policy.RequireField(request.FieldGUID,cancellationToken);
         ReportFieldService.mapper.Map(request, OldEntity);
         
         await ReportFieldService.SaveChangesAsync(cancellationToken);

@@ -29,6 +29,9 @@ public class ReportFieldConfiguration : IEntityTypeConfiguration<ReportField>
 
 
         builder.Property(t => t.IsActive).IsRequired();
+        builder.Property(t => t.OutputMode).HasMaxLength(32);
+        builder.Property(t => t.OutputLabel).HasMaxLength(256);
+        builder.Property(t => t.CaseDefinitionJson);
 
 
         builder.Property(t => t.Created).IsRequired();
