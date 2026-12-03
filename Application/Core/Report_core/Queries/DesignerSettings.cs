@@ -7,7 +7,7 @@ using Application.Core.Permission_core;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record DesignerPosition(double X,double Y,double? Width=null,double? Height=null);
-public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes);
+public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null);
 public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings);
 public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
 public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode):IRequest<DesignerSettingsDto>;
@@ -43,7 +43,7 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
         var settings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
         return new(DesignerSettingsDocument.Revision(report.DesignerSettingsJson),new(
             settings.Positions.Where(p=>ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),
-            settings.JoinModes.Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value)));
+            settings.JoinModes.Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),settings.GraphRevision));
     }
     public async Task<DesignerSettingsDto> Read(Guid id,CancellationToken ct)
     {
