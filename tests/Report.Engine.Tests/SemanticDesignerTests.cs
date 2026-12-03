@@ -38,6 +38,8 @@ public class SemanticDesignerTests
         Assert.Equal("پرسنل",nodes[0].SourceTitle);
         Assert.Equal("ثابت",nodes.Single(n=>n.Guid==gender.GUID).SourceTitle);
         Assert.Equal("ثابت",nodes.Single(n=>n.Guid==hire.GUID).SourceTitle);
+        var restricted=SemanticLabels.Graph(root,new[]{gender,hire},new Dictionary<Guid,Table>{{root.GUID,root},{lookup.GUID,lookup}},fields.Where(f=>f.ReportTableGuid!=hire.GUID).ToArray());
+        Assert.Equal("منبع میانی",restricted.Single(n=>n.Guid==hire.GUID).SourceTitle);
         Assert.Equal("فیلد 4",dto.Fields[3].Name);Assert.Equal("number",dto.Fields[3].FieldType);
         var json=JsonSerializer.Serialize(dto,new JsonSerializerOptions(JsonSerializerDefaults.Web));
         foreach(var forbidden in new[]{"RFD_Personel","tblERPSabet","GenderID","HireID","Sabet_1","technical alias","enName","sourceAlias"})Assert.DoesNotContain(forbidden,json);
