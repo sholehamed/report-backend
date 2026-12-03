@@ -87,20 +87,9 @@ public sealed class SqlSourceMetadata(DapperRepository repository)
         return result;
     }
 
-    public static IReadOnlyList<string> Predicates(SqlSourceInfo source, string alias)
-    {
-        var conditions = new List<string>();
-        var prefix = Quote(alias) + ".";
-        if (source.DeletedColumn is { } deleted)
-        {
-            if (deleted.SystemTypeId != 104) throw new ServiceExeption($"نوع ستون حذف منطقی {source.Name}.{deleted.ColumnName} باید bit باشد.");
-            conditions.Add(prefix + Quote(deleted.ColumnName) + " = 0");
-        }
-        if (source.OrgColumn is { } org)
-        {
-            if (org.SystemTypeId != 36) throw new ServiceExeption($"نوع ستون سازمان {source.Name}.{org.ColumnName} باید uniqueidentifier باشد.");
-            conditions.Add(prefix + Quote(org.ColumnName) + " = @CurrentOrgLocationGUID");
-        }
-        return conditions;
-    }
+    public static IReadOnlyList<string> Predicates(SqlSourceInfo source,string alias)
+        => new SourceFilterSettings(null,null,null,null).Resolve(source).Predicates(alias);
+
+    public static ResolvedSourceFilters ResolveFilters(SqlSourceInfo source,Table table)
+        => SourceFilterSettings.From(table).Resolve(source);
 }

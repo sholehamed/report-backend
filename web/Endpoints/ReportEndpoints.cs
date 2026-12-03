@@ -46,6 +46,7 @@ public class Report : EndpointGroupBase
             .MapGet(GetFilterDesign,"FilterDesign/{reportGuid:guid}")
             .MapPut(SaveFilterDesign,"FilterDesign")
             .MapGet(GetRuntimeFilters,"Filters/{reportGuid:guid}")
+            .MapGet(GetLookupOptions,"Filters/{reportGuid:guid}/{filterGuid:guid}/Options")
             .MapPost(PreviewChart,"ChartPreview/{reportGuid:guid}")
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
@@ -69,6 +70,8 @@ public class Report : EndpointGroupBase
         =>TypedResults.Ok(await sender.Send(new ReadReportChartsQuery(reportGuid,request.ChartGuid,request.Filters),ct));
     public async Task<Ok<FilterDesignDto>> GetFilterDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetFilterDesignQuery(reportGuid),ct));
     public async Task<Ok<FilterDesignDto>> SaveFilterDesign(ISender sender,SaveFilterDesignCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
+    public async Task<Ok<LookupPage>> GetLookupOptions(ISender sender,Guid reportGuid,Guid filterGuid,CancellationToken ct,string? search=null,int page=1)
+        =>TypedResults.Ok(await sender.Send(new ReportLookupQuery(reportGuid,filterGuid,search,page),ct));
     public async Task<Ok<IReadOnlyList<RuntimeFilterDto>>> GetRuntimeFilters(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetRuntimeFiltersQuery(reportGuid),ct));
 
     public async Task<Ok<ChartDesignDto>> GetChartDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetChartDesignQuery(reportGuid),ct));
@@ -115,6 +118,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<ReportGetQueryDTO>> GetQuery(ISender sender, Guid Guid)
     {
         var Response = await sender.Send(new ReportGetQueryQuery(Guid));
+        Response.Query=Response.Query.TrimEnd().TrimEnd(';')+ReportResultRules.OrderClause(Response.Sort);
         return TypedResults.Ok(Response);
     }
 

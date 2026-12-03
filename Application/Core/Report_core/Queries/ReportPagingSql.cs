@@ -1,18 +1,20 @@
 namespace Application.Core.Report_core.Queries;
 
-// The existing result contract includes rn. Explicit user-defined sorting is a separate increment.
+// Count is independent of ordering; rows use the same compiled sort as other consumers.
 public static class ReportPagingSql
 {
-    public static string BuildBatch(string selectSql)
+    public static string BuildBatch(string selectSql,IReadOnlyList<ResultSort>? sort=null)
     {
         if (string.IsNullOrWhiteSpace(selectSql))
             throw new ArgumentException("Report query is empty.", nameof(selectSql));
         var sql = selectSql.Trim().TrimEnd(';');
+        var order=ReportResultRules.OrderBy(sort,"report_rows");
+        if(order.Length==0)order="(SELECT NULL)";
         return $"""
             SELECT COUNT(*) FROM (
             {sql}
             ) AS [report_count];
-            SELECT ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS rn, [report_rows].*
+            SELECT ROW_NUMBER() OVER (ORDER BY {order}) AS rn, [report_rows].*
             FROM (
             {sql}
             ) AS [report_rows]
