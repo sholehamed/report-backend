@@ -34,6 +34,8 @@ public class TableConfiguration : IEntityTypeConfiguration<Table>
         builder.Property(t => t.Schema).IsUnicode().HasMaxLength(256).IsRequired();
 
 
+        builder.Property(t => t.SoftDeleteColumn).HasMaxLength(128);
+        builder.Property(t => t.OrgLocationColumn).HasMaxLength(128);
         builder.Property(t => t.Deleted);
 
 

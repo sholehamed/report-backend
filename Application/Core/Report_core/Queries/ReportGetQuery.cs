@@ -66,8 +66,11 @@ public class
         static SourceReference Reference(Table table) => new(table.SqlDatabase.EnName,table.Schema,table.EnName);
         var references = reportTables.Select(t => Reference(t.ParentTable)).Prepend(Reference(report.TargetTable));
         var sources = await metadata.ReadAsync(references,cancellationToken);
-        ReportGetQueryDTO.RequiresOrgLocation = sources.Values.Any(s => s.RequiresOrgLocation);
-        var rootPredicates = SqlSourceMetadata.Predicates(sources[Reference(report.TargetTable)],TargetTableAlias).ToList();
+        // Settings are per registered source, not per physical table. Resolve once for all source instances.
+        var policies=reportTables.Select(t=>t.ParentTable).Prepend(report.TargetTable).DistinctBy(t=>t.GUID)
+            .ToDictionary(t=>t.GUID,t=>SqlSourceMetadata.ResolveFilters(sources[Reference(t)],t));
+        ReportGetQueryDTO.RequiresOrgLocation = policies.Values.Any(p=>p.RequiresOrgLocation);
+        var rootPredicates = policies[report.TargetTable.GUID].Predicates(TargetTableAlias).ToList();
 
         stringBuilder.AppendLine($"select @@Fields from {GetTableName(report.TargetTable)} as {QuoteIdentifier(TargetTableAlias)}");
 
@@ -101,7 +104,7 @@ public class
                 ? TargetTableAlias : reportTable.ChildTableAlias;
             if (!knownAliases.Contains(childAlias) || !knownAliases.Add(reportTable.ParentTableAlias))
                 throw new ServiceExeption("مسیر ارتباط جداول گزارش معتبر نیست.");
-            var joinPredicates = SqlSourceMetadata.Predicates(sources[Reference(reportTable.ParentTable)],reportTable.ParentTableAlias).ToList();
+            var joinPredicates = policies[reportTable.ParentTable.GUID].Predicates(reportTable.ParentTableAlias).ToList();
             if(!string.IsNullOrWhiteSpace(reportTable.JoinConditionsJson))
                 joinPredicates.AddRange(JoinConditionSql.Compile(reportTable.JoinConditionsJson,sources[Reference(reportTable.ChildTable)],sources[Reference(reportTable.ParentTable)],childAlias,reportTable.ParentTableAlias,ReportGetQueryDTO.Parameters));
             stringBuilder.AppendLine(
