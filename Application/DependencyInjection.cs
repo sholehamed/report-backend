@@ -16,7 +16,17 @@ public static class DependencyInjection
         builder.Services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
         
         builder.Services.AddScoped<AuthService, AuthService>();
+        builder.Services.AddScoped<Application.Core.Permission_core.PermissionScopeReader>();
+        builder.Services.AddScoped<Application.Core.Permission_core.ReportFieldPolicy>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.SqlSourceMetadata>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.OutputDesignService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.OutputColumnsService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportResultService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportChartService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportFilterService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportExportService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.SemanticDesignerService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.DesignerSettingsService>();
 
         builder.Services.AddRepositories(Assembly.GetExecutingAssembly());
 

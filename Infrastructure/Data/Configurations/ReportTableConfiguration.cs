@@ -10,6 +10,7 @@ public class ReportTableConfiguration : IEntityTypeConfiguration<ReportTable>
     public void Configure(EntityTypeBuilder<ReportTable> builder)
     {
         builder.HasKey(u=>u.GUID);
+        builder.Property(t=>t.JoinConditionsJson);
         
 
 
