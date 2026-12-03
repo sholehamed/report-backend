@@ -27,6 +27,11 @@ public record TableFindByIdDTO : IMapFrom<Table>
     public Guid CategoryGUID { get; set; }
 
 
+    public bool? EnableSoftDeleteFilter { get; set; }
+    public string? SoftDeleteColumn { get; set; }
+    public bool? EnableOrgLocationFilter { get; set; }
+    public string? OrgLocationColumn { get; set; }
+
     public void Mapping(Profile profile)
     {
         profile.CreateMap<Table, TableFindByIdDTO>();

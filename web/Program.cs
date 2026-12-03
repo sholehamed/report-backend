@@ -7,9 +7,10 @@ builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowSpecificOrigins", builder =>
     {
-        builder.AllowAnyOrigin()
+        builder.WithOrigins("http://localhost:4200")
             .AllowAnyHeader()
-            .AllowAnyMethod();
+            .AllowAnyMethod()
+            .WithExposedHeaders("Content-Disposition");
     });
 });
 // Add services to the container.
@@ -21,7 +22,9 @@ builder.AddWebServices();
 builder.Services.AddAuthentication()
    ;
 var app = builder.Build();
+app.UseRouting();
 app.UseCors("AllowSpecificOrigins");
+app.UseExceptionHandler(_ => { });
 // Configure the HTTP request pipeline.
 
 

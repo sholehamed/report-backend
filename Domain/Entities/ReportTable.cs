@@ -16,6 +16,7 @@ public class ReportTable:BaseEntity
     [PropConfig("جدول پدر")]  public Guid? ParentTableGUID { get; set; }
     
     [PropConfig("PathIdentifier")]  public int? PathIdentifier { get; set; }
+    public string? JoinConditionsJson { get; set; }
     public virtual Table ChildTable { get; set; } = null!;
     public virtual Report Report { get; set; } = null!;
     public virtual Table ParentTable { get; set; } = null!;

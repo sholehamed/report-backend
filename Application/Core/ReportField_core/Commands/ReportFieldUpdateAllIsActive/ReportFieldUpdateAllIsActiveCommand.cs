@@ -18,28 +18,24 @@ public class ReportFieldUpdateAllIsActiveCommandHandler : IRequestHandler<Report
 {
     private ReportFieldService ReportFieldService;
     private DapperRepository DapperRepository;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
     public ReportFieldUpdateAllIsActiveCommandHandler(ReportFieldService reportFieldService,
-        DapperRepository dapperRepository)
+        DapperRepository dapperRepository, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         ReportFieldService = reportFieldService;
         DapperRepository = dapperRepository;
+        this.policy = policy;
     }
 
     public async Task Handle(ReportFieldUpdateAllIsActiveCommand request, CancellationToken cancellationToken)
     {
-        await DapperRepository.Exec(@"
-update ReportField
-set IsActive=@IsActive
- from ReportField
-where ReportField.ReportGUID=@ReportGUID and 
-((@ReportTableGUID='00000000-0000-0000-0000-000000000000' and ReportField.ReportTableGUID is null) or (ReportField.ReportTableGUID=@ReportTableGUID))
-",
-            new List<DapperParam>()
-            {
-                new DapperParam() { Name = "ReportGUID", Value = request.ReportGUID },
-                new DapperParam() { Name = "ReportTableGUID", Value = request.ReportTableGUID },
-                new DapperParam() { Name = "IsActive", Value = request.IsActive }
-            });
+        var role=policy.Role;
+        var scope=ReportFieldService.Table.Where(f=>f.ReportGUID==request.ReportGUID &&
+            (request.ReportTableGUID==null || request.ReportTableGUID==Guid.Empty ? f.ReportTableGUID==null : f.ReportTableGUID==request.ReportTableGUID));
+        var allowed=policy.AllowedFields(role);
+        var rows=await scope.Where(f=>allowed.Any(a=>a.GUID==f.FieldGUID)).ToListAsync(cancellationToken);
+        foreach(var field in rows)field.IsActive=request.IsActive;
+        await ReportFieldService.SaveChangesAsync(cancellationToken);
     }
 }

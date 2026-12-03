@@ -64,6 +64,23 @@ public class AuditableEntityInterceptor : SaveChangesInterceptor
             }
         }
 
+        // ReportCategory inherits PrivateAuditedEntity, not AuditedEntity.
+        // Preserve the existing organization assignment; only supply required audit metadata.
+        foreach (var entry in context.ChangeTracker.Entries<ReportCategory>())
+        {
+            if (entry.State == EntityState.Added)
+            {
+                entry.Entity.CreatedBy = AuthService.GetUserGUID();
+                entry.Entity.CreatedByIP = AuthService.GetIpAddress();
+            }
+            if (entry.State == EntityState.Added || entry.State == EntityState.Modified)
+            {
+                entry.Entity.LastModifiedBy = AuthService.GetUserGUID();
+                entry.Entity.LastModifiedByIP = AuthService.GetIpAddress();
+                entry.Entity.LastModified = DateTime.Now;
+            }
+        }
+
         foreach (var entry in context.ChangeTracker.Entries<AuditedEntity>())
         {
             if (entry.State == EntityState.Deleted)

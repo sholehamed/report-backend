@@ -30,8 +30,10 @@ public class CreateReportCategoryCommandHandler : IRequestHandler<CreateReportCa
 
     public async Task<Guid> Handle(CreateReportCategoryCommand request, CancellationToken cancellationToken)
     {
+        await Application.Core.ReportCategory_core.Commands.CategoryHierarchy.ValidateAsync(ReportCategoryService.db,null,request.ParentGuid,cancellationToken);
         ReportCategory entity = ReportCategoryService.mapper.Map<ReportCategory>(request);
 
+        entity.Title = entity.Title.Trim();
         ReportCategoryService.Table.Add(entity);
 
        

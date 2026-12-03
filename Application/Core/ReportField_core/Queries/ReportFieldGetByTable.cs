@@ -31,11 +31,13 @@ public class
 {
     private ReportFieldService ReportFieldService;
     private DapperRepository DapperRepository;
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
 
-    public ReportFieldGetByTableQueryHandler(ReportFieldService reportFieldService, DapperRepository dapperRepository)
+    public ReportFieldGetByTableQueryHandler(ReportFieldService reportFieldService, DapperRepository dapperRepository, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         ReportFieldService = reportFieldService;
         DapperRepository = dapperRepository;
+        this.policy = policy;
     }
 
     public async Task<List<ReportFieldGetByTableDTO>> Handle(ReportFieldGetByTableQuery request,
@@ -44,9 +46,9 @@ public class
         
      
         
-        return await ReportFieldService.Table.AsNoTracking().Where(a =>
-                a.ReportGUID == request.ReportGUID && (request.ReportTableGUID.HasValue == false||request.ReportTableGUID==Guid.Empty ||
-                                                       a.ReportTableGUID == request.ReportTableGUID))
-            .ProjectTo<ReportFieldGetByTableDTO>(ReportFieldService.mapper.ConfigurationProvider).ToListAsync();
+        var rows = await policy.VisibleReportFields(policy.Role).AsNoTracking().Where(a =>
+                a.ReportGUID == request.ReportGUID && (!request.ReportTableGUID.HasValue || (request.ReportTableGUID==Guid.Empty ? a.ReportTableGUID==null : a.ReportTableGUID==request.ReportTableGUID)))
+            .Include(a=>a.Field).ToListAsync(cancellationToken);
+        return rows.Select(a=>new ReportFieldGetByTableDTO{GUID=a.GUID,FieldGUID=a.FieldGUID,FieldFaName=a.Field.Name,FieldEnName=a.Field.EnName,Gorder=a.Gorder,IsActive=a.IsActive}).ToList();
     }
 }

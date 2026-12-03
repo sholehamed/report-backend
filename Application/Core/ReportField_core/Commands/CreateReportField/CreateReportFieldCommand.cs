@@ -29,13 +29,16 @@ public record CreateReportFieldCommand : IRequest<Guid>, IMapFrom<ReportField>
 public class CreateReportFieldCommandHandler : IRequestHandler<CreateReportFieldCommand, Guid>
 {
     private ReportFieldService ReportFieldService;
-    public CreateReportFieldCommandHandler(ReportFieldService  ReportFieldService)
+    private readonly Application.Core.Permission_core.ReportFieldPolicy policy;
+    public CreateReportFieldCommandHandler(ReportFieldService  ReportFieldService, Application.Core.Permission_core.ReportFieldPolicy policy)
     {
         this.ReportFieldService  = ReportFieldService;
+        this.policy = policy;
     }
 
     public async Task<Guid> Handle(CreateReportFieldCommand request, CancellationToken cancellationToken)
     {
+        await policy.RequireField(request.FieldGUID,cancellationToken);
         ReportField entity = ReportFieldService.mapper.Map<ReportField>(request);
 
         ReportFieldService.Table.Add(entity);
