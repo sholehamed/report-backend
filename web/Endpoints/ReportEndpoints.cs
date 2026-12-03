@@ -29,6 +29,8 @@ public class Report : EndpointGroupBase
             .MapGet(DesignerCatalogs,"Designer/Catalogs")
             .MapGet(ReportDesignerSources,"Designer/Sources/{catalogGuid:guid}")
             .MapGet(DesignerGraph,"Designer/Output/{reportGuid:guid}")
+            .MapGet(ReportDesignerRelationFields,"Designer/RelationFields/{reportGuid:guid}/{targetGuid:guid}")
+            .MapPost(ReportDesignerRelationMutation,"Designer/Relations")
             .MapGet(DesignerSettings,"Designer/Settings/{reportGuid:guid}")
             .MapPut(SaveDesignerSettings,"Designer/Settings")
             .MapPut(DesignerSave,"Designer/Output")
@@ -81,6 +83,8 @@ public class Report : EndpointGroupBase
 
     public async Task<Ok<IReadOnlyList<DesignerItem>>> DesignerCatalogs(ISender sender,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerCatalogsQuery(),ct));
     public async Task<Ok<IReadOnlyList<DesignerItem>>> ReportDesignerSources(ISender sender,Guid catalogGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerSourcesQuery(catalogGuid),ct));
+    public async Task<Ok<IReadOnlyList<DesignerItem>>> ReportDesignerRelationFields(ISender sender,Guid reportGuid,Guid targetGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerRelationFieldsQuery(reportGuid,targetGuid),ct));
+    public async Task<NoContent> ReportDesignerRelationMutation(ISender sender,DesignerRelationMutationCommand command,CancellationToken ct){await sender.Send(command,ct);return TypedResults.NoContent();}
     public async Task<Ok<DesignerSettingsDto>> DesignerSettings(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetDesignerSettingsQuery(reportGuid),ct));
     public async Task<Ok<DesignerSettingsDto>> SaveDesignerSettings(ISender sender,SaveDesignerSettingsCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<DesignerOutput>> DesignerGraph(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerOutputQuery(reportGuid),ct));
