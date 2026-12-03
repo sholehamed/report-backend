@@ -115,6 +115,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<ReportGetQueryDTO>> GetQuery(ISender sender, Guid Guid)
     {
         var Response = await sender.Send(new ReportGetQueryQuery(Guid));
+        Response.Query=Response.Query.TrimEnd().TrimEnd(';')+ReportResultRules.OrderClause(Response.Sort);
         return TypedResults.Ok(Response);
     }
 

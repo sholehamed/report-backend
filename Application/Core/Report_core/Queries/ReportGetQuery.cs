@@ -11,6 +11,7 @@ public record ReportGetQueryDTO : IMapFrom<Report>
     [System.Text.Json.Serialization.JsonIgnore] public List<DapperParam> Parameters { get; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public bool RequiresOrgLocation { get; set; }
     [System.Text.Json.Serialization.JsonIgnore] public List<TableConfig> Columns { get; } = new();
+    [System.Text.Json.Serialization.JsonIgnore] public List<ResultSort> Sort { get; } = new();
 
 
     public void Mapping(Profile profile)
@@ -57,6 +58,7 @@ public class
             .OrderBy(f=>f.Gorder).ThenBy(f=>f.GUID).ToListAsync(cancellationToken);
         var fieldMap=allFields.ToDictionary(f=>f.GUID);
         var definitions=explicitColumns==null?OutputColumnDocument.Legacy(allFields):ReportOutputVisibility.Select(explicitColumns,fieldMap.Keys);
+        ReportResultRules.GuardHiddenConditions(explicitColumns,definitions);
         if(definitions.Count==0)throw new ServiceExeption("هیچ ستون خروجی مجازی برای نقش جاری وجود ندارد.");
         await policy.ValidateReport(request.GUID,cancellationToken,definitions.Select(c=>c.ReportFieldGuid).Distinct().ToArray(),report.FilterDesignJson==null);
         string TargetTableAlias = report.TargetTable.EnName;
@@ -104,6 +106,9 @@ public class
         if (!string.IsNullOrWhiteSpace(userWhere)) rootPredicates.Add(userWhere);
         if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
         if (!string.IsNullOrEmpty(output.GroupBy)) stringBuilder.AppendLine(output.GroupBy);
+        var resultRules=ReportResultRules.Compile(definitions,outputColumns,ReportGetQueryDTO.Parameters);
+        if(resultRules.Having.Length>0)stringBuilder.AppendLine(resultRules.Having);
+        ReportGetQueryDTO.Sort.AddRange(resultRules.Sort);
         if(ReportGetQueryDTO.Parameters.Count>2000)throw new ServiceExeption("تعداد پارامترهای گزارش بیش از حد مجاز است.");
         ReportGetQueryDTO.Query = stringBuilder.ToString();
 

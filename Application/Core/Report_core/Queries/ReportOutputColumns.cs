@@ -10,7 +10,7 @@ namespace Application.Core.Report_core.Queries;
 // ReportField identifies an available field in a particular source instance.
 // OutputColumnDefinition independently identifies an ordered output expression.
 public sealed record OutputColumnDefinition(Guid Guid,Guid ReportFieldGuid,string Mode,string? Label,
-    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition);
+    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition,string? SortDirection=null,int? SortPriority=null,List<AggregateCondition>? AggregateConditions=null);
 public sealed record OutputSourceField(Guid Guid,Guid FieldGuid,Guid? ReportTableGuid,string SourceName,string Name,string EnName,string FieldType,string? SourceLabel=null,string? SourceAlias=null);
 public sealed record OutputColumnsDto(Guid ReportGuid,string ReportName,string Revision,IReadOnlyList<OutputSourceField> Fields,
     IReadOnlyList<OutputColumnDefinition> Columns,int HiddenColumnCount);
@@ -112,7 +112,7 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
             output.Add(ReportOutputSql.Build(alias,row.Field.EnName,OutputColumnDocument.Alias(definition.Guid),row.Field.Name,column.SystemTypeId,
                 new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),parameters));
         }
-        if(output.Count>0)ReportOutputSql.Compose(output);
+        if(output.Count>0){ReportOutputSql.Compose(output);ReportResultRules.Compile(request.Columns,output,parameters);}
         report.OutputColumnsJson=OutputColumnDocument.Write(request.Columns.Select(c=>c with{Label=c.Label!.Trim()}).ToList());
         try{await db.SaveChangesAsync(ct);}
         catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است؛ دوباره بارگذاری کنید.");}

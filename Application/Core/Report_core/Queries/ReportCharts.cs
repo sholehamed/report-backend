@@ -55,11 +55,11 @@ public static class ChartDocument
         if(!double.IsFinite(number))throw new ServiceExeption("مقدار عددی نمودار معتبر نیست.");
         return number;
     }
-    public static string BuildSql(string sql,IReadOnlyList<TableConfig> columns)
+    public static string BuildSql(string sql,IReadOnlyList<TableConfig> columns,IReadOnlyList<ResultSort>? sort=null)
     {
         // Reject over-limit datasets instead of drawing a misleading partial chart.
         var projection=string.Join(",",columns.Select(c=>"[chart_rows]."+SqlSourceMetadata.Quote(c.Name)));
-        return "SELECT TOP (1001) "+projection+" FROM ("+sql.Trim().TrimEnd(';')+") AS [chart_rows]";
+        return "SELECT TOP (1001) "+projection+" FROM ("+sql.Trim().TrimEnd(';')+") AS [chart_rows]"+ReportResultRules.OrderClause(sort,"chart_rows");
     }
 }
 
@@ -109,7 +109,7 @@ public sealed class ReportChartService(IApplicationDbContext db,ISender sender,R
         {
             var ids=valid.SelectMany(c=>c.MeasureGuids.Concat(c.DimensionGuid.HasValue?new[]{c.DimensionGuid.Value}:Array.Empty<Guid>())).ToHashSet();
             var columns=compiled.Columns.Where(c=>ids.Contains(c.OutputGuid)).ToList();
-            var rows=await dapper.GetChartRowsAsync(ChartDocument.BuildSql(compiled.Query,columns),await execution.Parameters(compiled),ct);
+            var rows=await dapper.GetChartRowsAsync(ChartDocument.BuildSql(compiled.Query,columns,compiled.Sort),await execution.Parameters(compiled),ct);
             foreach(var c in valid)
             {
                 try{
