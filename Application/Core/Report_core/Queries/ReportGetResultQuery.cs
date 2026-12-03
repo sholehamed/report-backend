@@ -45,7 +45,7 @@ public sealed class ReportResultService(DapperRepository dapperRepository,AuthSe
         var parameters=await Parameters(compiled);
         parameters.Add(new("reportOffset",ReportPagingSql.Offset(page,size)));
         parameters.Add(new("reportPageSize",size));
-        var (count,rows)=await dapperRepository.GetReportPageAsync(ReportPagingSql.BuildBatch(compiled.Query),parameters,ct);
+        var (count,rows)=await dapperRepository.GetReportPageAsync(ReportPagingSql.BuildBatch(compiled.Query,compiled.Sort),parameters,ct);
         return new(compiled.Columns,rows,count,page,size,(int)Math.Ceiling(count/(double)size));
     }
 }

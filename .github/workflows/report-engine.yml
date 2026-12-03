@@ -1,7 +1,7 @@
 name: Report engine baseline
 on:
   pull_request:
-    branches: [main, 'rpt-01/report-engine-baseline', 'rpt-02/catalog-metadata', 'rpt-03/source-policies', 'rpt-04/field-permission-storage', 'rpt-05/field-permission-enforcement', 'rpt-06/designer-workspace', 'rpt-07/source-relations', 'rpt-08/chart-designer']
+    branches: [main, 'rpt-01/report-engine-baseline', 'rpt-02/catalog-metadata', 'rpt-03/source-policies', 'rpt-04/field-permission-storage', 'rpt-05/field-permission-enforcement', 'rpt-06/designer-workspace', 'rpt-07/source-relations', 'rpt-08/chart-designer', 'rpt-09/condition-filters', 'rpt-10/export-engine', 'rpt-11/semantic-designer', 'rpt-12/diagram-relations', 'rpt-13/sort-aggregate-filters', 'rpt-14/advanced-calculations', 'rpt-15/dynamic-lookup', 'rpt-16/regression-review']
   workflow_dispatch:
 permissions:
   contents: read

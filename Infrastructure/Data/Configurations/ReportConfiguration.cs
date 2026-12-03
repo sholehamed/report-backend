@@ -13,6 +13,7 @@ public class ReportConfiguration : IEntityTypeConfiguration<Report>
         builder.Property(t=>t.OutputColumnsJson).IsConcurrencyToken();
         builder.Property(t=>t.ChartsJson).IsConcurrencyToken();
         builder.Property(t=>t.FilterDesignJson).IsConcurrencyToken();
+        builder.Property(t=>t.DesignerSettingsJson).IsConcurrencyToken();
         
 
 

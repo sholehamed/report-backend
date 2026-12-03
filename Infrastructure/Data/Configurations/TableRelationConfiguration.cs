@@ -10,6 +10,7 @@ public class TableRelationConfiguration : IEntityTypeConfiguration<TableRelation
     public void Configure(EntityTypeBuilder<TableRelation> builder)
     {
         builder.HasKey(u=>u.GUID);
+        builder.Property(t=>t.JoinConditionsJson);
         builder.HasQueryFilter(u => !u.IsDelete);
 
 

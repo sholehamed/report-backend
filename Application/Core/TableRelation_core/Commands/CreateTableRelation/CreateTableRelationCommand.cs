@@ -1,3 +1,5 @@
+using Application.Core.Report_core.Queries;
+using Application.Common.Exceptions;
 
 namespace Application.Core.TableRelation_core.Commands.CreateTableRelation;
 
@@ -15,6 +17,7 @@ public record CreateTableRelationCommand : IRequest<Guid>, IMapFrom<TableRelatio
     
    [PropConfig("عنوان ستون مقصد")]
    public string DestKey { get; init; }
+   public List<JoinCondition>? Conditions { get; init; }
 
 
     public void Mapping(Profile profile)
@@ -33,9 +36,11 @@ public class CreateTableRelationCommandHandler : IRequestHandler<CreateTableRela
 
     public async Task<Guid> Handle(CreateTableRelationCommand request, CancellationToken cancellationToken)
     {
-        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken);
+        var json=JoinConditionSql.Write(request.Conditions);
+        await TableRelationService.ValidateKeys(request.SrcTableGUID,request.DestTableGUID,request.SrcKey,request.DestKey,cancellationToken,conditionsJson:json);
         TableRelation entity = TableRelationService.mapper.Map<TableRelation>(request);
 
+        entity.JoinConditionsJson=json;
         TableRelationService.Table.Add(entity);
 
         await TableRelationService.SaveChangesAsync(cancellationToken);

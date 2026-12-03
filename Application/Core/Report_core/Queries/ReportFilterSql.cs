@@ -8,7 +8,7 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record FilterRule(Guid Guid,string Kind,string? Logic,Guid? FieldGuid,string? Operator,List<string>? Values,List<FilterRule>? Children);
 public sealed record FilterOption(string Value,string Label);
-public sealed record RuntimeFilter(Guid Guid,Guid FieldGuid,string Label,string Control,string Operator,List<FilterOption> Options);
+public sealed record RuntimeFilter(Guid Guid,Guid FieldGuid,string Label,string Control,string Operator,List<FilterOption> Options,Guid? LookupLabelFieldGuid=null);
 public sealed record RuntimeValue(Guid FilterGuid,List<string> Values);
 public sealed record FilterDocument(FilterRule Root,List<RuntimeFilter> Filters);
 public sealed record FilterField(Guid Guid,string Label,string Source,string EnName,string Type);
@@ -51,6 +51,7 @@ public static class ReportFilterSql
                 f.Options.Select(o=>o.Value).Distinct().Count()!=f.Options.Count)
                 throw new ServiceExeption("تعریف فیلتر پویا معتبر نیست.");
             fields.Add(f.FieldGuid);
+            if(f.LookupLabelFieldGuid is Guid labelId){if(labelId==Guid.Empty)throw new ServiceExeption("فیلد عنوان گزینه معتبر نیست.");fields.Add(labelId);}
         }
         return fields.Distinct().ToList();
     }
@@ -128,10 +129,11 @@ public static class ReportFilterSql
             "number"=>type!="number"||f.Operator is not ("eq" or "gte" or "lte" or "gt" or "lt"),
             "date"=>type!="date"||f.Operator is not ("eq" or "gte" or "lte"),
             "range"=>type is not ("number" or "date")||f.Operator!="between",
-            "select"=>type is not ("number" or "text" or "guid" or "boolean")||f.Operator!="eq"||f.Options.Count==0,
-            "multi"=>type is not ("number" or "text" or "guid" or "boolean")||f.Operator!="in"||f.Options.Count==0,
+            "select"=>type is not ("number" or "text" or "guid" or "boolean")||f.Operator!="eq"||(f.LookupLabelFieldGuid==null&&f.Options.Count==0),
+            "multi"=>type is not ("number" or "text" or "guid" or "boolean")||f.Operator!="in"||(f.LookupLabelFieldGuid==null&&f.Options.Count==0),
             _=>true})throw new ServiceExeption("نوع کنترل یا عملگر فیلتر با نوع فیلد سازگار نیست.");
         if(f.Control is not ("select" or "multi")&&f.Options.Count!=0)throw new ServiceExeption("گزینه‌ها فقط برای فیلتر انتخابی مجاز هستند.");
+        if(f.LookupLabelFieldGuid.HasValue&&(f.Control is not ("select" or "multi")||f.Options.Count!=0))throw new ServiceExeption("منبع گزینه پویا فقط برای فیلتر انتخابی بدون گزینه دستی مجاز است.");
         foreach(var o in f.Options)Parse(type,o.Value);
     }
     public static string Compile(FilterDocument doc,IReadOnlyDictionary<Guid,FilterBinding> bindings,IReadOnlyList<RuntimeValue>? supplied,List<DapperParam> args)
@@ -151,8 +153,9 @@ public static class ReportFilterSql
         foreach(var f in doc.Filters)
         {
             var binding=bindings[f.FieldGuid];ValidateFilter(f,binding);
+            if(f.LookupLabelFieldGuid is Guid labelId)ReportLookupSql.ValidateTypes(binding,bindings[labelId]);
             if(!map.TryGetValue(f.Guid,out var value)||value.Values.Count==0)continue;
-            if(f.Control is "select" or "multi" && value.Values.Any(v=>!f.Options.Any(o=>o.Value==v)))throw new ServiceExeption("مقدار انتخاب‌شده جزو گزینه‌های فیلتر نیست.");
+            if(f.LookupLabelFieldGuid==null && (f.Control is "select" or "multi") && value.Values.Any(v=>!f.Options.Any(o=>o.Value==v)))throw new ServiceExeption("مقدار انتخاب‌شده جزو گزینه‌های فیلتر نیست.");
             pieces.Add(Predicate(binding,f.Operator,value.Values,args));
         }
         return string.Join(" AND ",pieces);

@@ -17,6 +17,11 @@ public class Table : AuditedEntity
     [ForeignKey(nameof(CategoryGUID))]
     public virtual ReportCategory? Category { get; set; }
 
+    public bool? EnableSoftDeleteFilter { get; set; }
+    public string? SoftDeleteColumn { get; set; }
+    public bool? EnableOrgLocationFilter { get; set; }
+    public string? OrgLocationColumn { get; set; }
+
     public virtual SqlDatabase SqlDatabase { get; set; } = null!;
 
     public virtual ICollection<Field> Fields { get; set; } = new List<Field>();
