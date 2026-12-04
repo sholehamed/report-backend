@@ -23,8 +23,8 @@ public static class ReportOutputSql
     public static void ValidateTransformations(OutputColumnDefinition definition)
     {
         if(definition.Transformations is not {Count:>0} steps)return;
-        if(steps.Count>ReportExpressionSql.MaxSteps||definition.Mode is "formula" or "countRows"||definition.CaseDefinition!=null)
-            throw new ServiceExeption("تبدیل مقدار با فرمول پیشرفته، مقدار شرطی یا شمارش همه ردیف‌ها قابل ترکیب نیست.");
+        if(steps.Count>ReportExpressionSql.MaxSteps||definition.Mode is "formula" or "countRows")
+            throw new ServiceExeption("برای فرمول پیشرفته تبدیل را در خود فرمول تعریف کنید؛ شمارش همه ردیف‌ها تبدیل نمی‌پذیرد.");
     }
 
     // One entry point for both saving and executing an explicit output definition.

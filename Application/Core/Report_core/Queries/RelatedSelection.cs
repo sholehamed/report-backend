@@ -1,11 +1,15 @@
 using Application.Common.Exceptions;
+using System.Text.Json.Serialization;
 using Application.Core.Permission_core;
 
 namespace Application.Core.Report_core.Queries;
 
 // Only report field GUIDs cross the designer boundary. Registered relation predicates remain mandatory.
-public sealed record RelatedSort(Guid FieldGuid,string Direction);
-public sealed record RelatedCondition(Guid FieldGuid,string Operator,Guid? OtherFieldGuid,List<string>? Values);
+public sealed record RelatedSort(Guid FieldGuid,string Direction,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
+public sealed record RelatedCondition(Guid FieldGuid,string Operator,Guid? OtherFieldGuid,List<string>? Values,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? OtherTransformations=null);
 public sealed record RelatedSelection(int? Limit,List<RelatedSort> Sort,List<RelatedCondition> Conditions);
 public sealed record RelatedSelectionDto(string Revision,RelatedSelection Selection);
 public sealed record GetRelatedSelectionQuery(Guid ReportGuid,Guid JoinGuid):IRequest<RelatedSelectionDto>;
@@ -45,7 +49,7 @@ public static class RelatedSelectionSql
             {
                 var field=Resolve(c.FieldGuid);
                 var other=c.OtherFieldGuid.HasValue?Resolve(c.OtherFieldGuid.Value):null;
-                conditions.Add(new(Side(field),field.Column,c.Operator,other==null?"value":"column",other==null?null:Side(other),other?.Column,c.Values));
+                conditions.Add(new(Side(field),field.Column,c.Operator,other==null?"value":"column",other==null?null:Side(other),other?.Column,c.Values,c.Transformations,c.OtherTransformations));
             }
             predicates.AddRange(JoinConditionSql.Compile(JoinConditionSql.Write(conditions),src,dest,srcAlias,destAlias,parameters));
             foreach(var s in selection.Sort)
@@ -54,13 +58,14 @@ public static class RelatedSelectionSql
                 var column=dest.Columns.FirstOrDefault(c=>c.ColumnName==field.Column);
                 if(field.JoinGuid!=destJoin||column==null||column.SystemTypeId is not (36 or 40 or 41 or 42 or 43 or 48 or 52 or 56 or 58 or 59 or 60 or 61 or 62 or 104 or 106 or 108 or 122 or 127 or 165 or 167 or 173 or 175 or 189 or 231 or 239))
                     throw new ServiceExeption("فیلد مرتب سازی رکورد مرتبط معتبر نیست.");
-                ordering.Add(Q(destAlias,column.ColumnName)+(s.Direction=="asc"?" ASC":" DESC"));
+                var operand=ReportExpressionSql.Apply(new(Q(destAlias,column.ColumnName),column.SystemTypeId),s.Transformations,parameters);
+                ordering.Add(operand.Sql+(s.Direction=="asc"?" ASC":" DESC"));
             }
             if(selection.Limit.HasValue)
             {
                 // Add primary-key tie breakers where metadata provides them.
                 foreach(var pk in dest.Columns.Where(c=>c.IsPrimaryKey))
-                    if(!selection.Sort.Any(s=>Resolve(s.FieldGuid).Column==pk.ColumnName))
+                    if(!selection.Sort.Any(s=>Resolve(s.FieldGuid).Column==pk.ColumnName&&!(s.Transformations?.Count>0)))
                         ordering.Add(Q(destAlias,pk.ColumnName)+" ASC");
             }
         }

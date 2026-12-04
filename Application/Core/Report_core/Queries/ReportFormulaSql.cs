@@ -1,9 +1,13 @@
 using Application.Common.Exceptions;
+using System.Text.Json.Serialization;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record FormulaCondition(Guid FieldGuid,string Operator,List<string> Values);
-public sealed record ReportFormula(string Kind,Guid? OtherFieldGuid,List<FormulaCondition>? Conditions);
+public sealed record FormulaCondition(Guid FieldGuid,string Operator,List<string> Values,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
+public sealed record ReportFormula(string Kind,Guid? OtherFieldGuid,List<FormulaCondition>? Conditions,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? PrimaryTransformations=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? OtherTransformations=null);
 
 public static class ReportFormulaSql
 {
@@ -34,7 +38,7 @@ public static class ReportFormulaSql
             if(f.OtherFieldGuid==null||f.OtherFieldGuid==Guid.Empty||f.Conditions?.Count>0)
                 throw new ServiceExeption("فیلد دوم محاسبه الزامی است.");
         }
-        else if(f.OtherFieldGuid!=null||f.Conditions==null||f.Conditions.Count<1||f.Conditions.Count>20||
+        else if(f.OtherFieldGuid!=null||f.OtherTransformations?.Count>0||f.Conditions==null||f.Conditions.Count<1||f.Conditions.Count>20||
                 f.Conditions.Any(x=>x==null||x.FieldGuid==Guid.Empty||x.Operator==null||x.Operator.StartsWith("legacy:")||x.Values==null))
             throw new ServiceExeption("یک تا ۲۰ شرط معتبر برای محاسبه لازم است.");
     }
@@ -42,7 +46,7 @@ public static class ReportFormulaSql
     {
         Validate(definition);
         var f=definition.Formula!;
-        var primary=bind(definition.ReportFieldGuid);
+        var primary=ReportExpressionSql.Apply(bind(definition.ReportFieldGuid),f.PrimaryTransformations,args);
         static string Number(FilterBinding b)
         {
             if(ReportFilterSql.Type(b.SqlType)!="number")throw new ServiceExeption("فیلد محاسبه باید عددی باشد.");
@@ -51,7 +55,7 @@ public static class ReportFormulaSql
         string expression;bool aggregate;
         if(Binary.Contains(f.Kind))
         {
-            var a=Number(primary);var b=Number(bind(f.OtherFieldGuid!.Value));
+            var a=Number(primary);var b=Number(ReportExpressionSql.Apply(bind(f.OtherFieldGuid!.Value),f.OtherTransformations,args));
             aggregate=f.Kind is "ratio" or "percentRatio";
             if(aggregate){a="CAST(SUM("+a+") AS decimal(28,6))";b="CAST(SUM("+b+") AS decimal(28,6))";}
             expression=f.Kind switch{
@@ -62,7 +66,7 @@ public static class ReportFormulaSql
         else
         {
             aggregate=true;
-            var predicate=string.Join(" AND ",f.Conditions!.Select(c=>ReportFilterSql.Predicate(bind(c.FieldGuid),c.Operator,c.Values,args)));
+            var predicate=string.Join(" AND ",f.Conditions!.Select(c=>ReportFilterSql.Predicate(ReportExpressionSql.Apply(bind(c.FieldGuid),c.Transformations,args),c.Operator,c.Values,args)));
             // Count an actual non-null base value, not an unmatched outer-join placeholder.
             var count="COUNT_BIG(CASE WHEN ("+predicate+") THEN "+primary.Sql+" END)";
             if(f.Kind=="countWhere")expression=count;
