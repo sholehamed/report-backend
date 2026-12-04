@@ -59,8 +59,11 @@ public class OutputTransformationTests
         foreach(var mode in new[]{"formula","countRows"})
             Assert.Throws<ServiceExeption>(()=>Build(Definition(mode,Left()),new()));
         var conditional=group with{CaseDefinition=new(new[]{new CaseBranch("eq","1","A")},"B")};
-        Assert.Throws<ServiceExeption>(()=>OutputColumnDocument.Validate(new[]{conditional}));
-        Assert.Throws<ServiceExeption>(()=>Build(conditional,new()));
+        OutputColumnDocument.Validate(new[]{conditional});
+        var caseOutput=Build(conditional,new());
+        Assert.Contains("CASE WHEN TRY_CONVERT(int",caseOutput.Expression);
+        Assert.False(caseOutput.IsNumeric);
+        Assert.Equal(231,caseOutput.ResultType);
         Assert.Throws<ServiceExeption>(()=>Build(Definition("group",new FieldTransformation("unknown",new())),new()));
     }
 
