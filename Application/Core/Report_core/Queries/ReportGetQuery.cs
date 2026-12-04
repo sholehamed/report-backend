@@ -92,9 +92,7 @@ public class
         {
             var r=Resolve(definition.ReportFieldGuid);
             var outputAlias=explicitColumns==null?r.Alias+"_"+r.Field.Field.EnName:OutputColumnDocument.Alias(definition.Guid);
-            outputColumns.Add(definition.Mode=="formula"?ReportFormulaSql.Build(definition,outputAlias,r.Field.Field.Name,Bind,ReportGetQueryDTO.Parameters):
-                ReportOutputSql.Build(r.Alias,r.Field.Field.EnName,outputAlias,r.Field.Field.Name,r.Type,
-                new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),ReportGetQueryDTO.Parameters));
+            outputColumns.Add(ReportOutputSql.BuildDefinition(definition,r.Alias,r.Field.Field.EnName,outputAlias,r.Field.Field.Name,r.Type,Bind,ReportGetQueryDTO.Parameters));
         }
         var output=ReportOutputSql.Compose(outputColumns);
         ReportGetQueryDTO.Columns.AddRange(outputColumns.Select((col,i)=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0,OutputGuid=definitions[i].Guid,IsNumeric=col.IsNumeric}));
