@@ -20,13 +20,40 @@ public static class ReportOutputSql
         JsonSerializer.Deserialize<FieldCase>(json,JsonOptions) ?? throw new ServiceExeption("ساختار CASE معتبر نیست.");
     public static string? WriteCase(FieldCase? value) => value is null ? null : JsonSerializer.Serialize(value,JsonOptions);
 
+    public static void ValidateTransformations(OutputColumnDefinition definition)
+    {
+        if(definition.Transformations is not {Count:>0} steps)return;
+        if(steps.Count>ReportExpressionSql.MaxSteps||definition.Mode is "formula" or "countRows"||definition.CaseDefinition!=null)
+            throw new ServiceExeption("تبدیل مقدار با فرمول پیشرفته، مقدار شرطی یا شمارش همه ردیف‌ها قابل ترکیب نیست.");
+    }
+
+    // One entry point for both saving and executing an explicit output definition.
+    public static OutputSqlColumn BuildDefinition(OutputColumnDefinition definition,string sourceAlias,string physicalName,
+        string alias,string defaultLabel,int type,Func<Guid,FilterBinding> bind,List<DapperParam> parameters)
+    {
+        ValidateTransformations(definition);
+        if(definition.Mode=="formula")return ReportFormulaSql.Build(definition,alias,defaultLabel,bind,parameters);
+        var settings=new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition);
+        if(definition.Transformations is not {Count:>0})
+            return Build(sourceAlias,physicalName,alias,defaultLabel,type,settings,parameters);
+        var input=new FilterBinding(SqlSourceMetadata.Quote(sourceAlias)+"."+SqlSourceMetadata.Quote(physicalName),type);
+        var operand=ReportExpressionSql.Apply(input,definition.Transformations,parameters);
+        return BuildOperand(operand,alias,defaultLabel,settings,parameters);
+    }
+
     public static OutputSqlColumn Build(string sourceAlias,string physicalName,string alias,string defaultLabel,
         int type,OutputSettings settings,List<DapperParam> parameters)
+    => BuildOperand(new(SqlSourceMetadata.Quote(sourceAlias)+"."+SqlSourceMetadata.Quote(physicalName),type),
+            alias,defaultLabel,settings,parameters);
+
+    private static OutputSqlColumn BuildOperand(FilterBinding operand,string alias,string defaultLabel,
+        OutputSettings settings,List<DapperParam> parameters)
     {
+        var type=operand.SqlType;
         var mode = string.IsNullOrWhiteSpace(settings.Mode) ? "raw" : settings.Mode;
         if (settings.Label?.Trim().Length>256) throw new ServiceExeption("عنوان ستون حداکثر ۲۵۶ کاراکتر است.");
         var label=string.IsNullOrWhiteSpace(settings.Label)?defaultLabel:settings.Label.Trim();
-        var expression=SqlSourceMetadata.Quote(sourceAlias)+"."+SqlSourceMetadata.Quote(physicalName);
+        var expression=operand.Sql;
         SqlSourceMetadata.Quote(alias);
         if (mode=="countRows" && settings.Case!=null) throw new ServiceExeption("شمارش همه ردیف‌ها با CASE قابل ترکیب نیست.");
         if (settings.Case is { } definition)
@@ -39,9 +66,9 @@ public static class ReportOutputSql
         {
             if(!Numeric.Contains(type)) throw new ServiceExeption("SUM و AVG فقط برای فیلد عددی بدون CASE متنی مجاز هستند.");
             // Avoid integer SUM overflow and integer AVG truncation; preserve other SQL numeric types.
-            var operand=type is 48 or 52 or 56 or 127
+            var aggregateOperand=type is 48 or 52 or 56 or 127
                 ? (mode=="avg"?$"CAST({expression} AS decimal(38,6))":$"CAST({expression} AS decimal(38,0))") : expression;
-            expression=(mode=="sum"?"SUM":"AVG")+"("+operand+")";
+            expression=(mode=="sum"?"SUM":"AVG")+"("+aggregateOperand+")";
         }
         else if(mode=="countRows") expression="COUNT_BIG(*)";
         else if(mode=="count") expression="COUNT_BIG("+expression+")";
