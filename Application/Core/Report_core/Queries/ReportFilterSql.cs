@@ -1,14 +1,17 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Text;
 using System.Security.Cryptography;
 using Application.Common.Exceptions;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record FilterRule(Guid Guid,string Kind,string? Logic,Guid? FieldGuid,string? Operator,List<string>? Values,List<FilterRule>? Children);
+public sealed record FilterRule(Guid Guid,string Kind,string? Logic,Guid? FieldGuid,string? Operator,List<string>? Values,List<FilterRule>? Children,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
 public sealed record FilterOption(string Value,string Label);
-public sealed record RuntimeFilter(Guid Guid,Guid FieldGuid,string Label,string Control,string Operator,List<FilterOption> Options,Guid? LookupLabelFieldGuid=null);
+public sealed record RuntimeFilter(Guid Guid,Guid FieldGuid,string Label,string Control,string Operator,List<FilterOption> Options,Guid? LookupLabelFieldGuid=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
 public sealed record RuntimeValue(Guid FilterGuid,List<string> Values);
 public sealed record FilterDocument(FilterRule Root,List<RuntimeFilter> Filters);
 public sealed record FilterField(Guid Guid,string Label,string Source,string EnName,string Type);
@@ -36,7 +39,7 @@ public static class ReportFilterSql
             if(n==null||depth>6||++count>200||n.Guid==Guid.Empty||!nodeIds.Add(n.Guid))throw new ServiceExeption("حداکثر ۲۰۰ شرط و ۶ سطح گروه‌بندی مجاز است.");
             if(n.Kind=="group")
             {
-                if(n.Logic is not ("and" or "or")||n.Children==null)throw new ServiceExeption("گروه شرط معتبر نیست.");
+                if(n.Logic is not ("and" or "or")||n.Children==null||n.Transformations?.Count>0)throw new ServiceExeption("گروه شرط معتبر نیست.");
                 if(depth>0&&n.Children.Count==0)throw new ServiceExeption("گروه خالی را حذف یا تکمیل کنید.");
                 foreach(var child in n.Children)Visit(child,depth+1);
             }
@@ -136,12 +139,23 @@ public static class ReportFilterSql
         if(f.LookupLabelFieldGuid.HasValue&&(f.Control is not ("select" or "multi")||f.Options.Count!=0))throw new ServiceExeption("منبع گزینه پویا فقط برای فیلتر انتخابی بدون گزینه دستی مجاز است.");
         foreach(var o in f.Options)Parse(type,o.Value);
     }
+    public static FilterBinding RuntimeBinding(RuntimeFilter f,IReadOnlyDictionary<Guid,FilterBinding> bindings,List<DapperParam> args)
+    {
+        if(!bindings.TryGetValue(f.FieldGuid,out var binding))throw new ServiceExeption("فیلد فیلتر خارج از دسترسی نقش جاری است.");
+        return ReportExpressionSql.Apply(binding,f.Transformations,args);
+    }
     public static string Compile(FilterDocument doc,IReadOnlyDictionary<Guid,FilterBinding> bindings,IReadOnlyList<RuntimeValue>? supplied,List<DapperParam> args)
     {
         var ids=FieldIds(doc);if(ids.Any(id=>!bindings.ContainsKey(id)))throw new ServiceExeption("فیلد شرط یا فیلتر خارج از دسترسی نقش جاری است.");
         string Group(FilterRule n)
         {
-            if(n.Kind=="rule")return Predicate(bindings[n.FieldGuid!.Value],n.Operator!,n.Values!,args,true);
+            if(n.Kind=="rule")
+            {
+                if(n.Transformations?.Count>0&&n.Operator!.StartsWith("legacy:",StringComparison.Ordinal))
+                    throw new ServiceExeption("برای تبدیل مقدار، ابتدا عملگر شرط قدیمی را تغییر دهید.");
+                var binding=ReportExpressionSql.Apply(bindings[n.FieldGuid!.Value],n.Transformations,args);
+                return Predicate(binding,n.Operator!,n.Values!,args,true);
+            }
             var parts=n.Children!.Select(Group).Where(x=>x.Length>0).ToList();
             return parts.Count==0?"":"("+string.Join(n.Logic=="and"?" AND ":" OR ",parts)+")";
         }
@@ -152,11 +166,15 @@ public static class ReportFilterSql
         var map=runtime.ToDictionary(r=>r.FilterGuid);
         foreach(var f in doc.Filters)
         {
-            var binding=bindings[f.FieldGuid];ValidateFilter(f,binding);
-            if(f.LookupLabelFieldGuid is Guid labelId)ReportLookupSql.ValidateTypes(binding,bindings[labelId]);
-            if(!map.TryGetValue(f.Guid,out var value)||value.Values.Count==0)continue;
-            if(f.LookupLabelFieldGuid==null && (f.Control is "select" or "multi") && value.Values.Any(v=>!f.Options.Any(o=>o.Value==v)))throw new ServiceExeption("مقدار انتخاب‌شده جزو گزینه‌های فیلتر نیست.");
-            pieces.Add(Predicate(binding,f.Operator,value.Values,args));
+            var active=map.TryGetValue(f.Guid,out var value)&&value.Values.Count>0;
+            // Validate even unused filters; only active ones contribute SQL parameters.
+            var binding=RuntimeBinding(f,bindings,active?args:new List<DapperParam>());
+            ValidateFilter(f,binding);
+            if(f.LookupLabelFieldGuid is Guid labelId)
+                ReportLookupSql.ValidateTypes(binding,labelId==f.FieldGuid?binding:bindings[labelId]);
+            if(!active)continue;
+            if(f.LookupLabelFieldGuid==null && (f.Control is "select" or "multi") && value!.Values.Any(v=>!f.Options.Any(o=>o.Value==v)))throw new ServiceExeption("مقدار انتخاب‌شده جزو گزینه‌های فیلتر نیست.");
+            pieces.Add(Predicate(binding,f.Operator,value!.Values,args));
         }
         return string.Join(" AND ",pieces);
     }
