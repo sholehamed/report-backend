@@ -131,7 +131,8 @@ public class
         if (rootPredicates.Count > 0) stringBuilder.AppendLine("where " + string.Join(" AND ",rootPredicates));
         if(request.Lookup is { } lookup)
         {
-            var value=Bind(lookup.ValueFieldGuid);var label=Bind(lookup.LabelFieldGuid);
+            var value=ReportExpressionSql.Apply(Bind(lookup.ValueFieldGuid),lookup.Transformations,ReportGetQueryDTO.Parameters);
+            var label=lookup.LabelFieldGuid==lookup.ValueFieldGuid?value:Bind(lookup.LabelFieldGuid);
             ReportGetQueryDTO.Query=stringBuilder.ToString().Replace("@@Fields",ReportLookupSql.Projection(value,label));
             if(ReportGetQueryDTO.Parameters.Count>2000)throw new ServiceExeption("تعداد پارامترهای گزارش بیش از حد مجاز است.");
             return ReportGetQueryDTO;
