@@ -16,6 +16,12 @@ public static class ReportLookupSql
            ReportFilterSql.Type(label.SqlType)=="other")
             throw new ServiceExeption("نوع فیلد مقدار یا عنوان برای گزینه‌های پویا معتبر نیست.");
     }
+    public static string Projection(LookupProjection projection,Func<Guid,FilterBinding> bind,List<DapperParam> args)
+    {
+        var value=ReportExpressionSql.Apply(bind(projection.ValueFieldGuid),projection.Transformations,args);
+        var label=projection.LabelFieldGuid==projection.ValueFieldGuid?value:bind(projection.LabelFieldGuid);
+        return Projection(value,label);
+    }
     public static string Projection(FilterBinding value,FilterBinding label)
     {
         ValidateTypes(value,label);
