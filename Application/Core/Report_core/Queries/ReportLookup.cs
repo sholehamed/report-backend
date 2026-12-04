@@ -3,7 +3,7 @@ using Dapper;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record LookupProjection(Guid ValueFieldGuid,Guid LabelFieldGuid);
+public sealed record LookupProjection(Guid ValueFieldGuid,Guid LabelFieldGuid,List<FieldTransformation>? Transformations=null);
 public sealed record LookupPage(IReadOnlyList<FilterOption> Options,bool HasMore,int Page);
 public sealed record ReportLookupQuery(Guid ReportGuid,Guid FilterGuid,string? Search=null,int Page=1):IRequest<LookupPage>;
 
@@ -15,6 +15,12 @@ public static class ReportLookupSql
         if(ReportFilterSql.Type(value.SqlType) is not ("number" or "text" or "guid" or "boolean")||value.SqlType is 59 or 62||
            ReportFilterSql.Type(label.SqlType)=="other")
             throw new ServiceExeption("نوع فیلد مقدار یا عنوان برای گزینه‌های پویا معتبر نیست.");
+    }
+    public static string Projection(LookupProjection projection,Func<Guid,FilterBinding> bind,List<DapperParam> args)
+    {
+        var value=ReportExpressionSql.Apply(bind(projection.ValueFieldGuid),projection.Transformations,args);
+        var label=projection.LabelFieldGuid==projection.ValueFieldGuid?value:bind(projection.LabelFieldGuid);
+        return Projection(value,label);
     }
     public static string Projection(FilterBinding value,FilterBinding label)
     {
@@ -54,7 +60,7 @@ public sealed class ReportLookupHandler(ISender sender,ReportFilterService filte
         var definitions=await filters.Runtime(request.ReportGuid,ct);
         var filter=definitions.SingleOrDefault(f=>f.Definition.Guid==request.FilterGuid)?.Definition;
         if(filter?.LookupLabelFieldGuid is not Guid label)throw new ServiceExeption("فیلتر انتخابی پویا یافت نشد یا قابل استفاده نیست.");
-        var compiled=await sender.Send(new ReportGetQueryQuery(request.ReportGuid,null,new(filter.FieldGuid,label)),ct);
+        var compiled=await sender.Send(new ReportGetQueryQuery(request.ReportGuid,null,new(filter.FieldGuid,label,filter.Transformations)),ct);
         var parameters=new DynamicParameters();
         foreach(var p in await execution.Parameters(compiled))parameters.Add(p.Name.TrimStart('@'),p.Value);
         parameters.Add("lookupSearch",string.IsNullOrWhiteSpace(request.Search)?null:ReportLookupSql.SearchPattern(request.Search.Trim()),System.Data.DbType.String);
