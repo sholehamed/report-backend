@@ -10,7 +10,8 @@ namespace Application.Core.Report_core.Queries;
 // ReportField identifies an available field in a particular source instance.
 // OutputColumnDefinition independently identifies an ordered output expression.
 public sealed record OutputColumnDefinition(Guid Guid,Guid ReportFieldGuid,string Mode,string? Label,
-    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition,string? SortDirection=null,int? SortPriority=null,List<AggregateCondition>? AggregateConditions=null,ReportFormula? Formula=null);
+    [property:JsonPropertyName("caseDefinition")] FieldCase? CaseDefinition,string? SortDirection=null,int? SortPriority=null,List<AggregateCondition>? AggregateConditions=null,ReportFormula? Formula=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
 public sealed record OutputSourceField(Guid Guid,Guid FieldGuid,Guid? ReportTableGuid,string SourceName,string Name,string EnName,string FieldType,string? SourceLabel=null,string? SourceAlias=null);
 public sealed record OutputColumnsDto(Guid ReportGuid,string ReportName,string Revision,IReadOnlyList<OutputSourceField> Fields,
     IReadOnlyList<OutputColumnDefinition> Columns,int HiddenColumnCount);
@@ -39,7 +40,7 @@ public static class OutputColumnDocument
         if(columns==null || columns.Count>500 || columns.Any(c=>c==null || c.Guid==Guid.Empty || c.ReportFieldGuid==Guid.Empty) ||
             columns.Select(c=>c.Guid).Distinct().Count()!=columns.Count)
             throw new ServiceExeption("شناسه یا تعداد ستون‌های خروجی معتبر نیست (حداکثر ۵۰۰ ستون).");
-        foreach(var c in columns)ReportFormulaSql.Validate(c);
+        foreach(var c in columns){ReportFormulaSql.Validate(c);ReportOutputSql.ValidateTransformations(c);}
         if(columns.Any(c=>string.IsNullOrWhiteSpace(c.Label)||c.Label.Trim().Length>256))
             throw new ServiceExeption("عنوان هر ستون خروجی الزامی و حداکثر ۲۵۶ کاراکتر است.");
     }
@@ -116,9 +117,7 @@ public sealed class OutputColumnsService(IApplicationDbContext db,ReportFieldPol
         foreach(var definition in request.Columns)
         {
             var r=Resolve(definition.ReportFieldGuid);
-            output.Add(definition.Mode=="formula"?ReportFormulaSql.Build(definition,OutputColumnDocument.Alias(definition.Guid),r.Row.Field.Name,Bind,parameters):
-                ReportOutputSql.Build(r.Alias,r.Row.Field.EnName,OutputColumnDocument.Alias(definition.Guid),r.Row.Field.Name,r.Type,
-                new OutputSettings(definition.Mode,definition.Label,definition.CaseDefinition),parameters));
+            output.Add(ReportOutputSql.BuildDefinition(definition,r.Alias,r.Row.Field.EnName,OutputColumnDocument.Alias(definition.Guid),r.Row.Field.Name,r.Type,Bind,parameters));
         }
         if(output.Count>0){ReportOutputSql.Compose(output);ReportResultRules.Compile(request.Columns,output,parameters);}
         report.OutputColumnsJson=OutputColumnDocument.Write(request.Columns.Select(c=>c with{Label=c.Label!.Trim()}).ToList());
