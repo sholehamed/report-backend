@@ -81,6 +81,9 @@ public class OutputTransformationTests
         var parameters=new DynamicParameters();foreach(var a in args)parameters.Add(a.Name,a.Value);
         var actual=(await con.QueryAsync<(int? Year,long Total)>("SELECT "+composed.Select+" FROM #Birth p "+composed.GroupBy+ReportResultRules.OrderClause(rules.Sort),parameters)).ToArray();
         Assert.Equal(new (int?,long)[]{(1375,1),(1373,2),(null,2)},actual);
+        var pageArgs=args.ToList();pageArgs.Add(new("reportOffset",0));pageArgs.Add(new("reportPageSize",2));
+        var (total,page)=await new DapperRepository(con).GetReportPageAsync(ReportPagingSql.BuildBatch("SELECT "+composed.Select+" FROM #Birth p "+composed.GroupBy),pageArgs,default);
+        Assert.Equal(3,total);Assert.Equal(2,page.Count());
         var text=Definition("group",Left());
         var textArgs=new List<DapperParam>();
         var textCols=new[]{Build(text,textArgs),cols[1]};
