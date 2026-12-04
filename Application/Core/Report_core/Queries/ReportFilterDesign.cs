@@ -73,7 +73,7 @@ public sealed class ReportFilterService(IApplicationDbContext db,ReportFieldPoli
         var doc=ReportFilterSql.Read(report.FilterDesignJson);var bound=await Bind(report,ReportFilterSql.FieldIds(doc),ct);
         doc=VisibleRuntime(doc,bound.Bindings);
         ReportFilterSql.Compile(doc,bound.Bindings,null,new());
-        return doc.Filters.Select(f=>new RuntimeFilterDto(f,ReportFilterSql.Type(bound.Bindings[f.FieldGuid].SqlType))).ToList();
+        return doc.Filters.Select(f=>new RuntimeFilterDto(f,ReportFilterSql.Type(ReportFilterSql.RuntimeBinding(f,bound.Bindings,new()).SqlType))).ToList();
     }
     // Optional filters on hidden fields are not offered; fixed predicates remain fail-closed.
     private static FilterDocument VisibleRuntime(FilterDocument doc,IReadOnlyDictionary<Guid,FilterBinding> bindings)
