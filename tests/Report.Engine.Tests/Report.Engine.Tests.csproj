@@ -13,5 +13,6 @@
     <None Include="../../docs/sql/RPT-31B-custom-query-storage.sql" Link="RPT-31B-custom-query-storage.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-32A-query-report-design.sql" Link="RPT-32A-query-report-design.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-32C3-composed-report-design.sql" Link="RPT-32C3-composed-report-design.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/sql/RPT-33B1-parameter-profile.sql" Link="RPT-33B1-parameter-profile.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
