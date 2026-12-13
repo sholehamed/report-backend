@@ -13,21 +13,32 @@ public sealed record CustomQueryVerifiedMetadata(Guid QueryGuid,Guid RevisionGui
     public bool ExecutionAllowed=>false;
 }
 
+public sealed record CustomQueryPreviewData(IReadOnlyList<CustomQueryVerifiedColumn> Columns,IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore);
+public sealed record CustomQueryPreviewResult(Guid QueryGuid,Guid RevisionGuid,IReadOnlyList<CustomQueryVerifiedColumn> Columns,
+    IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore)
+{
+    public bool MetadataVerified=>true;
+    public int PreviewLimit=>100;
+}
+
 // Infrastructure verifies a reconstructed plan against the configured read-only SQL Server.
 public interface ICustomQueryMetadataVerifier
 {
     Task<IReadOnlyList<CustomQueryVerifiedColumn>> Verify(CustomQueryDraft draft,string catalogName,Table registered,
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct);
+    Task<CustomQueryPreviewData> Preview(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct);
 }
 
-// No public endpoint. A caller must pin a saved revision, not supply raw SQL or a connection.
+// A caller must pin a saved revision, not supply raw SQL or a connection.
 public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQueryDraftStore store,
     ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,ICustomQueryMetadataVerifier verifier)
 {
     private static ServiceExeption Denied()=>new("تأیید متادیتای کوئری در دسترس نیست.");
 
-    public async Task<CustomQueryVerifiedMetadata> Verify(Guid queryGuid,Guid revisionGuid,
-        IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    private sealed record Resolved(CustomQueryDraftSnapshot Snapshot,string Catalog,Table Registered,IReadOnlyCollection<Field> Allowed,Guid Organization);
+    private async Task<Resolved> Resolve(Guid queryGuid,Guid revisionGuid,
+        IReadOnlyDictionary<string,string?> values,CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
             queryGuid==Guid.Empty||revisionGuid==Guid.Empty||values==null)throw Denied();
@@ -49,7 +60,30 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
         var registered=sources[0];
         var allowed=await policy.AllowedFields(role).Where(f=>f.TableGUID==registered.GUID).ToListAsync(ct);
         if(allowed.Count==0)throw Denied();
-        var columns=await verifier.Verify(draft,catalog.EnName,registered,allowed,org,values,ct);
-        return new(snapshot.QueryGuid,snapshot.RevisionGuid,columns);
+        return new(snapshot,catalog.EnName,registered,allowed,org);
+    }
+
+    public async Task<CustomQueryVerifiedMetadata> Verify(Guid queryGuid,Guid revisionGuid,
+        IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        var r=await Resolve(queryGuid,revisionGuid,values,ct);
+        var columns=await verifier.Verify(r.Snapshot.Draft,r.Catalog,r.Registered,r.Allowed,r.Organization,values,ct);
+        return new(queryGuid,revisionGuid,columns);
+    }
+
+    public async Task<CustomQueryPreviewResult> Preview(Guid queryGuid,Guid revisionGuid,
+        IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var r=await Resolve(queryGuid,revisionGuid,values,budget.Token);
+            var result=await verifier.Preview(r.Snapshot.Draft,r.Catalog,r.Registered,r.Allowed,r.Organization,values,budget.Token);
+            return new(queryGuid,revisionGuid,result.Columns,result.Rows,result.HasMore);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+
     }
 }
