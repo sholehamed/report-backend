@@ -231,10 +231,22 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     private static async Task<ScopedQueryPlan> QueryLookupPlan(SqlConnection connection,ResolvedParameterQuerySource source,CancellationToken ct)
     {
         var descriptor=source.Source;
-        if(!ReportParameterQueryLookupShape.Valid(descriptor)||source.Draft.Parameters.Any(p=>p.Source!="system"))throw Denied();
+        if(!ReportParameterQueryLookupShape.Valid(descriptor))throw Denied();
+        IReadOnlyDictionary<string,string?> values;
+        if(source.BoundValues==null)
+        {
+            if(source.Draft.Parameters.Any(p=>p.Source!="system"))throw Denied();
+            values=new Dictionary<string,string?>();
+        }
+        else
+        {
+            // Validate again at the infrastructure boundary. Declared SQL types are authoritative.
+            var declarations=source.Draft.Parameters.Where(p=>p.Source=="user").ToDictionary(p=>p.Name,StringComparer.OrdinalIgnoreCase);
+            values=ReportParameterQueryInputBinding.Bind(source.Draft,source.BoundValues.Select(pair=>
+                new QueryLookupInput(pair.Key,declarations.TryGetValue(pair.Key,out var parameter)?parameter.Type:"",pair.Value)).ToArray());
+        }
         var physical=await ReadPhysical(connection,source.Registered,ct);
-        var plan=ScopedCustomQueryCompiler.Compile(source.Draft,source.Registered,physical,source.Allowed,source.Organization,
-            new Dictionary<string,string?>());
+        var plan=ScopedCustomQueryCompiler.Compile(source.Draft,source.Registered,physical,source.Allowed,source.Organization,values);
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
         var ordinal=descriptor.ValueOrdinal;
         if(ordinal>plan.Outputs.Count||!ReportParameterLookupTypes.Compatible(descriptor.Type,described.Columns[ordinal-1].SqlType))
@@ -261,7 +273,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     public async Task<ReportParameterLookupPage> QueryOptions(ResolvedParameterQuerySource source,int page,string? search,CancellationToken ct)
     {
-        if(!ReportParameterQueryLookupShape.Enabled(configuration)||page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        if(!ReportParameterQueryLookupShape.Enabled(configuration)||source.BoundValues!=null&&!ReportParameterQueryInputBinding.Enabled(configuration)||page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
         search=ReportParameterLookupTypes.NormalizeSearch(search);
         try
         {
@@ -276,7 +288,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     public async Task VerifyQueryValues(ResolvedParameterQuerySource source,IReadOnlyList<string> values,CancellationToken ct)
     {
-        if(!ReportParameterQueryLookupShape.Enabled(configuration)||values==null||values.Count>2)throw Denied();
+        if(!ReportParameterQueryLookupShape.Enabled(configuration)||source.BoundValues!=null&&!ReportParameterQueryInputBinding.Enabled(configuration)||values==null||values.Count>2)throw Denied();
         try
         {
             await using var connection=await Open(source.Draft.CatalogGuid,source.CatalogName,ct);
