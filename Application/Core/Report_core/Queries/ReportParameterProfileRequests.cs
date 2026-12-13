@@ -12,8 +12,8 @@ public sealed record ParameterProfileListQuery(string DesignKind,Guid DesignGuid
 public sealed record ParameterProfileOpenQuery(Guid ProfileGuid):IRequest<ReportParameterProfileDto>,ISensitiveRequest;
 public sealed record ParameterProfilePreviewQuery(Guid ProfileGuid,IReadOnlyList<ReportParameterInput>? Inputs):IRequest<ReportParameterProfilePreview>,ISensitiveRequest;
 
-public sealed record ParameterProfileOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterTableSource Source,int Page=1):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
-public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record ParameterProfileOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterTableSource Source,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 
 public sealed class ReportParameterProfileHandler(ReportParameterProfileService profiles,IConfiguration configuration):
     IRequestHandler<ParameterProfileTargetsQuery,ReportParameterTargetCatalog>,
@@ -61,11 +61,11 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     }
     public Task<ReportParameterLookupPage> Handle(ParameterProfileOptionsQuery request,CancellationToken ct)
     {
-        RequireEnabled();return profiles.Options(request.DesignKind,request.DesignGuid,request.Source,request.Page,ct);
+        RequireEnabled();return profiles.Options(request.DesignKind,request.DesignGuid,request.Source,request.Page,ct,request.Search);
     }
     public Task<ReportParameterLookupPage> Handle(ParameterProfileSavedOptionsQuery request,CancellationToken ct)
     {
-        RequireEnabled();return profiles.SavedOptions(request.ProfileGuid,request.ParameterId,request.Page,ct);
+        RequireEnabled();return profiles.SavedOptions(request.ProfileGuid,request.ParameterId,request.Page,ct,request.Search);
     }
     public Task<ReportParameterProfilePreview> Handle(ParameterProfilePreviewQuery request,CancellationToken ct)
     {
