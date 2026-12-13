@@ -162,11 +162,11 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
     private async Task<ReportParameterLookupPage> DependentPage(Parent parent,ReportParameterDocument document,Guid parameterId,
         IReadOnlyList<ReportParameterInput>? inputs,int page,string? search,Guid org,CancellationToken ct)
     {
-        if(!configuration.GetValue<bool>("Report:EnableParameterCascades")||
-            !configuration.GetValue<bool>("Report:EnableParameterTableLookups")||
-            page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
         search=ReportParameterLookupTypes.NormalizeSearch(search);
         var requirements=ReportParameterContract.BindOptionContext(document,parent.Targets,parameterId,inputs,org);
+        if(requirements.Any(r=>r.Conditions.Count>0)&&!configuration.GetValue<bool>("Report:EnableParameterCascades")||
+            requirements.Any(r=>r.QueryInputs!=null)&&!ReportParameterQueryInputBinding.Enabled(configuration))throw Denied();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
         try
@@ -174,6 +174,18 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             foreach(var requirement in requirements.Take(requirements.Count-1))
                 await VerifyLookup(parent.CatalogGuid,requirement,budget.Token);
             var child=requirements[^1];
+            if(child.QuerySource!=null)
+            {
+                if(child.Source!=null||child.Conditions.Count!=0||child.QueryInputs==null)throw Denied();
+                // A missing parent never runs the lookup, even for an aggregate that might return a row.
+                // Required SQL NULL is rejected by the bound engine; optional NULL verifies metadata only.
+                if(child.QueryInputs.Any(i=>i.Value==null))
+                {
+                    await VerifyLookup(parent.CatalogGuid,child,budget.Token);
+                    return new(page,false,Array.Empty<ReportParameterOption>());
+                }
+                return await queryLookup.BoundOptions(parent.CatalogGuid,child.QuerySource,child.QueryInputs,page,budget.Token,search);
+            }
             return await lookup.Options(parent.CatalogGuid,child.Source??throw Denied(),page,budget.Token,search,child.Conditions);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
@@ -200,7 +212,10 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         if(p.ValueSource=="query")
         {
             if(p.TableSource!=null||!ReportParameterQueryLookupShape.Valid(p.QuerySource)||p.QuerySource!.Type!=p.Type||
-                p.Dependencies?.Count>0||p.QueryBindings?.Count>0||inputs?.Count>0)throw Denied();
+                p.Dependencies?.Count>0)throw Denied();
+            if(p.QueryBindings?.Count>0)
+                return await DependentPage(r.Parent,r.Profile.Document,parameterId,inputs,page,search,r.Scope.Org,ct);
+            if(inputs?.Count>0)throw Denied();
             return await queryLookup.Options(r.Parent.CatalogGuid,p.QuerySource,page,ct,search);
         }
         if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||p.QuerySource!=null||p.QueryBindings?.Count>0)throw Denied();
