@@ -9,7 +9,8 @@ public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,st
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     Guid? DisplayFieldGuid=null);
 public sealed record ReportParameterLookupPage(int Page,bool HasMore,IReadOnlyList<ReportParameterOption> Options);
-public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization,Field? DisplayField=null);
+public sealed record ResolvedParameterLookupCondition(Field Field,string Type,string? Value);
+public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization,Field? DisplayField=null,IReadOnlyList<ResolvedParameterLookupCondition>? Conditions=null);
 
 // Only server-resolved metadata crosses the infrastructure boundary.
 public interface IReportParameterTableLookupVerifier
@@ -53,7 +54,7 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
 {
     private static ServiceExeption Denied()=>new("منبع مقادیر پارامتر در دسترس نیست یا نوع آن معتبر نیست.");
 
-    private async Task<ResolvedParameterTableSource> Resolve(Guid catalogGuid,ReportParameterTableSource source,CancellationToken ct)
+    private async Task<ResolvedParameterTableSource> Resolve(Guid catalogGuid,ReportParameterTableSource source,CancellationToken ct,IReadOnlyList<ParameterCascadeCondition>? conditions=null)
     {
         if(!configuration.GetValue<bool>("Report:EnableParameterTableLookups")||
             !configuration.GetValue<bool>("Report:EnableReportParameterProfiles")||
@@ -73,10 +74,25 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         if(field==null)throw Denied();
         var display=source.DisplayFieldGuid.HasValue?allowed.SingleOrDefault(f=>f.GUID==source.DisplayFieldGuid.Value):null;
         if(source.DisplayFieldGuid.HasValue&&display==null)throw Denied();
-        return new(table,field,allowed,catalog.EnName,source.Type,org,display);
+        var filters=new List<ResolvedParameterLookupCondition>();
+        if(conditions!=null&&conditions.Count>0)
+        {
+            if(!configuration.GetValue<bool>("Report:EnableParameterCascades")||conditions.Count>8)throw Denied();
+            var seen=new HashSet<Guid>{field.GUID};
+            if(display!=null)seen.Add(display.GUID);
+            foreach(var condition in conditions)
+            {
+                if(condition==null||condition.FieldGuid==Guid.Empty||!seen.Add(condition.FieldGuid)||
+                    !ReportParameterLookupTypes.Supported(condition.Type))throw Denied();
+                var match=allowed.SingleOrDefault(f=>f.GUID==condition.FieldGuid)??throw Denied();
+                if(condition.Value!=null)_=ReportParameterScalar.Parse(condition.Type,true,condition.Value);
+                filters.Add(new(match,condition.Type,condition.Value));
+            }
+        }
+        return new(table,field,allowed,catalog.EnName,source.Type,org,display,filters);
     }
 
-    public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default,string? search=null)
+    public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default,string? search=null,IReadOnlyList<ParameterCascadeCondition>? conditions=null)
     {
         search=ReportParameterLookupTypes.NormalizeSearch(search);
         if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
@@ -85,12 +101,12 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         try
         {
             budget.Token.ThrowIfCancellationRequested();
-            return await verifier.Options(await Resolve(catalogGuid,source,budget.Token),page,budget.Token,search);
+            return await verifier.Options(await Resolve(catalogGuid,source,budget.Token,conditions),page,budget.Token,search);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
-    public async Task VerifyValues(Guid catalogGuid,ReportParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct=default)
+    public async Task VerifyValues(Guid catalogGuid,ReportParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct=default,IReadOnlyList<ParameterCascadeCondition>? conditions=null)
     {
         if(values==null||values.Count>2)throw Denied();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -98,7 +114,7 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         try
         {
             budget.Token.ThrowIfCancellationRequested();
-            var resolved=await Resolve(catalogGuid,source,budget.Token);
+            var resolved=await Resolve(catalogGuid,source,budget.Token,conditions);
             foreach(var value in values)_=ReportParameterScalar.Parse(resolved.Type,true,value);
             await verifier.VerifyValues(resolved,values,budget.Token);
         }

@@ -113,12 +113,13 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         var (bound,requirements)=ReportParameterContract.BindForProfile(document,parent.Targets,inputs,org);
         if(bound.FilterValues.Count!=0)throw Denied();
         if(requirements.Count==0)return bound;
+        if(requirements.Any(r=>r.Conditions.Count>0)&&!configuration.GetValue<bool>("Report:EnableParameterCascades"))throw Denied();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
         try
         {
             foreach(var requirement in requirements)
-                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token);
+                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token,requirement.Conditions);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
         return bound;
@@ -139,6 +140,8 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         var p=matches[0];
         if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||
             p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
+        // A dependent child must never fall back to an unfiltered saved options page.
+        if(p.Dependencies?.Count>0)throw Denied();
         return await lookup.Options(r.Parent.CatalogGuid,p.TableSource,page,ct,search);
     }
     private static IReadOnlyDictionary<string,string?> Values(ReportParameterBindings bound,Guid dataset)

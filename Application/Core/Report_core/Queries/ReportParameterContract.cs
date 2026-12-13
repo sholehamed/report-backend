@@ -11,7 +11,9 @@ public sealed record ReportParameterDefinition(Guid Id,string Key,string Type,st
     ReportParameterPresentation Presentation,string ValueSource,IReadOnlyList<ReportParameterOption> Options,
     ReportParameterValue? Default,IReadOnlyList<ReportParameterBinding> Bindings,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    ReportParameterTableSource? TableSource=null);
+    ReportParameterTableSource? TableSource=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<ReportParameterDependency>? Dependencies=null);
 public sealed record ReportParameterDocument(int ContractVersion,IReadOnlyList<ReportParameterDefinition> Parameters);
 public sealed record ReportParameterInput(Guid ParameterId,ReportParameterValue Value);
 
@@ -22,7 +24,7 @@ public sealed record ReportParameterBindings(
     IReadOnlyDictionary<Guid,Dictionary<string,string?>> SqlValues,
     IReadOnlyDictionary<Guid,List<RuntimeValue>> FilterValues);
 
-internal sealed record ParameterLookupRequirement(ReportParameterTableSource Source,IReadOnlyList<string> Values);
+internal sealed record ParameterLookupRequirement(ReportParameterTableSource Source,IReadOnlyList<string> Values,IReadOnlyList<ParameterCascadeCondition> Conditions);
 
 public static class ReportParameterContract
 {
@@ -133,6 +135,9 @@ public static class ReportParameterContract
     {
         if(document==null||document.ContractVersion!=1||document.Parameters==null||document.Parameters.Count>100||
             targets==null||targets.Count>200)throw Denied();
+        var ordered=ReportParameterCascade.Order(document);
+        if(lookups==null&&ordered.Any(p=>p.Dependencies?.Count>0))throw Denied();
+        var effective=new Dictionary<Guid,(string Type,string? Value)>();
         var map=new Dictionary<ReportParameterBinding,ReportParameterTarget>();
         foreach(var target in targets)
         {
@@ -157,7 +162,7 @@ public static class ReportParameterContract
         var used=new HashSet<ReportParameterBinding>();
         var sql=new Dictionary<Guid,Dictionary<string,string?>>();
         var filters=new Dictionary<Guid,List<RuntimeValue>>();
-        foreach(var p in document.Parameters)
+        foreach(var p in ordered)
         {
             if(p==null||!Id(p.Id)||!ids.Add(p.Id)||!Text(p.Key,64)||!CustomQueryDraftAnalyzer.ValidParameterName("@"+p.Key)||
                 !keys.Add(p.Key)||!ReportParameterScalar.IsSupported(p.Type)||p.Cardinality is not ("single" or "range" or "multi")||
@@ -199,12 +204,19 @@ public static class ReportParameterContract
             else if(!hasValue)value=p.Default;
             if(value==null&&(p.Required||resolved.Any(t=>t.Required)))throw Denied();
             if(value!=null)ValidateValue(p,value,resolved);
+            effective.Add(p.Id,(p.Type,value?.Mode=="value"&&p.Cardinality=="single"?value.Values[0]:null));
             if(p.ValueSource=="table")
             {
                 if(resolved.Any(t=>t.Binding.Kind!="sql"))throw Denied();
                 var requiredValues=new[]{p.Default,value}.Where(v=>v?.Mode=="value")
                     .Select(v=>v!.Values[0]).Distinct(StringComparer.Ordinal).ToArray();
-                lookups!.Add(new(p.TableSource!,requiredValues));
+                var conditions=(p.Dependencies??Array.Empty<ReportParameterDependency>()).Select(edge=>
+                {
+                    if(!effective.TryGetValue(edge.ParentParameterId,out var parent))throw Denied();
+                    return new ParameterCascadeCondition(edge.MatchFieldGuid,parent.Type,parent.Value);
+                }).ToArray();
+                if(requiredValues.Length>0&&conditions.Any(x=>x.Value==null))throw Denied();
+                lookups!.Add(new(p.TableSource!,requiredValues,conditions));
             }
             foreach(var target in resolved)
             {

@@ -629,6 +629,106 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(labelledProfile.Guid,null));
             await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET LabelValue=N'پروژه نهایی' WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
 
+            // Cascading options are scoped by typed parent values before label grouping.
+            await source.ExecuteAsync("""
+                ALTER TABLE dbo.LabLookupOptions ADD ParentValue int NULL, RegionValue int NULL;
+                """);
+            await source.ExecuteAsync("""
+                UPDATE dbo.LabLookupOptions SET ParentValue=CASE NumberValue
+                    WHEN 2 THEN 1 WHEN 5 THEN 1 WHEN 6 THEN 2 WHEN 100 THEN 6 WHEN 105 THEN 5
+                    WHEN 900 THEN 5 WHEN 901 THEN 5 ELSE 99 END,
+                    RegionValue=CASE WHEN NumberValue IN (2,105,900,901) THEN 1 ELSE 2 END;
+                """);
+            var parentField=new Field{TableGUID=lookupTable.GUID,EnName="ParentValue",Name="والد",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+            var regionField=new Field{TableGUID=lookupTable.GUID,EnName="RegionValue",Name="منطقه",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+            var parentGrant=new Permission{FieldGuid=parentField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            var regionGrant=new Permission{FieldGuid=regionField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            db.AddRange(parentField,regionField);db.AddRange(parentGrant,regionGrant);await db.SaveChangesAsync();
+            ParameterCascadeCondition[] ChildConditions(string? parent,string? region)=>new[]{
+                new ParameterCascadeCondition(parentField.GUID,"integer",parent),new ParameterCascadeCondition(regionField.GUID,"integer",region)};
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,labelledSource,conditions:ChildConditions("5","1")));
+            config["Report:EnableParameterCascades"]="true";
+            var childOptions=await lookup.Options(catalog.GUID,labelledSource,conditions:ChildConditions("5","1"));
+            Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(childOptions.Options));
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,conditions:ChildConditions("5","2"))).Options);
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,conditions:ChildConditions(null,"1"))).Options);
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,search:"Alpha",conditions:ChildConditions("5","1"))).Options);
+            Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,labelledSource,search:"نهایی",conditions:ChildConditions("5","1"))).Options).Value);
+            await lookup.VerifyValues(catalog.GUID,labelledSource,new[]{"105"},conditions:ChildConditions("5","1"));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.VerifyValues(catalog.GUID,labelledSource,new[]{"105"},conditions:ChildConditions("5","2")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.VerifyValues(catalog.GUID,labelledSource,new[]{"105"},conditions:ChildConditions(null,"1")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,labelledSource,
+                conditions:new[]{new ParameterCascadeCondition(parentField.GUID,"identifier",Guid.NewGuid().ToString("D"))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,labelledSource,
+                conditions:new[]{new ParameterCascadeCondition(projectId.GUID,"integer","1")}));
+
+            var cascadeQuery=await store.Create(new(1,catalog.GUID,"وابسته","SELECT Id FROM dbo.LabRows WHERE Id >= @region AND Id >= @area AND Id = @id",
+                new[]{new CustomQueryParameter("@region","منطقه","integer",true,"user"),
+                      new CustomQueryParameter("@area","ناحیه","integer",true,"user"),
+                      new CustomQueryParameter("@id","شناسه","integer",true,"user")}));
+            var cascadeDesign=await designs.Create("طرح وابسته",cascadeQuery.QueryGuid,cascadeQuery.RevisionGuid,new[]{1},
+                new Dictionary<string,string?>{{"@region","1"},{"@area","5"},{"@id","105"}});
+            var cascadeTargets=await profiles.Targets("query",cascadeDesign.Guid);
+            ReportParameterBinding CascadeBinding(string name)=>cascadeTargets.Single(t=>t.Binding.SqlParameter==name).Binding;
+            var regionParameter=dynamicParameter with{Id=Guid.NewGuid(),Key="region",Default=new("value",new[]{"1"}),
+                Bindings=new[]{CascadeBinding("@region")}};
+            var areaParameter=dynamicParameter with{Id=Guid.NewGuid(),Key="area",Default=null,
+                Bindings=new[]{CascadeBinding("@area")},Dependencies=new[]{new ReportParameterDependency(regionParameter.Id,parentField.GUID)}};
+            var childParameter=labelledParameter with{Id=Guid.NewGuid(),Key="child",Default=null,Bindings=new[]{CascadeBinding("@id")},
+                Dependencies=new[]{new ReportParameterDependency(areaParameter.Id,parentField.GUID),new ReportParameterDependency(regionParameter.Id,regionField.GUID)}};
+            // Presentation order is deliberately reversed; actual validation must start with the parent.
+            var cascadeDocument=new ReportParameterDocument(1,new[]{childParameter,areaParameter,regionParameter});
+            ReportParameterInput[] CascadeInputs(string area,string child,string? region=null)
+            {
+                var inputs=new List<ReportParameterInput>{new(childParameter.Id,new("value",new[]{child})),new(areaParameter.Id,new("value",new[]{area}))};
+                if(region!=null)inputs.Add(new(regionParameter.Id,new("value",new[]{region})));
+                return inputs.ToArray();
+            }
+            config["Report:EnableParameterCascades"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("غیرفعال","query",cascadeDesign.Guid,cascadeDocument,CascadeInputs("5","105")));
+            config["Report:EnableParameterCascades"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("والد نامعتبر","query",cascadeDesign.Guid,cascadeDocument,CascadeInputs("5","105","2")));
+            var cascadeProfile=await profiles.Create("پارامترهای وابسته","query",cascadeDesign.Guid,cascadeDocument,CascadeInputs("5","105"));
+            var openedCascade=await profiles.Open(cascadeProfile.Guid);
+            Assert.Equal(childParameter.Dependencies!.ToArray(),openedCascade.Document.Parameters[0].Dependencies!.ToArray());
+            Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105"))).Rows)));
+            Assert.Equal("100",Assert.Single(Assert.Single((await profiles.Preview(cascadeProfile.Guid,CascadeInputs("6","100","2"))).Rows)));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105","2")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","100")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","900")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1));
+            Assert.Equal("1",(await profiles.SavedOptions(cascadeProfile.Guid,regionParameter.Id,1)).Options[0].Value);
+            parentGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.VerifyValues(catalog.GUID,labelledSource,Array.Empty<string>(),conditions:ChildConditions(null,"1")));
+            parentGrant.IsDelete=false;await db.SaveChangesAsync();
+            await lookup.VerifyValues(catalog.GUID,labelledSource,Array.Empty<string>(),conditions:ChildConditions(null,"1"));
+            var optionalCascadeQuery=await store.Create(new(1,catalog.GUID,"وابسته اختیاری","SELECT Id FROM dbo.LabRows WHERE Id >= @region AND Id = @id",
+                new[]{new CustomQueryParameter("@region","منطقه","integer",false,"user"),
+                      new CustomQueryParameter("@id","شناسه","integer",false,"user")}));
+            var optionalCascadeDesign=await designs.Create("طرح وابسته اختیاری",optionalCascadeQuery.QueryGuid,optionalCascadeQuery.RevisionGuid,new[]{1},
+                new Dictionary<string,string?>{{"@region",null},{"@id",null}});
+            var optionalCascadeTargets=await profiles.Targets("query",optionalCascadeDesign.Guid);
+            var optionalParent=regionParameter with{Id=Guid.NewGuid(),Required=false,Default=null,
+                Bindings=new[]{optionalCascadeTargets.Single(t=>t.Binding.SqlParameter=="@region").Binding}};
+            var optionalChild=areaParameter with{Id=Guid.NewGuid(),Required=false,
+                Bindings=new[]{optionalCascadeTargets.Single(t=>t.Binding.SqlParameter=="@id").Binding},
+                Dependencies=new[]{new ReportParameterDependency(optionalParent.Id,parentField.GUID)}};
+            var optionalCascade=await profiles.Create("وابسته اختیاری","query",optionalCascadeDesign.Guid,new(1,new[]{optionalChild,optionalParent}),null);
+            Assert.Empty((await profiles.Preview(optionalCascade.Guid,null)).Rows);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalCascade.Guid,
+                new[]{new ReportParameterInput(optionalChild.Id,new("value",new[]{"5"}))}));
+            Assert.Equal("5",Assert.Single(Assert.Single((await profiles.Preview(optionalCascade.Guid,
+                new[]{new ReportParameterInput(optionalParent.Id,new("value",new[]{"1"})),
+                      new ReportParameterInput(optionalChild.Id,new("value",new[]{"5"}))})).Rows)));
+            parentGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalCascade.Guid,null));
+            parentGrant.IsDelete=false;await db.SaveChangesAsync();
+            config["Report:EnableParameterCascades"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105")));
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(labelledProfile.Guid,null)).Rows)));
+
+
 
 
 
@@ -814,6 +914,14 @@ public class CustomQueryMetadataTests
                     response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
                     return (await response.Content.ReadFromJsonAsync<T>())!;
                 }
+                config["Report:EnableParameterCascades"]="true";
+                var cascadeSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105")));
+                Assert.Equal("105",Assert.Single(Assert.Single(cascadeSample.Rows)));
+                using(var badCascade=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105","2"))))
+                    Assert.Equal(HttpStatusCode.BadRequest,badCascade.StatusCode);
+                using(var unscoped=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(cascadeProfile.Guid,childParameter.Id,1)))
+                    Assert.Equal(HttpStatusCode.BadRequest,unscoped.StatusCode);
+                config["Report:EnableParameterCascades"]="false";
                 var searchedOptions=await ProfilePost<ReportParameterLookupPage>("/Options",new ParameterProfileOptionsQuery("query",integerDesign.Guid,labelledSource,1,"%"));
                 Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),Assert.Single(searchedOptions.Options));
                 var savedSearch=await ProfilePost<ReportParameterLookupPage>("/SavedOptions",new ParameterProfileSavedOptionsQuery(labelledProfile.Guid,labelledParameter.Id,1,"نهایی"));
