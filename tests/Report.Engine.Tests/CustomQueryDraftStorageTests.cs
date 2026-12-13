@@ -149,12 +149,15 @@ public class CustomQueryDraftStorageTests
                 Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanAuthor);
 
                 const string sensitiveMarker="RPT31_DRAFT_BODY_MUST_NOT_BE_LOGGED_72B";
-                var httpDraft=draft with{Title="پیش‌نویس API",Sql=draft.Sql+" -- "+sensitiveMarker};
+                var httpDraft=draft with{Title="پیش‌نویس API",Sql=draft.Sql+" -- "+sensitiveMarker,
+                    OutputLabels=new[]{new CustomQueryOutputLabel(1,"Id","شناسه آزمایش")}};
                 using(var analyzed=await http.PostAsJsonAsync(root+"/Analyze",httpDraft))
                 {
                     analyzed.EnsureSuccessStatusCode();Assert.True(analyzed.Headers.CacheControl!.NoStore);
                     var analysis=await analyzed.Content.ReadFromJsonAsync<QueryDraftAnalysis>();
                     Assert.True(analysis!.StructurallyValid);Assert.False(analysis.ExecutionAllowed);
+                    Assert.True(analysis.OutputInspection!.Complete);Assert.False(analysis.OutputInspection.MetadataVerified);
+                    Assert.Equal("Id",Assert.Single(analysis.OutputInspection.Columns).Name);
                 }
                 using(var invalid=await http.PostAsJsonAsync(root,httpDraft with{Sql="DELETE FROM dbo.NeverExecuted -- "+sensitiveMarker}))
                 {
@@ -183,7 +186,7 @@ public class CustomQueryDraftStorageTests
                     Assert.Equal(2,page!.Items.Count);Assert.False(page.HasMore);
                     Assert.Contains(page.Items,item=>item.QueryGuid==created.QueryGuid&&item.Title=="پیش‌نویس API");
                 }
-                var saveCommand=new CustomQuerySaveCommand(created.QueryGuid,created.RevisionGuid,httpDraft with{Title="نسخه API دوم"});
+                var saveCommand=new CustomQuerySaveCommand(created.QueryGuid,created.RevisionGuid,httpDraft with{Title="نسخه API دوم",OutputLabels=new[]{new CustomQueryOutputLabel(1,"Id","شناسه جدید")}});
                 CustomQueryDraftSnapshot saved;
                 using(var save=await http.PutAsJsonAsync(root,saveCommand))
                 {
@@ -197,6 +200,10 @@ public class CustomQueryDraftStorageTests
                 var oldHttp=await http.GetFromJsonAsync<CustomQueryDraftSnapshot>(root+$"/{created.QueryGuid}?revisionGuid={created.RevisionGuid}");
                 Assert.Equal(saved.RevisionGuid,latestHttp!.RevisionGuid);
                 Assert.Equal(created.RevisionGuid,oldHttp!.RevisionGuid);Assert.Equal("پیش‌نویس API",oldHttp.Draft.Title);
+                Assert.Equal("شناسه آزمایش",Assert.Single(oldHttp.Draft.OutputLabels!).Label);
+                Assert.Equal("شناسه جدید",Assert.Single(latestHttp.Draft.OutputLabels!).Label);
+                using(var badLabels=await http.PostAsJsonAsync(root,httpDraft with{OutputLabels=new[]{new CustomQueryOutputLabel(1,"Wrong","عنوان")}}))
+                    Assert.Equal(HttpStatusCode.BadRequest,badLabels.StatusCode);
                 using(var history=await http.GetAsync(root+$"/{created.QueryGuid}/History?page=1"))
                 {
                     history.EnsureSuccessStatusCode();
