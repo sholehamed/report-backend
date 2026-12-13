@@ -46,12 +46,14 @@ public sealed record SourceFilterSettings(bool? EnableSoftDeleteFilter,string? S
 public sealed record ResolvedSourceFilters(SourceColumn? Deleted,SourceColumn? Organization)
 {
     public bool RequiresOrgLocation=>Organization!=null;
-    public IReadOnlyList<string> Predicates(string alias)
+    public IReadOnlyList<string> Predicates(string alias,int? compositionSlot=null)
     {
+        if(compositionSlot.HasValue&&compositionSlot.Value is not (0 or 1))throw new ServiceExeption("شناسه منبع ترکیبی معتبر نیست.");
+        var orgParameter=compositionSlot.HasValue?"source"+compositionSlot.Value+"Org":"CurrentOrgLocationGUID";
         var prefix=SqlSourceMetadata.Quote(alias)+".";
         var conditions=new List<string>();
         if(Deleted!=null)conditions.Add(prefix+SqlSourceMetadata.Quote(Deleted.ColumnName)+" = 0");
-        if(Organization!=null)conditions.Add(prefix+SqlSourceMetadata.Quote(Organization.ColumnName)+" = @CurrentOrgLocationGUID");
+        if(Organization!=null)conditions.Add(prefix+SqlSourceMetadata.Quote(Organization.ColumnName)+" = @"+orgParameter);
         return conditions;
     }
 }
