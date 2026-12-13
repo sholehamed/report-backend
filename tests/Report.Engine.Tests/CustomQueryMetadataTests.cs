@@ -351,7 +351,7 @@ public class CustomQueryMetadataTests
             Assert.Empty(changedPreview.Rows);Assert.False(changedPreview.HasMore);
 
             // Persist shared parameters independently of the underlying immutable designs.
-            var profiles=new ReportParameterProfileService(db,store,designs,composedDesigns,policy,external,config);
+            var profiles=new ReportParameterProfileService(db,store,designs,composedDesigns,policy,external,config,new ReportParameterTableLookup(db,policy,external,store,config,new CustomQueryMetadataVerifier(config)));
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("پارامتر مشترک","composition",savedTwo.Guid,parameterDocument,null));
             config["Report:EnableReportParameterProfiles"]="true";
             var profileTargets=await profiles.Targets("composition",savedTwo.Guid);
@@ -400,7 +400,7 @@ public class CustomQueryMetadataTests
                 var freshQueryDesigns=new QueryReportDesignService(fresh,freshMetadata,config);
                 var freshComposition=new CustomQueryCompositionService(fresh,freshStore,freshPolicy,external,config,freshVerifier);
                 var freshComposedDesigns=new ComposedReportDesignService(fresh,freshComposition,freshStore,freshPolicy,external,config);
-                var freshProfiles=new ReportParameterProfileService(fresh,freshStore,freshQueryDesigns,freshComposedDesigns,freshPolicy,external,config);
+                var freshProfiles=new ReportParameterProfileService(fresh,freshStore,freshQueryDesigns,freshComposedDesigns,freshPolicy,external,config,new ReportParameterTableLookup(fresh,freshPolicy,external,freshStore,config,freshVerifier));
                 var reopened=await freshProfiles.Open(profile.Guid);
                 Assert.Equal(first.RevisionGuid,reopened.Document.Parameters[0].Bindings[0].RevisionGuid);
                 Assert.Equal("0.1",Assert.Single(reopened.Document.Parameters[0].Default!.Values));
@@ -524,6 +524,59 @@ public class CustomQueryMetadataTests
             config["Report:EnableParameterTableLookups"]="false";
             await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
 
+            // Persist only the lookup descriptor; use the existing pinned integer query as target.
+            var integerDesign=await designs.Create("طرح انتخاب شناسه",nullable.QueryGuid,nullable.RevisionGuid,new[]{1},
+                new Dictionary<string,string?>{{"@id","105"}});
+            var integerTarget=Assert.Single(await profiles.Targets("query",integerDesign.Guid));
+            var dynamicParameter=new ReportParameterDefinition(Guid.NewGuid(),"selectedId","integer","single",true,
+                new("شناسه","select",0),"table",Array.Empty<ReportParameterOption>(),
+                new("value",new[]{"105"}),new[]{integerTarget.Binding},numberSource);
+            var dynamicDocument=new ReportParameterDocument(1,new[]{dynamicParameter});
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("غیرفعال","query",integerDesign.Guid,dynamicDocument,null));
+            config["Report:EnableParameterTableLookups"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نامعتبر","query",integerDesign.Guid,
+                dynamicDocument with{Parameters=new[]{dynamicParameter with{TableSource=identifierSource}}},null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نامعتبر","query",integerDesign.Guid,
+                dynamicDocument with{Parameters=new[]{dynamicParameter with{Default=new("value",new[]{"900"})}}},
+                new[]{new ReportParameterInput(dynamicParameter.Id,new("value",new[]{"1"}))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نامعتبر","query",integerDesign.Guid,
+                dynamicDocument,new[]{new ReportParameterInput(dynamicParameter.Id,new("value",new[]{"901"}))}));
+            var dynamicProfile=await profiles.Create("گزینه‌های جدول","query",integerDesign.Guid,dynamicDocument,null);
+            Assert.Equal(numberSource,Assert.Single((await profiles.Open(dynamicProfile.Guid)).Document.Parameters).TableSource);
+            var savedDynamicRow=await db.ReportParameterProfile.AsNoTracking().SingleAsync(p=>p.GUID==dynamicProfile.Guid);
+            Assert.DoesNotContain("2026-03-21",savedDynamicRow.DocumentJson);
+            Assert.Empty(Assert.Single(dynamicProfile.Document.Parameters).Options);
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(dynamicProfile.Guid,null)).Rows)));
+            Assert.Null(Assert.Single(Assert.Single((await profiles.Preview(dynamicProfile.Guid,
+                new[]{new ReportParameterInput(dynamicParameter.Id,new("value",new[]{"2"}))})).Rows)));
+            Assert.Equal("101",(await profiles.SavedOptions(dynamicProfile.Guid,dynamicParameter.Id,3)).Options[0].Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(dynamicProfile.Guid,Guid.NewGuid(),1));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Options("query",integerDesign.Guid,numberSource with{FieldGuid=projectId.GUID},1));
+            await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET IsDeleted=1 WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
+            // Even an override cannot hide an invalid persisted default.
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(dynamicProfile.Guid,
+                new[]{new ReportParameterInput(dynamicParameter.Id,new("value",new[]{"1"}))}));
+            await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET IsDeleted=0 WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
+            lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(dynamicProfile.Guid,null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(dynamicProfile.Guid,dynamicParameter.Id,1));
+            lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();
+            await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabLookupOptions FROM "+principal);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(dynamicProfile.Guid,null));
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupOptions TO "+principal);
+            var optionalQuery=await store.Create(new(1,catalog.GUID,"اختیاری","SELECT Id FROM dbo.LabRows WHERE Id = @id",
+                new[]{new CustomQueryParameter("@id","شناسه","integer",false,"user")}));
+            var optionalDesign=await designs.Create("طرح اختیاری",optionalQuery.QueryGuid,optionalQuery.RevisionGuid,new[]{1},
+                new Dictionary<string,string?>{{"@id",null}});
+            var optionalTarget=Assert.Single(await profiles.Targets("query",optionalDesign.Guid));
+            var optionalParameter=dynamicParameter with{Id=Guid.NewGuid(),Required=false,Default=null,Bindings=new[]{optionalTarget.Binding}};
+            var optionalProfile=await profiles.Create("گزینه اختیاری","query",optionalDesign.Guid,new(1,new[]{optionalParameter}),null);
+            Assert.Empty((await profiles.Preview(optionalProfile.Guid,null)).Rows);
+            lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalProfile.Guid,null));
+            lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();
+
+
 
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
@@ -565,6 +618,8 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<CustomQueryCompositionService>();
             builder.Services.AddScoped<ComposedReportDesignService>();
             builder.Services.AddScoped<ReportParameterProfileService>();
+            builder.Services.AddScoped<IReportParameterTableLookupVerifier,CustomQueryMetadataVerifier>();
+            builder.Services.AddScoped<ReportParameterTableLookup>();
             await using(var app=builder.Build())
             {
                 new global::Web.Endpoints.Report().Map(app);
@@ -674,6 +729,30 @@ public class CustomQueryMetadataTests
                     Assert.All(projected.Rows,r=>Assert.Equal(new string?[]{"1","12.34"},r));
                 }
                 const string profileRoot="/Report/Report/Designer/ParameterProfiles";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseTableOptions);
+                using(var optionsResponse=await http.PostAsJsonAsync(profileRoot+"/Options",new ParameterProfileOptionsQuery("query",integerDesign.Guid,numberSource,3)))
+                {
+                    optionsResponse.EnsureSuccessStatusCode();Assert.True(optionsResponse.Headers.CacheControl!.NoStore);
+                    var page=await optionsResponse.Content.ReadFromJsonAsync<ReportParameterLookupPage>();
+                    Assert.Equal(new[]{"101","102","103","104","105"},page!.Options.Select(o=>o.Value));
+                }
+                using(var optionsResponse=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(dynamicProfile.Guid,dynamicParameter.Id,2)))
+                {
+                    optionsResponse.EnsureSuccessStatusCode();Assert.True(optionsResponse.Headers.CacheControl!.NoStore);
+                    var page=await optionsResponse.Content.ReadFromJsonAsync<ReportParameterLookupPage>();
+                    Assert.Equal("51",page!.Options[0].Value);
+                }
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(dynamicProfile.Guid,Guid.NewGuid())))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(dynamicProfile.Guid,
+                    new[]{new ReportParameterInput(dynamicParameter.Id,new("value",new[]{"900"}))})))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                config["Report:EnableParameterTableLookups"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseTableOptions);
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(dynamicProfile.Guid,dynamicParameter.Id)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:EnableParameterTableLookups"]="true";
+
                 Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanManageParameters);
                 async Task<T> ProfilePost<T>(string route,object body)
                 {
