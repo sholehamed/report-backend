@@ -23,7 +23,10 @@ public class LoggingBehaviour<TRequest> : IRequestPreProcessor<TRequest> where T
         {
         }
 
-        _logger.LogInformation("CleanArchitecture Request: {Name} {@UserId} {@UserName} {@Request}",
-            requestName, userId, userName, request);
+        if(request is ISensitiveRequest)
+            _logger.LogInformation("Sensitive request: {Name}",requestName);
+        else
+            _logger.LogInformation("CleanArchitecture Request: {Name} {@UserId} {@UserName} {@Request}",
+                requestName, userId, userName, request);
     }
 }
