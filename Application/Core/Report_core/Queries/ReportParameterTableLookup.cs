@@ -5,14 +5,16 @@ using Microsoft.Extensions.Configuration;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,string Type);
+public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,string Type,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? DisplayFieldGuid=null);
 public sealed record ReportParameterLookupPage(int Page,bool HasMore,IReadOnlyList<ReportParameterOption> Options);
-public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization);
+public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization,Field? DisplayField=null);
 
 // Only server-resolved metadata crosses the infrastructure boundary.
 public interface IReportParameterTableLookupVerifier
 {
-    Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct);
+    Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct,string? search=null);
     Task<bool> Contains(ResolvedParameterTableSource source,string value,CancellationToken ct);
     Task VerifyValues(ResolvedParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct);
 }
@@ -21,6 +23,19 @@ public static class ReportParameterLookupTypes
 {
     public const int PageSize=50;
     public const int MaxPage=10000;
+    public static bool DisplayCompatible(int sqlType,short maxLength)=>sqlType switch
+    {
+        167 or 175=>maxLength is >0 and <=256,
+        231 or 239=>maxLength is >0 and <=512&&maxLength%2==0,
+        _=>false
+    };
+    public static string? NormalizeSearch(string? search)
+    {
+        if(search==null)return null;
+        if(search.Length>128||search.Contains('\0'))throw new ServiceExeption("عبارت جستجو معتبر نیست.");
+        var trimmed=search.Trim();
+        return trimmed.Length==0?null:trimmed;
+    }
     public static bool Supported(string? type)=>type is "integer" or "identifier" or "date";
     public static bool Compatible(string type,int sqlType)=>type switch
     {
@@ -45,6 +60,7 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
             !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
             !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
             catalogGuid==Guid.Empty||source==null||source.TableGuid==Guid.Empty||source.FieldGuid==Guid.Empty||
+            (source.DisplayFieldGuid.HasValue&&(source.DisplayFieldGuid==Guid.Empty||source.DisplayFieldGuid==source.FieldGuid))||
             !ReportParameterLookupTypes.Supported(source.Type)||!await store.CanAuthor())throw Denied();
         var role=policy.Role;var org=await external.GetCurrentOrgLocation();
         if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
@@ -55,18 +71,21 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         var allowed=await policy.AllowedFields(role.Value).Where(f=>f.TableGUID==table.GUID).ToListAsync(ct);
         var field=allowed.SingleOrDefault(f=>f.GUID==source.FieldGuid);
         if(field==null)throw Denied();
-        return new(table,field,allowed,catalog.EnName,source.Type,org);
+        var display=source.DisplayFieldGuid.HasValue?allowed.SingleOrDefault(f=>f.GUID==source.DisplayFieldGuid.Value):null;
+        if(source.DisplayFieldGuid.HasValue&&display==null)throw Denied();
+        return new(table,field,allowed,catalog.EnName,source.Type,org,display);
     }
 
-    public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default)
+    public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default,string? search=null)
     {
+        search=ReportParameterLookupTypes.NormalizeSearch(search);
         if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
         try
         {
             budget.Token.ThrowIfCancellationRequested();
-            return await verifier.Options(await Resolve(catalogGuid,source,budget.Token),page,budget.Token);
+            return await verifier.Options(await Resolve(catalogGuid,source,budget.Token),page,budget.Token,search);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
