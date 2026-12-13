@@ -69,6 +69,7 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomQueryCompositionService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ComposedReportDesignService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.QueryReportDesignService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportParameterProfileService>();
 
         builder.Services.AddScoped<IApplicationDbContext>(provider =>
             provider.GetRequiredService<ApplicationDbContext>());
