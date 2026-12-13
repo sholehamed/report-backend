@@ -1497,7 +1497,7 @@ public class CustomQueryMetadataTests
                 var flagCondition=new[]{new ParameterCascadeCondition(flagField.GUID,"boolean","true")};
                 Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,numberSource,conditions:flagCondition)).Options).Value);
                 var flagTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش وضعیت",
-                    "SELECT FlagValue FROM dbo.LabLookupOptions WHERE NumberValue = 105 AND FlagValue = @flag",
+                    "SELECT FlagValue FROM dbo.LabLookupOptions WHERE FlagValue = @flag GROUP BY FlagValue",
                     new[]{new CustomQueryParameter("@flag","وضعیت","boolean",true,"user")}));
                 var flagDesign=await designs.Create("طرح وضعیت",flagTargetQuery.QueryGuid,flagTargetQuery.RevisionGuid,new[]{1},
                     new Dictionary<string,string?>{{"@flag","true"}});
@@ -1506,6 +1506,8 @@ public class CustomQueryMetadataTests
                     new("وضعیت","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{"true"}),new[]{flagTarget.Binding},flagSource);
                 var flagProfile=await profiles.Create("پروفایل وضعیت","query",flagDesign.Guid,new(1,new[]{flagParameter}),null);
                 Assert.Equal("true",Assert.Single(Assert.Single((await profiles.Preview(flagProfile.Guid,null)).Rows)));
+                Assert.Equal("false",Assert.Single(Assert.Single((await profiles.Preview(flagProfile.Guid,
+                    new[]{new ReportParameterInput(flagParameter.Id,new("value",new[]{"false"}))})).Rows)));
                 var flagQueryParameter=flagParameter with{ValueSource="query",TableSource=null,QuerySource=flagQuerySource};
                 var flagQueryProfile=await profiles.Create("پروفایل وضعیت کوئری","query",flagDesign.Guid,new(1,new[]{flagQueryParameter}),null);
                 Assert.Equal("true",Assert.Single(Assert.Single((await profiles.Preview(flagQueryProfile.Guid,null)).Rows)));
