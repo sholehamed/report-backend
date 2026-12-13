@@ -158,6 +158,28 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         catch(Exception){throw Denied();}
     }
 
+    public async Task VerifyValues(ResolvedParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct)
+    {
+        RequireLookup();
+        if(values==null||values.Count>2)throw Denied();
+        try
+        {
+            await using var connection=await Open(source.Registered.SqlDatabaseGUID,source.CatalogName,ct);
+            var plan=await LookupPlan(connection,source,ct);
+            foreach(var value in values)
+            {
+                var (parsed,type)=ReportParameterScalar.Parse(source.Type,true,value);
+                var parameters=new DynamicParameters(plan.Parameters);
+                parameters.Add("lookupValue",parsed,type);
+                var sql="SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM ("+plan.Sql+
+                    ") AS [lookup] WHERE [field1] = @lookupValue) THEN 1 ELSE 0 END AS bit)";
+                if(!await connection.QuerySingleAsync<bool>(Command(sql,parameters,ct)))throw Denied();
+            }
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
     private async Task<SqlConnection> Open(Guid catalogGuid,string catalogName,CancellationToken ct)
     {
             var secret=configuration[$"Report:CustomQueryConnections:{catalogGuid:D}:ConnectionString"];
