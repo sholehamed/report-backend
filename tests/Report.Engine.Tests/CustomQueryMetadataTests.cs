@@ -238,6 +238,7 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<DapperRepository>();
             builder.Services.AddScoped<ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<CustomQueryMetadataService>();
+            builder.Services.AddScoped<QueryReportDesignService>();
             await using(var app=builder.Build())
             {
                 new global::Web.Endpoints.Report().Map(app);
@@ -248,6 +249,61 @@ public class CustomQueryMetadataTests
                 const string root="/Report/Report/Designer/CustomQueries";
                 var command=new CustomQueryPreviewCommand(count.QueryGuid,count.RevisionGuid,new Dictionary<string,string?>());
                 Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanPreview);
+                const string designRoot="/Report/Report/Designer/QueryReports";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanDesign);
+                var createDesign=new QueryReportDesignCreateCommand("طرح API",first.QueryGuid,first.RevisionGuid,new[]{3,2},values);
+                QueryReportDesignDto apiDesign;
+                using(var create=await http.PostAsJsonAsync(designRoot,createDesign))
+                {
+                    create.EnsureSuccessStatusCode();Assert.True(create.Headers.CacheControl!.NoStore);
+                    apiDesign=(await create.Content.ReadFromJsonAsync<QueryReportDesignDto>())!;
+                    Assert.Equal(first.RevisionGuid,apiDesign.RevisionGuid);
+                    Assert.Equal(new[]{3,2},apiDesign.SelectedOrdinals);
+                    Assert.False(apiDesign.RuntimeAvailable);
+                }
+                var listCommand=new QueryReportDesignListQuery(first.QueryGuid,first.RevisionGuid,1);
+                using(var list=await http.PostAsJsonAsync(designRoot+"/List",listCommand))
+                {
+                    list.EnsureSuccessStatusCode();Assert.True(list.Headers.CacheControl!.NoStore);
+                    var page=(await list.Content.ReadFromJsonAsync<QueryReportDesignPage>())!;
+                    Assert.Equal(2,page.Items.Count);Assert.Contains(page.Items,x=>x.Guid==apiDesign.Guid);
+                }
+                using(var empty=await http.PostAsJsonAsync(designRoot+"/List",listCommand with{RevisionGuid=second.RevisionGuid}))
+                {
+                    empty.EnsureSuccessStatusCode();
+                    Assert.Empty((await empty.Content.ReadFromJsonAsync<QueryReportDesignPage>())!.Items);
+                }
+                using(var wrong=await http.PostAsJsonAsync(designRoot+"/List",listCommand with{RevisionGuid=count.RevisionGuid}))
+                    Assert.Equal(HttpStatusCode.BadRequest,wrong.StatusCode);
+                using(var invalid=await http.PostAsJsonAsync(designRoot,createDesign with{SelectedOrdinals=new[]{2,2}}))
+                    Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
+                using(var read=await http.PostAsJsonAsync(designRoot+"/Read",new QueryReportDesignReadQuery(apiDesign.Guid,values)))
+                {
+                    read.EnsureSuccessStatusCode();
+                    var loaded=(await read.Content.ReadFromJsonAsync<QueryReportDesignDto>())!;
+                    Assert.Equal("امتیاز",loaded.Columns[1].Label);
+                    Assert.Equal(first.RevisionGuid,loaded.RevisionGuid);
+                }
+                var previewDesign=new QueryReportDesignPreviewQuery(apiDesign.Guid,values);
+                using(var sample=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))
+                {
+                    sample.EnsureSuccessStatusCode();
+                    var projected=(await sample.Content.ReadFromJsonAsync<QueryReportDesignPreview>())!;
+                    Assert.Equal(100,projected.Rows.Count);Assert.True(projected.HasMore);
+                    Assert.All(projected.Rows,r=>Assert.Equal(new string?[]{"1","12.34"},r));
+                }
+                config["Report:EnableQueryReportDesigns"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanDesign);
+                using(var disabled=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                config["Report:EnableQueryReportDesigns"]="true";
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                using(var denied=await http.PostAsJsonAsync(designRoot+"/List",listCommand))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using(var denied=await http.PostAsJsonAsync(designRoot+"/Read",new QueryReportDesignReadQuery(apiDesign.Guid,values)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
+
                 using(var response=await http.PostAsJsonAsync(root+"/Preview",command))
                 {
                     response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
@@ -263,6 +319,7 @@ public class CustomQueryMetadataTests
                 using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 config["Report:DemoOrganizationGuid"]=org.ToString();
                 await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
+                using(var denied=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 await app.StopAsync();
             }
