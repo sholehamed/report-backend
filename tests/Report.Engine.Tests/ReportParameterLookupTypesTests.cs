@@ -21,6 +21,27 @@ public class ReportParameterLookupTypesTests
     public void LookupTypesRequireExactSupportedSqlFamilies(string type,int sqlType,bool compatible)
         =>Assert.Equal(compatible,ReportParameterLookupTypes.Compatible(type,sqlType));
 
+    [Theory]
+    [InlineData(167,256,true)]
+    [InlineData(175,257,false)]
+    [InlineData(231,512,true)]
+    [InlineData(239,514,false)]
+    [InlineData(231,-1,false)]
+    [InlineData(231,3,false)]
+    [InlineData(56,4,false)]
+    public void DisplayFieldsRequireBoundedText(int sqlType,short bytes,bool expected)
+        =>Assert.Equal(expected,ReportParameterLookupTypes.DisplayCompatible(sqlType,bytes));
+
+    [Fact]
+    public void SearchIsBoundedAndLiteral()
+    {
+        Assert.Null(ReportParameterLookupTypes.NormalizeSearch(null));
+        Assert.Null(ReportParameterLookupTypes.NormalizeSearch("  "));
+        Assert.Equal("%_[A]",ReportParameterLookupTypes.NormalizeSearch(" %_[A] "));
+        Assert.Throws<Application.Common.Exceptions.ServiceExeption>(()=>ReportParameterLookupTypes.NormalizeSearch(new string('x',129)));
+        Assert.Throws<Application.Common.Exceptions.ServiceExeption>(()=>ReportParameterLookupTypes.NormalizeSearch("a\0b"));
+    }
+
     [Fact]
     public void PagingAndSupportedTypesAreExplicit()
     {

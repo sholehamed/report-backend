@@ -576,6 +576,60 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalProfile.Guid,null));
             lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();
 
+            // The option label is independent of the value. Only currently granted, scoped rows qualify.
+            await source.ExecuteAsync("ALTER TABLE dbo.LabLookupOptions ADD LabelValue nvarchar(80) NULL, LongLabel nvarchar(max) NULL;");
+            await source.ExecuteAsync("""
+                UPDATE dbo.LabLookupOptions SET LabelValue=CASE NumberValue
+                    WHEN 1 THEN N' Alpha ' WHEN 2 THEN N'پروژه 100% [A]' WHEN 3 THEN NULL WHEN 4 THEN N'   '
+                    WHEN 5 THEN N'Alpha' WHEN 105 THEN N'پروژه نهایی'
+                    WHEN 900 THEN N'محرمانه' WHEN 901 THEN N'محرمانه' ELSE N'Other' END;
+                INSERT dbo.LabLookupOptions(NumberValue,IdentifierValue,DateValue,OrgLocationGUID,IsDeleted,LabelValue)
+                    VALUES(1,@identifier,'2026-03-21',@org,0,N'Zulu'),
+                          (1,@identifier,'2026-03-21',@org,1,N'Aardvark'),
+                          (1,@identifier,'2026-03-21',@otherOrg,0,N'Aardvark');
+                """,new{identifier,org,otherOrg});
+            var labelField=new Field{TableGUID=lookupTable.GUID,EnName="LabelValue",Name="عنوان",FieldType="text",CreatedByIP="",LastModifiedByIP=""};
+            var longLabelField=new Field{TableGUID=lookupTable.GUID,EnName="LongLabel",Name="عنوان بلند",FieldType="text",CreatedByIP="",LastModifiedByIP=""};
+            var labelGrant=new Permission{FieldGuid=labelField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            var longLabelGrant=new Permission{FieldGuid=longLabelField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            db.AddRange(labelField,longLabelField);db.AddRange(labelGrant,longLabelGrant);await db.SaveChangesAsync();
+            var labelledSource=numberSource with{DisplayFieldGuid=labelField.GUID};
+            var labelledPage=await lookup.Options(catalog.GUID,labelledSource);
+            Assert.Equal(new ReportParameterOption("1","Alpha"),labelledPage.Options[0]);
+            Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),labelledPage.Options[1]);
+            Assert.Equal(new ReportParameterOption("5","Alpha"),labelledPage.Options[2]);
+            Assert.True(labelledPage.HasMore);
+            var alpha=await lookup.Options(catalog.GUID,labelledSource,search:" Alpha ");
+            Assert.Equal(new[]{"1","5"},alpha.Options.Select(o=>o.Value));Assert.False(alpha.HasMore);
+            Assert.Equal("2",Assert.Single((await lookup.Options(catalog.GUID,labelledSource,search:"%")).Options).Value);
+            Assert.Equal("2",Assert.Single((await lookup.Options(catalog.GUID,labelledSource,search:"[A]")).Options).Value);
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,search:"_")).Options);
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,search:"محرمانه")).Options);
+            Assert.Empty((await lookup.Options(catalog.GUID,labelledSource,search:"Zulu")).Options);
+            Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,numberSource,search:"105")).Options).Value);
+            Assert.Equal("2026-03-22",Assert.Single((await lookup.Options(catalog.GUID,dateSource,search:"03-22")).Options).Value);
+            await lookup.RequireValue(catalog.GUID,labelledSource,"105");
+            foreach(var badValue in new[]{"3","4","900","901"})
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,labelledSource,badValue));
+            foreach(var badField in new[]{Guid.Empty,numberSource.FieldGuid,lookupFields[2].GUID,projectId.GUID,longLabelField.GUID})
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,labelledSource with{DisplayFieldGuid=badField}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,labelledSource,search:new string('a',129)));
+            var labelledParameter=dynamicParameter with{Id=Guid.NewGuid(),TableSource=labelledSource};
+            var labelledProfile=await profiles.Create("گزینه‌های عنوان‌دار","query",integerDesign.Guid,new(1,new[]{labelledParameter}),null);
+            Assert.Equal(labelledSource,Assert.Single((await profiles.Open(labelledProfile.Guid)).Document.Parameters).TableSource);
+            Assert.Equal("105",Assert.Single((await profiles.SavedOptions(labelledProfile.Guid,labelledParameter.Id,1,search:"نهایی")).Options).Value);
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(labelledProfile.Guid,null)).Rows)));
+            labelGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(labelledProfile.Guid,labelledParameter.Id,1));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(labelledProfile.Guid,null));
+            // The previous same-column profile does not depend on the display grant.
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(dynamicProfile.Guid,null)).Rows)));
+            labelGrant.IsDelete=false;await db.SaveChangesAsync();
+            await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET LabelValue=NULL WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(labelledProfile.Guid,null));
+            await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET LabelValue=N'پروژه نهایی' WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
+
+
 
 
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
@@ -760,6 +814,12 @@ public class CustomQueryMetadataTests
                     response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
                     return (await response.Content.ReadFromJsonAsync<T>())!;
                 }
+                var searchedOptions=await ProfilePost<ReportParameterLookupPage>("/Options",new ParameterProfileOptionsQuery("query",integerDesign.Guid,labelledSource,1,"%"));
+                Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),Assert.Single(searchedOptions.Options));
+                var savedSearch=await ProfilePost<ReportParameterLookupPage>("/SavedOptions",new ParameterProfileSavedOptionsQuery(labelledProfile.Guid,labelledParameter.Id,1,"نهایی"));
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(savedSearch.Options));
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(labelledProfile.Guid,labelledParameter.Id,1,new string('x',129))))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
                 var compositionTargets=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery("composition",savedTwo.Guid));
                 Assert.Equal(savedTwo.Guid,compositionTargets.DesignGuid);Assert.False(compositionTargets.MetadataVerified);
                 Assert.Equal(new[]{aId,bId},compositionTargets.Targets.Select(t=>t.Binding.DatasetGuid));

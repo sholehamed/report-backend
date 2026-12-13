@@ -167,6 +167,7 @@ public static class ReportParameterContract
             {
                 if(lookups==null||lookups.Count>=16||p.TableSource==null||
                     !Id(p.TableSource.TableGuid)||!Id(p.TableSource.FieldGuid)||p.TableSource.Type!=p.Type||
+                    (p.TableSource.DisplayFieldGuid.HasValue&&(!Id(p.TableSource.DisplayFieldGuid)||p.TableSource.DisplayFieldGuid==p.TableSource.FieldGuid))||
                     !ReportParameterLookupTypes.Supported(p.Type)||p.Cardinality!="single"||p.Presentation?.Control!="select")throw Denied();
             }
             else if(p.TableSource!=null)throw Denied();

@@ -124,14 +124,14 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         return bound;
     }
 
-    public async Task<ReportParameterLookupPage> Options(string kind,Guid designGuid,ReportParameterTableSource source,int page,CancellationToken ct=default)
+    public async Task<ReportParameterLookupPage> Options(string kind,Guid designGuid,ReportParameterTableSource source,int page,CancellationToken ct=default,string? search=null)
     {
         _=await RequireScope();
         var parent=await ResolveParent(kind,designGuid,ct);
-        return await lookup.Options(parent.CatalogGuid,source,page,ct);
+        return await lookup.Options(parent.CatalogGuid,source,page,ct,search);
     }
 
-    public async Task<ReportParameterLookupPage> SavedOptions(Guid profileGuid,Guid parameterId,int page,CancellationToken ct=default)
+    public async Task<ReportParameterLookupPage> SavedOptions(Guid profileGuid,Guid parameterId,int page,CancellationToken ct=default,string? search=null)
     {
         var r=await Resolve(profileGuid,ct);
         var matches=r.Profile.Document.Parameters.Where(p=>p!=null&&p.Id==parameterId).ToArray();
@@ -139,7 +139,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         var p=matches[0];
         if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||
             p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
-        return await lookup.Options(r.Parent.CatalogGuid,p.TableSource,page,ct);
+        return await lookup.Options(r.Parent.CatalogGuid,p.TableSource,page,ct,search);
     }
     private static IReadOnlyDictionary<string,string?> Values(ReportParameterBindings bound,Guid dataset)
         =>bound.SqlValues.TryGetValue(dataset,out var values)?values:new Dictionary<string,string?>();
