@@ -42,6 +42,30 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         catch(Exception){throw Denied();}
     }
 
+    public async Task<IReadOnlyList<CustomQueryVerifiedColumn>> DescribeSource(string catalogName,ResolvedCompositionSource source,
+        Guid organization,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        try
+        {
+            await using var connection=await Open(source.Registered.SqlDatabaseGUID,catalogName,ct);
+            var physical=await ReadPhysical(connection,source.Registered,ct);
+            ScopedDatasetInput input=source.Draft!=null
+                ?new ScopedQueryDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.Draft,source.Values)
+                :new ScopedTableDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.FieldGuids);
+            var plan=ScopedDatasetComposition.CompileInput(input,organization,0);
+            if(plan.Outputs.Count is <1 or >64)throw Denied();
+            var outputs=plan.Outputs.Select(o=>o with{Label=source.Draft!=null
+                ?source.Draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal
+                :o.Label}).ToArray();
+            return (await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,false,ct)).Columns;
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
     // Internal composed path: both inputs are resolved by the application and verified on this session.
     public async Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,

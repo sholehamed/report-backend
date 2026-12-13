@@ -376,6 +376,9 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<CustomQueryMetadataService>();
             builder.Services.AddScoped<QueryReportDesignService>();
+            builder.Services.AddScoped<ICustomQueryCompositionVerifier,CustomQueryMetadataVerifier>();
+            builder.Services.AddScoped<CustomQueryCompositionService>();
+            builder.Services.AddScoped<ComposedReportDesignService>();
             await using(var app=builder.Build())
             {
                 new global::Web.Endpoints.Report().Map(app);
@@ -386,6 +389,61 @@ public class CustomQueryMetadataTests
                 const string root="/Report/Report/Designer/CustomQueries";
                 var command=new CustomQueryPreviewCommand(count.QueryGuid,count.RevisionGuid,new Dictionary<string,string?>());
                 Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanPreview);
+                const string composedRoot="/Report/Report/Designer/ComposedReports";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanCompose);
+                async Task<T> Post<T>(string route,object body)
+                {
+                    using var response=await http.PostAsJsonAsync(composedRoot+route,body);
+                    response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
+                    return (await response.Content.ReadFromJsonAsync<T>())!;
+                }
+                var tableDescription=await Post<CompositionSourceDescription>("/Inspect",new CompositionInspectQuery(a));
+                Assert.Equal(aId,tableDescription.InstanceGuid);Assert.True(tableDescription.MetadataVerified);
+                Assert.Equal(new[]{"شناسه پروژه","عنوان پروژه"},tableDescription.Columns.Select(x=>x.Label));
+                Assert.Equal(56,tableDescription.Columns[0].SqlType);
+                var queryDescription=await Post<CompositionSourceDescription>("/Inspect",new CompositionInspectQuery(b));
+                Assert.Equal(bId,queryDescription.InstanceGuid);
+                Assert.Equal("امتیاز",queryDescription.Columns[1].Label);
+                Assert.Equal("تعداد",queryDescription.Columns[2].Label);
+                Assert.Equal(combined.Columns.ToArray(),await Post<CustomQueryVerifiedColumn[]>("/Verify",new CompositionVerifyQuery(join)));
+                var sampleComposition=await Post<CompositionPreviewResult>("/Preview",new CompositionSampleQuery(join));
+                Assert.True(sampleComposition.HasMore);Assert.Equal(100,sampleComposition.Rows.Count);
+                var apiComposition=await Post<ComposedReportDesignDto>("",new ComposedCreateCommand("طرح ترکیبی API",definition,runtime));
+                Assert.False(apiComposition.RuntimeAvailable);
+                var composedPage=await Post<ComposedDesignPage>("/List",new ComposedListQuery(1));
+                Assert.Equal(3,composedPage.Items.Count);Assert.Contains(composedPage.Items,x=>x.Guid==apiComposition.Guid);
+                var opened=await Post<ComposedDesignOpen>("/Open",new ComposedOpenQuery(apiComposition.Guid));
+                Assert.False(opened.MetadataVerified);
+                Assert.Equal(first.RevisionGuid,opened.Definition.Right.RevisionGuid);
+                Assert.Equal(join.Projection.ToArray(),opened.Definition.Projection.ToArray());
+                var readComposition=await Post<ComposedReportDesignDto>("/Read",new ComposedReadQuery(apiComposition.Guid,runtime));
+                Assert.Equal(apiComposition.Guid,readComposition.Guid);
+                var savedSample=await Post<ComposedReportDesignPreview>("/SavedPreview",new ComposedPreviewQuery(apiComposition.Guid,runtime));
+                Assert.Equal(100,savedSample.Rows.Count);Assert.True(savedSample.HasMore);
+                Assert.All(savedSample.Rows,r=>Assert.Equal(3,r.Count));
+                using(var bad=await http.PostAsJsonAsync(composedRoot+"/Inspect",new CompositionInspectQuery(b with{RevisionGuid=count.RevisionGuid})))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                using(var bad=await http.PostAsJsonAsync(composedRoot+"/Inspect",new CompositionInspectQuery(a with{FieldGuids=new[]{Guid.NewGuid()}})))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                config["Report:EnableComposedReportDesigns"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanCompose);
+                using(var disabled=await http.PostAsJsonAsync(composedRoot+"/Preview",new CompositionSampleQuery(join)))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                config["Report:EnableComposedReportDesigns"]="true";
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                Assert.Empty((await Post<ComposedDesignPage>("/List",new ComposedListQuery(1))).Items);
+                using(var denied=await http.PostAsJsonAsync(composedRoot+"/Open",new ComposedOpenQuery(apiComposition.Guid)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using(var denied=await http.PostAsJsonAsync(composedRoot+"/SavedPreview",new ComposedPreviewQuery(apiComposition.Guid,runtime)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
+                await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabProjects FROM "+principal);
+                using(var denied=await http.PostAsJsonAsync(composedRoot+"/Inspect",new CompositionInspectQuery(a)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using(var denied=await http.PostAsJsonAsync(composedRoot+"/SavedPreview",new ComposedPreviewQuery(apiComposition.Guid,runtime)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabProjects TO "+principal);
+
                 const string designRoot="/Report/Report/Designer/QueryReports";
                 Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanDesign);
                 var createDesign=new QueryReportDesignCreateCommand("طرح API",first.QueryGuid,first.RevisionGuid,new[]{3,2},values);

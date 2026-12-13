@@ -37,6 +37,14 @@ public class Report : EndpointGroupBase
             .MapPost(QueryDesignCreate,"Designer/QueryReports")
             .MapPost(QueryDesignRead,"Designer/QueryReports/Read")
             .MapPost(QueryDesignPreview,"Designer/QueryReports/Preview")
+            .MapPost(CompositionInspect,"Designer/ComposedReports/Inspect")
+            .MapPost(CompositionVerify,"Designer/ComposedReports/Verify")
+            .MapPost(CompositionSample,"Designer/ComposedReports/Preview")
+            .MapPost(ComposedCreate,"Designer/ComposedReports")
+            .MapPost(ComposedList,"Designer/ComposedReports/List")
+            .MapPost(ComposedOpen,"Designer/ComposedReports/Open")
+            .MapPost(ComposedRead,"Designer/ComposedReports/Read")
+            .MapPost(ComposedPreview,"Designer/ComposedReports/SavedPreview")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -95,6 +103,23 @@ public class Report : EndpointGroupBase
     public Task<IResult> QueryDesignRead(ISender sender,HttpContext context,QueryReportDesignReadQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> QueryDesignPreview(ISender sender,HttpContext context,QueryReportDesignPreviewQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+
+    public Task<IResult> CompositionInspect(ISender sender,HttpContext context,CompositionInspectQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> CompositionVerify(ISender sender,HttpContext context,CompositionVerifyQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> CompositionSample(ISender sender,HttpContext context,CompositionSampleQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ComposedCreate(ISender sender,HttpContext context,ComposedCreateCommand command,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> ComposedList(ISender sender,HttpContext context,ComposedListQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ComposedOpen(ISender sender,HttpContext context,ComposedOpenQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ComposedRead(ISender sender,HttpContext context,ComposedReadQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ComposedPreview(ISender sender,HttpContext context,ComposedPreviewQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)

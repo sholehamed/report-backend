@@ -84,6 +84,24 @@ public sealed class ComposedReportDesignService(IApplicationDbContext db,CustomQ
         return new(entity.GUID,entity.Name,frozen,columns);
     }
 
+    public async Task<ComposedDesignPage> List(int page,CancellationToken ct=default)
+    {
+        var scope=await Scope();
+        if(page<1||page>100000)throw Denied();
+        var rows=await db.ComposedReportDesign.AsNoTracking().Where(d=>d.OwnerRoleGuid==scope.Role&&d.OrganizationGuid==scope.Org)
+            .OrderBy(d=>d.GUID).Skip((page-1)*50).Take(51)
+            .Select(d=>new ComposedDesignItem(d.GUID,d.Name)).ToListAsync(ct);
+        return new(page,rows.Count>50,rows.Take(50).ToArray());
+    }
+
+    // Author-scoped saved definition only; not a current authorization or metadata verification.
+    public async Task<ComposedDesignOpen> Open(Guid id,CancellationToken ct=default)
+    {
+        var empty=new Dictionary<string,string?>();
+        var r=await Resolve(id,new CompositionRuntimeValues(empty,empty),ct);
+        return new(r.Design.Guid,r.Design.Name,r.Design.Definition);
+    }
+
     private async Task<(ComposedReportDesignDto Design,CompositionPreviewRequest Request)> Resolve(Guid id,CompositionRuntimeValues values,CancellationToken ct)
     {
         var scope=await Scope();
