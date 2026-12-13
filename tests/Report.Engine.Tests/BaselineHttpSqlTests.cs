@@ -80,7 +80,7 @@ public class BaselineHttpSqlTests
             builder.Configuration["Report:EnableDemoRole"]="true";
             builder.Configuration["Report:EnableDemoOrganization"]="true";
             builder.Configuration["Report:DemoOrganizationGuid"]=org.ToString();
-            builder.Services.AddApplicationServices();
+            builder.AddApplicationServices();
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddScoped<ExternalService>();
             builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlServer(connection));
