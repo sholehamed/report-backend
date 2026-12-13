@@ -26,7 +26,7 @@ public class DesignerEndpointNamesTests
         foreach(var name in new[]{"CustomQueryAccess","CustomQueryList","CustomQueryAnalyze","CustomQueryCreate",
             "CustomQueryRead","CustomQuerySave","CustomQueryHistory","CustomQueryPreview","QueryDesignList","QueryDesignCreate","QueryDesignRead","QueryDesignPreview",
             "CompositionInspect","CompositionVerify","CompositionSample","ComposedCreate","ComposedList","ComposedOpen","ComposedRead","ComposedPreview",
-            "ParameterProfileTargets","ParameterProfileValidate","ParameterProfileCreate","ParameterProfileList","ParameterProfileOpen","ParameterProfilePreview","ParameterProfileOptions","ParameterProfileSavedOptions"})
+            "ParameterProfileTargets","ParameterProfileValidate","ParameterProfileCreate","ParameterProfileList","ParameterProfileOpen","ParameterProfilePreview","ParameterProfileOptions","ParameterProfileSavedOptions","ParameterProfileDependentOptions"})
             Assert.Contains(name,names);
         Assert.Empty(names.GroupBy(n=>n,StringComparer.Ordinal).Where(g=>g.Count()>1));
     }
