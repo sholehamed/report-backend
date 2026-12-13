@@ -52,6 +52,7 @@ public class Report : EndpointGroupBase
             .MapPost(ParameterProfileOpen,"Designer/ParameterProfiles/Open")
             .MapPost(ParameterProfilePreview,"Designer/ParameterProfiles/Preview")
             .MapPost(ParameterProfileOptions,"Designer/ParameterProfiles/Options")
+            .MapPost(ParameterProfileFkSuggestions,"Designer/ParameterProfiles/FkSuggestions")
             .MapPost(ParameterProfileSavedOptions,"Designer/ParameterProfiles/SavedOptions")
             .MapPost(ParameterProfileDependentOptions,"Designer/ParameterProfiles/DependentOptions")
             .MapPost(ParameterProfileQueryOptions,"Designer/ParameterProfiles/QueryOptions")
@@ -144,6 +145,8 @@ public class Report : EndpointGroupBase
     public Task<IResult> ParameterProfileList(ISender sender,HttpContext context,ParameterProfileListQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ParameterProfileOpen(ISender sender,HttpContext context,ParameterProfileOpenQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfileFkSuggestions(ISender sender,HttpContext context,ParameterProfileFkSuggestionsQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ParameterProfileOptions(ISender sender,HttpContext context,ParameterProfileOptionsQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
