@@ -3,11 +3,12 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record CustomQueryParameter(string Name,string Label,string Type,bool Required,string Source);
-public sealed record CustomQueryDraft(int ContractVersion,Guid CatalogGuid,string Title,string Sql,IReadOnlyList<CustomQueryParameter> Parameters);
+public sealed record CustomQueryDraft(int ContractVersion,Guid CatalogGuid,string Title,string Sql,IReadOnlyList<CustomQueryParameter> Parameters,
+    IReadOnlyList<CustomQueryOutputLabel>? OutputLabels=null);
 public sealed record QueryDraftDiagnostic(string Code,int? Line=null,int? Column=null);
 public sealed record QueryObjectReference(string? Schema,string Name);
 public sealed record QueryDraftAnalysis(bool StructurallyValid,IReadOnlyList<QueryDraftDiagnostic> Diagnostics,
-    IReadOnlyList<string> UsedParameters,IReadOnlyList<QueryObjectReference> References)
+    IReadOnlyList<string> UsedParameters,IReadOnlyList<QueryObjectReference> References,CustomQueryOutputInspection? OutputInspection=null)
 {
     // Intentionally not configurable or derived from the parse result.
     public bool ExecutionAllowed=>false;
@@ -32,9 +33,10 @@ public static class CustomQueryDraftAnalyzer
         var diagnostics=new List<QueryDraftDiagnostic>();
         var declarations=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var visitor=new DraftVisitor(diagnostics);
+        CustomQueryOutputInspection? inspection=null;
         QueryDraftAnalysis Result()=>new(diagnostics.Count==0,diagnostics.ToArray(),
             visitor.Variables.OrderBy(x=>x,StringComparer.OrdinalIgnoreCase).ToArray(),
-            visitor.Objects.Distinct().ToArray());
+            visitor.Objects.Distinct().ToArray(),inspection);
         if(draft==null){diagnostics.Add(new("draft_required"));return Result();}
         if(draft.ContractVersion!=1)diagnostics.Add(new("unsupported_version"));
         if(draft.CatalogGuid==Guid.Empty)diagnostics.Add(new("catalog_required"));
@@ -66,6 +68,8 @@ public static class CustomQueryDraftAnalyzer
         {diagnostics.Add(new("single_select_required"));return Result();}
 
         select.Accept(visitor);
+        inspection=CustomQueryProjection.Inspect(select.QueryExpression);
+        if(!CustomQueryProjection.ValidLabels(draft.OutputLabels,inspection))diagnostics.Add(new("invalid_output_labels"));
         foreach(var name in visitor.Variables)
             if(!declarations.Contains(name))diagnostics.Add(new("undeclared_parameter"));
         foreach(var name in declarations)
