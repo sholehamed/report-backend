@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 namespace Infrastructure.Data;
 
 // A separate, catalog-specific credential is mandatory; the legacy Dapper connection is never used.
-public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier
+public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier,IReportParameterTableLookupVerifier
 {
     private static ServiceExeption Denied()=>new("اتصال اختصاصی یا متادیتای کوئری معتبر نیست.");
     private const int Timeout=10;
@@ -87,6 +87,72 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var plan=ScopedDatasetComposition.Compile(Bind(left,a),Bind(right,b),joinKind,keys,projection,organization);
             var outputs=plan.Outputs.Select(o=>new ScopedQueryOutput(o.Ordinal,"c"+o.Ordinal,o.Label,o.SqlType)).ToArray();
             return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
+    private void RequireLookup()
+    {
+        if(!configuration.GetValue<bool>("Report:EnableParameterTableLookups")||
+            !configuration.GetValue<bool>("Report:EnableReportParameterProfiles")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+    }
+
+    private static async Task<ScopedQueryPlan> LookupPlan(SqlConnection connection,ResolvedParameterTableSource source,CancellationToken ct)
+    {
+        var physical=await ReadPhysical(connection,source.Registered,ct);
+        var plan=ScopedDatasetComposition.CompileInput(new ScopedTableDataset(Guid.NewGuid(),source.Registered,physical,
+            source.Allowed,new[]{source.Field.GUID}),source.Organization,0);
+        if(plan.Outputs.Count!=1||plan.Outputs[0].Name!="field1"||
+            !ReportParameterLookupTypes.Compatible(source.Type,plan.Outputs[0].SqlType))throw Denied();
+        _=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
+        return plan;
+    }
+
+    public async Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct)
+    {
+        RequireLookup();
+        if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        try
+        {
+            await using var connection=await Open(source.Registered.SqlDatabaseGUID,source.CatalogName,ct);
+            var plan=await LookupPlan(connection,source,ct);
+            plan.Parameters.Add("lookupOffset",(page-1)*ReportParameterLookupTypes.PageSize,System.Data.DbType.Int32);
+            var sql="SELECT DISTINCT [field1] FROM ("+plan.Sql+") AS [lookup] WHERE [field1] IS NOT NULL "+
+                "ORDER BY [field1] OFFSET @lookupOffset ROWS FETCH NEXT 51 ROWS ONLY";
+            await using var reader=await connection.ExecuteReaderAsync(Command(sql,plan.Parameters,ct));
+            if(reader.FieldCount!=1||reader.GetName(0)!="field1")throw Denied();
+            var options=new List<ReportParameterOption>();var more=false;
+            while(await reader.ReadAsync(ct))
+            {
+                if(options.Count==ReportParameterLookupTypes.PageSize){more=true;break;}
+                if(await reader.IsDBNullAsync(0,ct))throw Denied();
+                var raw=reader.GetValue(0);
+                var value=source.Type=="date"&&raw is DateTime day?day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture):Cell(raw);
+                _=ReportParameterScalar.Parse(source.Type,true,value);
+                options.Add(new(value,value));
+            }
+            if(await reader.NextResultAsync(ct))throw Denied();
+            return new(page,more,options);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
+    public async Task<bool> Contains(ResolvedParameterTableSource source,string value,CancellationToken ct)
+    {
+        RequireLookup();
+        try
+        {
+            var (parsed,type)=ReportParameterScalar.Parse(source.Type,true,value);
+            await using var connection=await Open(source.Registered.SqlDatabaseGUID,source.CatalogName,ct);
+            var plan=await LookupPlan(connection,source,ct);
+            plan.Parameters.Add("lookupValue",parsed,type);
+            var sql="SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM ("+plan.Sql+
+                ") AS [lookup] WHERE [field1] = @lookupValue) THEN 1 ELSE 0 END AS bit)";
+            return await connection.QuerySingleAsync<bool>(Command(sql,plan.Parameters,ct));
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
