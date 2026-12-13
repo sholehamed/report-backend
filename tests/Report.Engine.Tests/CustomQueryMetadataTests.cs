@@ -447,6 +447,84 @@ public class CustomQueryMetadataTests
             var cappedJoin=await composition.Preview(join);
             Assert.Equal(100,cappedJoin.Rows.Count);Assert.True(cappedJoin.HasMore);
 
+            // Table-backed options use a separate registered source, not a report's projection.
+            var lookupTable=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="گزینه‌ها",EnName="LabLookupOptions",Schema="dbo",KeyName="NumberValue",CreatedByIP="",LastModifiedByIP=""};
+            var lookupFields=new[]{("NumberValue","عدد","int"),("IdentifierValue","شناسه","identifier"),("DateValue","تاریخ","date")}
+                .Select(x=>new Field{TableGUID=lookupTable.GUID,EnName=x.Item1,Name=x.Item2,FieldType=x.Item3,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+            var lookupGrants=lookupFields.Select(x=>new Permission{FieldGuid=x.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+            db.Add(lookupTable);db.AddRange(lookupFields);db.AddRange(lookupGrants);await db.SaveChangesAsync();
+            var identifier=Guid.NewGuid();var secondIdentifier=Guid.NewGuid();var excludedIdentifier=Guid.NewGuid();
+            var otherOrg=Guid.NewGuid();
+            await source.ExecuteAsync("""
+                CREATE TABLE dbo.LabLookupOptions(NumberValue int NULL, IdentifierValue uniqueidentifier NULL, DateValue date NULL,
+                    OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
+                DECLARE @i int=1;
+                WHILE @i<=105
+                BEGIN
+                    INSERT dbo.LabLookupOptions VALUES(@i,@identifier,'2026-03-21',@org,0);
+                    SET @i=@i+1;
+                END;
+                INSERT dbo.LabLookupOptions VALUES
+                    (1,@identifier,'2026-03-21',@org,0),
+                    (105,@secondIdentifier,'2026-03-22',@org,0),
+                    (NULL,NULL,NULL,@org,0),
+                    (900,@excludedIdentifier,'2026-03-23',@otherOrg,0),
+                    (901,@excludedIdentifier,'2026-03-24',@org,1);
+                """,new{org,otherOrg,identifier,secondIdentifier,excludedIdentifier});
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupOptions TO "+principal);
+            var lookup=new ReportParameterTableLookup(db,policy,external,store,config,new CustomQueryMetadataVerifier(config));
+            var numberSource=new ReportParameterTableSource(lookupTable.GUID,lookupFields[0].GUID,"integer");
+            var identifierSource=new ReportParameterTableSource(lookupTable.GUID,lookupFields[1].GUID,"identifier");
+            var dateSource=new ReportParameterTableSource(lookupTable.GUID,lookupFields[2].GUID,"date");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource));
+            config["Report:EnableParameterTableLookups"]="true";
+            var firstPage=await lookup.Options(catalog.GUID,numberSource);
+            var secondPage=await lookup.Options(catalog.GUID,numberSource,2);
+            var thirdPage=await lookup.Options(catalog.GUID,numberSource,3);
+            Assert.Equal(1,firstPage.Page);Assert.True(firstPage.HasMore);Assert.True(secondPage.HasMore);Assert.False(thirdPage.HasMore);
+            Assert.Equal(Enumerable.Range(1,105).Select(n=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                firstPage.Options.Concat(secondPage.Options).Concat(thirdPage.Options).Select(o=>o.Value));
+            Assert.All(firstPage.Options,o=>Assert.Equal(o.Value,o.Label));
+            Assert.Empty((await lookup.Options(catalog.GUID,numberSource,4)).Options);
+            await lookup.RequireValue(catalog.GUID,numberSource,"105");
+            await lookup.RequireValue(catalog.GUID,numberSource,"+1");
+            foreach(var invalid in new[]{"0","900","901","1 OR 1=1","2147483648"})
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,invalid));
+            var identifiers=await lookup.Options(catalog.GUID,identifierSource);
+            Assert.Equal(2,identifiers.Options.Count);
+            Assert.Contains(identifiers.Options,o=>o.Value==identifier.ToString("D"));
+            Assert.Contains(identifiers.Options,o=>o.Value==secondIdentifier.ToString("D"));
+            await lookup.RequireValue(catalog.GUID,identifierSource,secondIdentifier.ToString("D"));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,identifierSource,excludedIdentifier.ToString("D")));
+            var dates=await lookup.Options(catalog.GUID,dateSource);
+            Assert.Equal(new[]{"2026-03-21","2026-03-22"},dates.Options.Select(o=>o.Value));
+            await lookup.RequireValue(catalog.GUID,dateSource,"2026-03-22");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,dateSource,"2026-03-24"));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource,0));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource,10001));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(Guid.NewGuid(),numberSource));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource with{FieldGuid=projectId.GUID}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource with{Type="identifier"}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource with{Type="text"}));
+            config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+            Assert.Equal("900",Assert.Single((await lookup.Options(catalog.GUID,numberSource)).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"105"));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
+            lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();
+            await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabLookupOptions FROM "+principal);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupOptions TO "+principal);
+            lookupTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource));
+            lookupTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
+            config["Report:EnableParameterTableLookups"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
+
+
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
             await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,runtime));
