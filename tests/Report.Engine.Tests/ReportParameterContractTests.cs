@@ -188,6 +188,9 @@ public class ReportParameterContractTests
     [InlineData("integer","9223372036854775808")]
     [InlineData("integer","1.5")]
     [InlineData("decimal","1.000000001")]
+    [InlineData("decimal","1.000000000000000000000000000001")]
+    [InlineData("decimal","0.000000000000000000000000000001")]
+    [InlineData("decimal","99999999999999999999.9999999900000000001")]
     [InlineData("decimal","100000000000000000000")]
     [InlineData("boolean","yes")]
     [InlineData("date","2026-02-30")]
@@ -201,6 +204,8 @@ public class ReportParameterContractTests
     {
         Assert.Equal(((object?)0L,DbType.Int64),ReportParameterScalar.Parse("integer",true,"0"));
         Assert.Equal(((object?)12.34m,DbType.Decimal),ReportParameterScalar.Parse("decimal",true,"12.34"));
+        Assert.Equal(((object?)99999999999999999999.99999999m,DbType.Decimal),ReportParameterScalar.Parse("decimal",true,"99999999999999999999.99999999"));
+        Assert.Equal(((object?)0.125m,DbType.Decimal),ReportParameterScalar.Parse("decimal",true,"+000.1250000000"));
         Assert.Equal(((object?)false,DbType.Boolean),ReportParameterScalar.Parse("boolean",true,"0"));
         Assert.Equal(((object?)"",DbType.String),ReportParameterScalar.Parse("text",true,""));
         Assert.Equal(((object?)null,DbType.String),ReportParameterScalar.Parse("text",false,null));
