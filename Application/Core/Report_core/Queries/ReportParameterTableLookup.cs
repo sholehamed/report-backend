@@ -8,6 +8,9 @@ namespace Application.Core.Report_core.Queries;
 public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,string Type,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     Guid? DisplayFieldGuid=null);
+// Physical identifiers remain inside the server metadata boundary.
+public sealed record LookupForeignKeyReference(string Schema,string Table,string Column);
+public sealed record ReportParameterLookupSuggestion(ReportParameterTableSource Source,string SourceLabel,string ValueLabel);
 public sealed record ReportParameterLookupPage(int Page,bool HasMore,IReadOnlyList<ReportParameterOption> Options);
 public sealed record ResolvedParameterLookupCondition(Field Field,string Type,string? Value);
 public sealed record ResolvedLookupBase(Table Registered,IReadOnlyCollection<Field> Allowed);
@@ -18,6 +21,8 @@ public sealed record ResolvedParameterTableSource(Table Registered,Field Field,I
 public interface IReportParameterTableLookupVerifier
 {
     Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct,string? search=null);
+    Task<IReadOnlyList<LookupForeignKeyReference>> ForeignKeys(ResolvedParameterTableSource source,CancellationToken ct)
+        =>Task.FromResult<IReadOnlyList<LookupForeignKeyReference>>(Array.Empty<LookupForeignKeyReference>());
     Task<bool> Contains(ResolvedParameterTableSource source,string value,CancellationToken ct);
     Task VerifyValues(ResolvedParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct);
 }
@@ -112,6 +117,46 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         }
         return new(table,field,allowed,catalog.EnName,source.Type,org,display,filters,
             configuration.GetValue<bool>("Report:EnableParameterViewLookups")?ResolveBase:null);
+    }
+
+    // Suggestions are advisory and contain semantic identifiers only. No options or report rows are read.
+    public async Task<IReadOnlyList<ReportParameterLookupSuggestion>> SuggestForeignKeys(Guid catalogGuid,ReportParameterTableSource origin,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableParameterFkSuggestions")||origin==null||
+            origin.DisplayFieldGuid!=null||origin.Type is not ("integer" or "identifier"))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var resolved=await Resolve(catalogGuid,origin,budget.Token);
+            var references=await verifier.ForeignKeys(resolved,budget.Token);
+            var role=policy.Role;
+            var suggestions=new List<ReportParameterLookupSuggestion>();
+            foreach(var reference in references.Distinct().Take(20))
+            {
+                budget.Token.ThrowIfCancellationRequested();
+                var candidates=await db.Table.AsNoTracking().Where(t=>t.SqlDatabaseGUID==catalogGuid&&!t.IsDelete&&
+                    t.Schema==reference.Schema&&t.EnName==reference.Table).Take(2).ToListAsync(budget.Token);
+                if(candidates.Count!=1||candidates[0].Schema!=reference.Schema||candidates[0].EnName!=reference.Table)continue;
+                var table=candidates[0];
+                var fields=await policy.AllowedFields(role).Where(f=>f.TableGUID==table.GUID&&f.EnName==reference.Column)
+                    .Take(2).ToListAsync(budget.Token);
+                if(fields.Count!=1||fields[0].EnName!=reference.Column)continue;
+                var field=fields[0];var target=new ReportParameterTableSource(table.GUID,field.GUID,origin.Type);
+                try
+                {
+                    var candidate=await Resolve(catalogGuid,target,budget.Token);
+                    // Metadata-only verification checks physical type, restricted SQL access and both row policies.
+                    await verifier.VerifyValues(candidate,Array.Empty<string>(),budget.Token);
+                    suggestions.Add(new(target,SemanticLabels.Title(table.Name,table.EnName,"منبع مرتبط"),
+                        SemanticLabels.Title(field.Name,field.EnName,"مقدار مرتبط")));
+                }
+                catch(ServiceExeption){/* An unavailable destination is not disclosed. */}
+            }
+            return suggestions.DistinctBy(x=>x.Source).OrderBy(x=>x.SourceLabel,StringComparer.Ordinal)
+                .ThenBy(x=>x.Source.TableGuid).ThenBy(x=>x.Source.FieldGuid).ToArray();
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
     public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default,string? search=null,IReadOnlyList<ParameterCascadeCondition>? conditions=null)
