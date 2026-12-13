@@ -1,0 +1,87 @@
+using Application.Common.Exceptions;
+using Application.Core.Permission_core;
+using Application.Repository;
+using Microsoft.Extensions.Configuration;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,string Type);
+public sealed record ReportParameterLookupPage(int Page,bool HasMore,IReadOnlyList<ReportParameterOption> Options);
+public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization);
+
+// Only server-resolved metadata crosses the infrastructure boundary.
+public interface IReportParameterTableLookupVerifier
+{
+    Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct);
+    Task<bool> Contains(ResolvedParameterTableSource source,string value,CancellationToken ct);
+}
+
+public static class ReportParameterLookupTypes
+{
+    public const int PageSize=50;
+    public const int MaxPage=10000;
+    public static bool Supported(string? type)=>type is "integer" or "identifier" or "date";
+    public static bool Compatible(string type,int sqlType)=>type switch
+    {
+        "integer"=>sqlType is 48 or 52 or 56 or 127,
+        "identifier"=>sqlType==36,
+        "date"=>sqlType==40,
+        _=>false
+    };
+}
+
+// The catalog GUID is derived by the calling author/profile service from its saved parent,
+// not accepted as a trusted runtime scope from a client. No public endpoint in this phase.
+public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFieldPolicy policy,
+    ExternalService external,CustomQueryDraftStore store,IConfiguration configuration,IReportParameterTableLookupVerifier verifier)
+{
+    private static ServiceExeption Denied()=>new("منبع مقادیر پارامتر در دسترس نیست یا نوع آن معتبر نیست.");
+
+    private async Task<ResolvedParameterTableSource> Resolve(Guid catalogGuid,ReportParameterTableSource source,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableParameterTableLookups")||
+            !configuration.GetValue<bool>("Report:EnableReportParameterProfiles")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
+            catalogGuid==Guid.Empty||source==null||source.TableGuid==Guid.Empty||source.FieldGuid==Guid.Empty||
+            !ReportParameterLookupTypes.Supported(source.Type)||!await store.CanAuthor())throw Denied();
+        var role=policy.Role;var org=await external.GetCurrentOrgLocation();
+        if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+        var table=await db.Table.AsNoTracking().SingleOrDefaultAsync(t=>t.GUID==source.TableGuid&&t.SqlDatabaseGUID==catalogGuid&&!t.IsDelete,ct);
+        if(table==null)throw Denied();
+        var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==catalogGuid&&!c.IsDelete,ct);
+        if(catalog==null||string.IsNullOrWhiteSpace(catalog.EnName))throw Denied();
+        var allowed=await policy.AllowedFields(role.Value).Where(f=>f.TableGUID==table.GUID).ToListAsync(ct);
+        var field=allowed.SingleOrDefault(f=>f.GUID==source.FieldGuid);
+        if(field==null)throw Denied();
+        return new(table,field,allowed,catalog.EnName,source.Type,org);
+    }
+
+    public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default)
+    {
+        if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            budget.Token.ThrowIfCancellationRequested();
+            return await verifier.Options(await Resolve(catalogGuid,source,budget.Token),page,budget.Token);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    // Membership is independent of the current option page. Never trust a client-supplied list.
+    public async Task RequireValue(Guid catalogGuid,ReportParameterTableSource source,string value,CancellationToken ct=default)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            budget.Token.ThrowIfCancellationRequested();
+            var resolved=await Resolve(catalogGuid,source,budget.Token);
+            _=ReportParameterScalar.Parse(resolved.Type,true,value);
+            if(!await verifier.Contains(resolved,value,budget.Token))throw Denied();
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+}
