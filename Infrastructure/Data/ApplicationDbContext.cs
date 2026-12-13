@@ -46,4 +46,5 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<CustomQuerySource> CustomQuerySource { get; set; }
     public DbSet<CustomQueryRevision> CustomQueryRevision { get; set; }
     public DbSet<QueryReportDesign> QueryReportDesign { get; set; }
+    public DbSet<ComposedReportDesign> ComposedReportDesign { get; set; }
 }

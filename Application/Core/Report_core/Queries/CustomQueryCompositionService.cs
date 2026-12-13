@@ -24,7 +24,8 @@ public interface ICustomQueryCompositionVerifier
 {
     Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
-        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct);
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview=true,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null);
 }
 
 // No public endpoint in this phase. The server resolves all catalog/source metadata and grants.
@@ -68,7 +69,15 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
             new Dictionary<string,string?>(source.Values));
     }
 
-    public async Task<CompositionPreviewResult> Preview(CompositionPreviewRequest request,CancellationToken ct=default)
+    public Task<CompositionPreviewResult> Preview(CompositionPreviewRequest request,CancellationToken ct=default,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null)
+        =>Run(request,true,expectedSchema,ct);
+
+    public async Task<IReadOnlyList<CustomQueryVerifiedColumn>> Verify(CompositionPreviewRequest request,CancellationToken ct=default)
+        =>(await Run(request,false,null,ct)).Columns;
+
+    private async Task<CompositionPreviewResult> Run(CompositionPreviewRequest request,bool preview,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema,CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
             !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
@@ -93,7 +102,7 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
             var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==left.Registered.SqlDatabaseGUID,budget.Token);
             if(catalog==null||catalog.IsDelete||string.IsNullOrWhiteSpace(catalog.EnName))throw Denied();
             var result=await verifier.PreviewComposition(catalog.EnName,left,right,request.JoinKind,request.Keys,
-                request.Projection,org,budget.Token);
+                request.Projection,org,budget.Token,preview,expectedSchema);
             return new(result.Columns,result.Rows,result.HasMore);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
