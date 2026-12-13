@@ -12,19 +12,27 @@ public sealed record ParameterProfileListQuery(string DesignKind,Guid DesignGuid
 public sealed record ParameterProfileOpenQuery(Guid ProfileGuid):IRequest<ReportParameterProfileDto>,ISensitiveRequest;
 public sealed record ParameterProfilePreviewQuery(Guid ProfileGuid,IReadOnlyList<ReportParameterInput>? Inputs):IRequest<ReportParameterProfilePreview>,ISensitiveRequest;
 
+public sealed record ParameterProfileOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterTableSource Source,int Page=1):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+
 public sealed class ReportParameterProfileHandler(ReportParameterProfileService profiles,IConfiguration configuration):
     IRequestHandler<ParameterProfileTargetsQuery,ReportParameterTargetCatalog>,
     IRequestHandler<ParameterProfileValidateCommand,ReportParameterProfileValidation>,
     IRequestHandler<ParameterProfileCreateCommand,ReportParameterProfileDto>,
     IRequestHandler<ParameterProfileListQuery,ReportParameterProfilePage>,
     IRequestHandler<ParameterProfileOpenQuery,ReportParameterProfileDto>,
-    IRequestHandler<ParameterProfilePreviewQuery,ReportParameterProfilePreview>
+    IRequestHandler<ParameterProfilePreviewQuery,ReportParameterProfilePreview>,
+    IRequestHandler<ParameterProfileOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>
 {
     public static bool Enabled(IConfiguration configuration)
         =>configuration.GetValue<bool>("Report:EnableReportParameterProfiles")&&
             configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")&&
             configuration.GetValue<bool>("Report:EnableCustomQueryPreview")&&
             (configuration.GetValue<bool>("Report:EnableQueryReportDesigns")||ComposedReportDesignHandler.Enabled(configuration));
+
+    public static bool TableOptionsEnabled(IConfiguration configuration)
+        =>Enabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterTableLookups");
 
     private void RequireEnabled()
     {
@@ -50,6 +58,14 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     public Task<ReportParameterProfileDto> Handle(ParameterProfileOpenQuery request,CancellationToken ct)
     {
         RequireEnabled();return profiles.Open(request.ProfileGuid,ct);
+    }
+    public Task<ReportParameterLookupPage> Handle(ParameterProfileOptionsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.Options(request.DesignKind,request.DesignGuid,request.Source,request.Page,ct);
+    }
+    public Task<ReportParameterLookupPage> Handle(ParameterProfileSavedOptionsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.SavedOptions(request.ProfileGuid,request.ParameterId,request.Page,ct);
     }
     public Task<ReportParameterProfilePreview> Handle(ParameterProfilePreviewQuery request,CancellationToken ct)
     {

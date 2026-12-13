@@ -30,14 +30,14 @@ public sealed record ReportParameterProfilePreview(Guid ProfileGuid,IReadOnlyLis
 // Opt-in immutable author profiles. The existing report-design preview services remain the execution boundary.
 public sealed class ReportParameterProfileService(IApplicationDbContext db,CustomQueryDraftStore store,
     QueryReportDesignService queryDesigns,ComposedReportDesignService composedDesigns,
-    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration)
+    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,ReportParameterTableLookup lookup)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private const int MaxDocumentLength=1_000_000;
     private static ServiceExeption Denied()=>new("تعریف پارامترهای گزارش در دسترس نیست یا با منابع طرح سازگار نیست.");
 
     private sealed record Scope(Guid Role,Guid Org);
-    private sealed record Parent(string Kind,Guid Id,Guid Left,Guid? Right,IReadOnlyList<ReportParameterTarget> Targets);
+    private sealed record Parent(string Kind,Guid Id,Guid Left,Guid? Right,Guid CatalogGuid,IReadOnlyList<ReportParameterTarget> Targets);
 
     private async Task<Scope> RequireScope()
     {
@@ -58,7 +58,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             var design=await db.QueryReportDesign.AsNoTracking().Include(x=>x.Revision).SingleOrDefaultAsync(x=>x.GUID==id,ct);
             if(design==null||design.Revision==null||design.RevisionGuid==Guid.Empty)throw Denied();
             var snapshot=await store.Read(design.Revision.QueryGuid,design.RevisionGuid,ct);
-            return new(kind,id,id,null,ReportParameterContract.SqlTargets(id,snapshot.RevisionGuid,snapshot.Draft));
+            return new(kind,id,id,null,snapshot.Draft.CatalogGuid,ReportParameterContract.SqlTargets(id,snapshot.RevisionGuid,snapshot.Draft));
         }
         if(kind!="composition")throw Denied();
         var opened=await composedDesigns.Open(id,ct);
@@ -67,6 +67,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             definition.Left.InstanceGuid==Guid.Empty||definition.Right.InstanceGuid==Guid.Empty||
             definition.Left.InstanceGuid==definition.Right.InstanceGuid)throw Denied();
         var targets=new List<ReportParameterTarget>();
+        Guid? catalogGuid=null;
         foreach(var source in new[]{definition.Left,definition.Right})
         {
             if(source.Kind=="table")
@@ -77,10 +78,12 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             if(source.Kind!="query"||source.TableGuid!=null||source.QueryGuid==null||source.QueryGuid==Guid.Empty||
                 source.RevisionGuid==null||source.RevisionGuid==Guid.Empty)throw Denied();
             var snapshot=await store.Read(source.QueryGuid.Value,source.RevisionGuid.Value,ct);
+            if(catalogGuid.HasValue&&catalogGuid.Value!=snapshot.Draft.CatalogGuid)throw Denied();
+            catalogGuid=snapshot.Draft.CatalogGuid;
             var side=source.InstanceGuid==definition.Left.InstanceGuid?"منبع اول":"منبع دوم";
             targets.AddRange(ReportParameterContract.SqlTargets(source.InstanceGuid,snapshot.RevisionGuid,snapshot.Draft,side+" · "+snapshot.Draft.Title));
         }
-        return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,targets);
+        return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,catalogGuid??throw Denied(),targets);
     }
 
     // Only saved metadata: does not establish live schema or SQL execution permission.
@@ -105,11 +108,38 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         catch(JsonException){throw Denied();}
     }
 
-    private static ReportParameterBindings Bind(Parent parent,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? inputs,Guid org)
+    private async Task<ReportParameterBindings> Bind(Parent parent,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? inputs,Guid org,CancellationToken ct)
     {
-        var bound=ReportParameterContract.Bind(document,parent.Targets,inputs,org);
+        var (bound,requirements)=ReportParameterContract.BindForProfile(document,parent.Targets,inputs,org);
         if(bound.FilterValues.Count!=0)throw Denied();
+        if(requirements.Count==0)return bound;
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            foreach(var requirement in requirements)
+                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
         return bound;
+    }
+
+    public async Task<ReportParameterLookupPage> Options(string kind,Guid designGuid,ReportParameterTableSource source,int page,CancellationToken ct=default)
+    {
+        _=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        return await lookup.Options(parent.CatalogGuid,source,page,ct);
+    }
+
+    public async Task<ReportParameterLookupPage> SavedOptions(Guid profileGuid,Guid parameterId,int page,CancellationToken ct=default)
+    {
+        var r=await Resolve(profileGuid,ct);
+        var matches=r.Profile.Document.Parameters.Where(p=>p!=null&&p.Id==parameterId).ToArray();
+        if(parameterId==Guid.Empty||matches.Length!=1)throw Denied();
+        var p=matches[0];
+        if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||
+            p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
+        return await lookup.Options(r.Parent.CatalogGuid,p.TableSource,page,ct);
     }
     private static IReadOnlyDictionary<string,string?> Values(ReportParameterBindings bound,Guid dataset)
         =>bound.SqlValues.TryGetValue(dataset,out var values)?values:new Dictionary<string,string?>();
@@ -133,7 +163,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         // Freeze the typed definition before validating. Sample inputs are never serialized.
         var json=JsonSerializer.Serialize(document,Json);
         var frozen=Decode(json);
-        var bound=Bind(parent,frozen,sampleInputs,scope.Org);
+        var bound=await Bind(parent,frozen,sampleInputs,scope.Org,ct);
         await VerifyParent(parent,bound,ct);
         return (parent,frozen,json);
     }
@@ -191,7 +221,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
     public async Task<ReportParameterProfilePreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? inputs,CancellationToken ct=default)
     {
         var r=await Resolve(id,ct);
-        var bound=Bind(r.Parent,r.Profile.Document,inputs,r.Scope.Org);
+        var bound=await Bind(r.Parent,r.Profile.Document,inputs,r.Scope.Org,ct);
         if(r.Parent.Kind=="query")
         {
             var result=await queryDesigns.Preview(r.Parent.Id,Values(bound,r.Parent.Left),ct);
