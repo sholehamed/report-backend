@@ -70,9 +70,10 @@ public static class ScopedCustomQueryCompiler
         if(cursor.Identifier()!=registered.EnName)throw Denied();
 
         var args=new DynamicParameters();
-        args.Add("CurrentOrgLocationGUID",organization,DbType.Guid);
-        var parameterDeclarations=new List<string>{"@CurrentOrgLocationGUID uniqueidentifier"};
-        var conditions=filters.Predicates("q").ToList();
+        var orgParameter=compositionSlot.HasValue?"source"+compositionSlot.Value+"Org":"CurrentOrgLocationGUID";
+        args.Add(orgParameter,organization,DbType.Guid);
+        var parameterDeclarations=new List<string>{"@"+orgParameter+" uniqueidentifier"};
+        var conditions=filters.Predicates("q",compositionSlot).ToList();
         var declarations=draft.Parameters.ToDictionary(p=>p.Name,StringComparer.OrdinalIgnoreCase);
         var input=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase);
         foreach(var v in values)
