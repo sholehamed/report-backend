@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 namespace Infrastructure.Data;
 
 // A separate, catalog-specific credential is mandatory; the legacy Dapper connection is never used.
-public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):ICustomQueryMetadataVerifier
+public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier
 {
     private static ServiceExeption Denied()=>new("اتصال اختصاصی یا متادیتای کوئری معتبر نیست.");
     private const int Timeout=10;
@@ -32,7 +32,44 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             string.IsNullOrWhiteSpace(catalogName))throw Denied();
         try
         {
-            var secret=configuration[$"Report:CustomQueryConnections:{draft.CatalogGuid:D}:ConnectionString"];
+            await using var connection=await Open(draft.CatalogGuid,catalogName,ct);
+            var physical=await ReadPhysical(connection,registered,ct);
+            var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+            var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
+            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
+    // Internal composed path: both inputs are resolved by the application and verified on this session.
+    public async Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
+            left.Registered.SqlDatabaseGUID!=right.Registered.SqlDatabaseGUID)throw Denied();
+        try
+        {
+            await using var connection=await Open(left.Registered.SqlDatabaseGUID,catalogName,ct);
+            var a=await ReadPhysical(connection,left.Registered,ct);
+            var b=await ReadPhysical(connection,right.Registered,ct);
+            ScopedDatasetInput Bind(ResolvedCompositionSource source,SqlSourceInfo physical)=>source.Draft!=null
+                ?new ScopedQueryDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.Draft,source.Values)
+                :new ScopedTableDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.FieldGuids);
+            var plan=ScopedDatasetComposition.Compile(Bind(left,a),Bind(right,b),joinKind,keys,projection,organization);
+            var outputs=plan.Outputs.Select(o=>new ScopedQueryOutput(o.Ordinal,"c"+o.Ordinal,o.Label,o.SqlType)).ToArray();
+            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,true,ct);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
+    private async Task<SqlConnection> Open(Guid catalogGuid,string catalogName,CancellationToken ct)
+    {
+            var secret=configuration[$"Report:CustomQueryConnections:{catalogGuid:D}:ConnectionString"];
             if(string.IsNullOrWhiteSpace(secret))throw Denied();
             var options=new SqlConnectionStringBuilder(secret);
             if(options.IntegratedSecurity||string.IsNullOrWhiteSpace(options.UserID)||string.IsNullOrEmpty(options.Password)||
@@ -41,7 +78,9 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             options.ApplicationIntent=ApplicationIntent.ReadOnly;
             options.ConnectTimeout=5;options.MultipleActiveResultSets=false;
             options.PersistSecurityInfo=false;options.Pooling=false;options.Enlist=false;
-            await using var connection=new SqlConnection(options.ConnectionString);
+            var connection=new SqlConnection(options.ConnectionString);
+            try
+            {
             await connection.OpenAsync(ct);
             CommandDefinition Cmd(string sql,object? parameters=null)=>new(sql,parameters,commandTimeout:Timeout,cancellationToken:ct);
 
@@ -58,6 +97,17 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var databasePermissions=await connection.QueryAsync<string>(Cmd("SELECT permission_name FROM sys.fn_my_permissions(NULL,'DATABASE')"));
             if(databasePermissions.Any(p=>p is not ("CONNECT" or "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION" or "VIEW ANY COLUMN MASTER KEY DEFINITION")))throw Denied();
 
+            return connection;
+            }
+            catch{await connection.DisposeAsync();throw;}
+    }
+
+    private static CommandDefinition Command(string sql,object? parameters,CancellationToken ct)
+        =>new(sql,parameters,commandTimeout:Timeout,cancellationToken:ct);
+
+    private static async Task<SqlSourceInfo> ReadPhysical(SqlConnection connection,Table registered,CancellationToken ct)
+    {
+        CommandDefinition Cmd(string sql,object? parameters=null)=>Command(sql,parameters,ct);
             var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
             var objectPermissions=(await connection.QueryAsync<string>(Cmd(
                 "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName}))).ToArray();
@@ -82,9 +132,13 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var scope=SqlSourceMetadata.ResolveFilters(all,registered);
             if(scope.Organization==null||scope.Deleted==null||rows.Any(r=>r.Unsupported&&
                 (r.ColumnName==scope.Organization.ColumnName||r.ColumnName==scope.Deleted.ColumnName)))throw Denied();
-            var physical=all with{Columns=rows.Where(r=>!r.Unsupported).Select(Column).ToArray()};
-            var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+            return all with{Columns=rows.Where(r=>!r.Unsupported).Select(Column).ToArray()};
+    }
 
+    private static async Task<CustomQueryPreviewData> DescribeAndRead(SqlConnection connection,string statement,
+        DynamicParameters parameters,string declarations,IReadOnlyList<ScopedQueryOutput> outputs,bool preview,CancellationToken ct)
+    {
+        CommandDefinition Cmd(string sql,object? args=null)=>Command(sql,args,ct);
             // SQL Server describes the generated SELECT without executing its result rows.
             // Only generated text and declarations are passed as values to this fixed command.
             var description=(await connection.QueryAsync<Description>(Cmd("""
@@ -93,27 +147,27 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                     scale AS Scale, is_nullable AS Nullable, is_hidden AS Hidden, error_number AS ErrorNumber
                 FROM sys.dm_exec_describe_first_result_set(@statement,@declarations,0)
                 ORDER BY column_ordinal;
-                """,new{statement=plan.Sql,declarations=plan.ParameterDeclarations}))).ToArray();
-            if(description.Length!=plan.Outputs.Count)throw Denied();
+                """,new{statement,declarations}))).ToArray();
+            if(description.Length!=outputs.Count)throw Denied();
             var result=new List<CustomQueryVerifiedColumn>();
             for(var i=0;i<description.Length;i++)
             {
-                var column=description[i];var expected=plan.Outputs[i];
+                var column=description[i];var expected=outputs[i];
                 if(column.ErrorNumber!=null||column.Hidden!=false||column.Ordinal!=expected.Ordinal||
                     column.Name!=expected.Name||column.SqlType!=expected.SqlType||string.IsNullOrWhiteSpace(column.SqlTypeName)||
                     column.MaxLength==null||column.Precision==null||column.Scale==null||column.Nullable==null)throw Denied();
-                var label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==expected.Ordinal)?.Label??"ستون "+expected.Ordinal;
+                var label=expected.Label;
                 result.Add(new(expected.Ordinal,label,expected.SqlType,column.SqlTypeName,column.MaxLength.Value,
                     column.Precision.Value,column.Scale.Value,column.Nullable.Value));
             }
             if(!preview)return new(result,Array.Empty<IReadOnlyList<string?>>(),false);
             if(result.Count>64||result.Any(c=>c.MaxLength<0||c.MaxLength>8000))throw Denied();
             // The input SQL is never sent. Bound the generated result, not the underlying aggregate.
-            var sql="SELECT TOP (101) * FROM ("+plan.Sql+") AS [preview]";
-            await using var reader=await connection.ExecuteReaderAsync(Cmd(sql,plan.Parameters));
+            var sql="SELECT TOP (101) * FROM ("+statement+") AS [preview]";
+            await using var reader=await connection.ExecuteReaderAsync(Cmd(sql,parameters));
             if(reader.FieldCount!=result.Count)throw Denied();
             for(var i=0;i<reader.FieldCount;i++)
-                if(reader.GetName(i)!=plan.Outputs[i].Name)throw Denied();
+                if(reader.GetName(i)!=outputs[i].Name)throw Denied();
             var data=new List<IReadOnlyList<string?>>();
             var totalChars=0;
             var hasMore=false;
@@ -132,9 +186,6 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             }
             if(await reader.NextResultAsync(ct))throw Denied();
             return new(result,data,hasMore);
-        }
-        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch(Exception){throw Denied();}
     }
 
     private static string Cell(object value)=>value switch
