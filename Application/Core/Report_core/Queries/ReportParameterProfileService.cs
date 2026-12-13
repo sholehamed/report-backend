@@ -30,7 +30,7 @@ public sealed record ReportParameterProfilePreview(Guid ProfileGuid,IReadOnlyLis
 // Opt-in immutable author profiles. The existing report-design preview services remain the execution boundary.
 public sealed class ReportParameterProfileService(IApplicationDbContext db,CustomQueryDraftStore store,
     QueryReportDesignService queryDesigns,ComposedReportDesignService composedDesigns,
-    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,ReportParameterTableLookup lookup)
+    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,ReportParameterTableLookup lookup,ReportParameterQueryLookup queryLookup)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private const int MaxDocumentLength=1_000_000;
@@ -119,10 +119,34 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         try
         {
             foreach(var requirement in requirements)
-                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token,requirement.Conditions);
+                await VerifyLookup(parent.CatalogGuid,requirement,budget.Token);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
         return bound;
+    }
+
+    private Task VerifyLookup(Guid catalogGuid,ParameterLookupRequirement requirement,CancellationToken ct)
+    {
+        if(requirement.QuerySource!=null)
+        {
+            if(requirement.Source!=null||requirement.Conditions.Count!=0)throw Denied();
+            return queryLookup.VerifyValues(catalogGuid,requirement.QuerySource,requirement.Values,ct);
+        }
+        return lookup.VerifyValues(catalogGuid,requirement.Source??throw Denied(),requirement.Values,ct,requirement.Conditions);
+    }
+
+    public async Task<CustomQueryVerifiedMetadata> QuerySourceColumns(string kind,Guid designGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+    {
+        _=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        return await queryLookup.Columns(parent.CatalogGuid,queryGuid,revisionGuid,ct);
+    }
+
+    public async Task<ReportParameterLookupPage> QueryOptions(string kind,Guid designGuid,ReportParameterQuerySource source,int page,CancellationToken ct=default,string? search=null)
+    {
+        _=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        return await queryLookup.Options(parent.CatalogGuid,source,page,ct,search);
     }
 
     public async Task<ReportParameterLookupPage> Options(string kind,Guid designGuid,ReportParameterTableSource source,int page,CancellationToken ct=default,string? search=null)
@@ -145,9 +169,9 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         try
         {
             foreach(var requirement in requirements.Take(requirements.Count-1))
-                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token,requirement.Conditions);
+                await VerifyLookup(parent.CatalogGuid,requirement,budget.Token);
             var child=requirements[^1];
-            return await lookup.Options(parent.CatalogGuid,child.Source,page,budget.Token,search,child.Conditions);
+            return await lookup.Options(parent.CatalogGuid,child.Source??throw Denied(),page,budget.Token,search,child.Conditions);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
@@ -169,8 +193,14 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         var matches=r.Profile.Document.Parameters.Where(p=>p!=null&&p.Id==parameterId).ToArray();
         if(parameterId==Guid.Empty||matches.Length!=1)throw Denied();
         var p=matches[0];
-        if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||
-            p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
+        if(p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
+        if(p.ValueSource=="query")
+        {
+            if(p.TableSource!=null||!ReportParameterQueryLookupShape.Valid(p.QuerySource)||p.QuerySource!.Type!=p.Type||
+                p.Dependencies?.Count>0||inputs?.Count>0)throw Denied();
+            return await queryLookup.Options(r.Parent.CatalogGuid,p.QuerySource,page,ct,search);
+        }
+        if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||p.QuerySource!=null)throw Denied();
         // No fallback to unfiltered rows, even for an old client that omits the context.
         if(p.Dependencies?.Count>0)
             return await DependentPage(r.Parent,r.Profile.Document,parameterId,inputs,page,search,r.Scope.Org,ct);
