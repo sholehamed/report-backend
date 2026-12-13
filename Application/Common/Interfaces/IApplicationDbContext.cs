@@ -13,6 +13,8 @@ public interface IApplicationDbContext
     public DbSet<SqlDatabase> SqlDatabase { get; set; }
     public DbSet<Table> Table { get; set; }
     public DbSet<TableRelation> TableRelation { get; set; }
+    public DbSet<CustomQuerySource> CustomQuerySource { get; set; }
+    public DbSet<CustomQueryRevision> CustomQueryRevision { get; set; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
 }
