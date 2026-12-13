@@ -1,0 +1,176 @@
+using System.Text.Json;
+using Application.Common.Exceptions;
+using Application.Core.Permission_core;
+using Application.Repository;
+using Microsoft.Extensions.Configuration;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record ReportParameterProfileDto(Guid Guid,string Name,string DesignKind,Guid DesignGuid,ReportParameterDocument Document)
+{
+    public bool MetadataVerified=>false;
+}
+public sealed record ReportParameterProfileItem(Guid Guid,string Name);
+public sealed record ReportParameterProfilePage(int Page,bool HasMore,IReadOnlyList<ReportParameterProfileItem> Items);
+public sealed record ReportParameterProfilePreview(Guid ProfileGuid,IReadOnlyList<CustomQueryVerifiedColumn> Columns,
+    IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore)
+{
+    public bool MetadataVerified=>true;
+    public int PreviewLimit=>100;
+}
+
+// Opt-in immutable author profiles. The existing report-design preview services remain the execution boundary.
+public sealed class ReportParameterProfileService(IApplicationDbContext db,CustomQueryDraftStore store,
+    QueryReportDesignService queryDesigns,ComposedReportDesignService composedDesigns,
+    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration)
+{
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    private const int MaxDocumentLength=1_000_000;
+    private static ServiceExeption Denied()=>new("تعریف پارامترهای گزارش در دسترس نیست یا با منابع طرح سازگار نیست.");
+
+    private sealed record Scope(Guid Role,Guid Org);
+    private sealed record Parent(string Kind,Guid Id,Guid Left,Guid? Right,IReadOnlyList<ReportParameterTarget> Targets);
+
+    private async Task<Scope> RequireScope()
+    {
+        if(!configuration.GetValue<bool>("Report:EnableReportParameterProfiles")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||!await store.CanAuthor())throw Denied();
+        var role=policy.Role;var org=await external.GetCurrentOrgLocation();
+        if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+        return new(role.Value,org);
+    }
+
+    private async Task<Parent> ResolveParent(string kind,Guid id,CancellationToken ct)
+    {
+        if(id==Guid.Empty)throw Denied();
+        if(kind=="query")
+        {
+            if(!configuration.GetValue<bool>("Report:EnableQueryReportDesigns"))throw Denied();
+            var design=await db.QueryReportDesign.AsNoTracking().Include(x=>x.Revision).SingleOrDefaultAsync(x=>x.GUID==id,ct);
+            if(design==null||design.Revision==null||design.RevisionGuid==Guid.Empty)throw Denied();
+            var snapshot=await store.Read(design.Revision.QueryGuid,design.RevisionGuid,ct);
+            return new(kind,id,id,null,ReportParameterContract.SqlTargets(id,snapshot.RevisionGuid,snapshot.Draft));
+        }
+        if(kind!="composition")throw Denied();
+        var opened=await composedDesigns.Open(id,ct);
+        var definition=opened.Definition;
+        if(definition.ContractVersion!=1||definition.Left==null||definition.Right==null||
+            definition.Left.InstanceGuid==Guid.Empty||definition.Right.InstanceGuid==Guid.Empty||
+            definition.Left.InstanceGuid==definition.Right.InstanceGuid)throw Denied();
+        var targets=new List<ReportParameterTarget>();
+        foreach(var source in new[]{definition.Left,definition.Right})
+        {
+            if(source.Kind=="table")
+            {
+                if(source.QueryGuid!=null||source.RevisionGuid!=null||source.TableGuid==null||source.TableGuid==Guid.Empty)throw Denied();
+                continue;
+            }
+            if(source.Kind!="query"||source.TableGuid!=null||source.QueryGuid==null||source.QueryGuid==Guid.Empty||
+                source.RevisionGuid==null||source.RevisionGuid==Guid.Empty)throw Denied();
+            var snapshot=await store.Read(source.QueryGuid.Value,source.RevisionGuid.Value,ct);
+            targets.AddRange(ReportParameterContract.SqlTargets(source.InstanceGuid,snapshot.RevisionGuid,snapshot.Draft));
+        }
+        return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,targets);
+    }
+
+    // Only saved metadata: does not establish live schema or SQL execution permission.
+    public async Task<IReadOnlyList<ReportParameterTarget>> Targets(string kind,Guid designGuid,CancellationToken ct=default)
+    {
+        _=await RequireScope();
+        return (await ResolveParent(kind,designGuid,ct)).Targets;
+    }
+
+    private static ReportParameterDocument Decode(string json)
+    {
+        if(string.IsNullOrEmpty(json)||json.Length>MaxDocumentLength)throw Denied();
+        try
+        {
+            var document=JsonSerializer.Deserialize<ReportParameterDocument>(json,Json);
+            if(document==null||document.ContractVersion!=1||document.Parameters==null||document.Parameters.Count is <1 or >100)throw Denied();
+            return document;
+        }
+        catch(JsonException){throw Denied();}
+    }
+
+    private static ReportParameterBindings Bind(Parent parent,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? inputs,Guid org)
+    {
+        var bound=ReportParameterContract.Bind(document,parent.Targets,inputs,org);
+        if(bound.FilterValues.Count!=0)throw Denied();
+        return bound;
+    }
+    private static IReadOnlyDictionary<string,string?> Values(ReportParameterBindings bound,Guid dataset)
+        =>bound.SqlValues.TryGetValue(dataset,out var values)?values:new Dictionary<string,string?>();
+    private static CompositionRuntimeValues CompositionValues(Parent parent,ReportParameterBindings bound)
+        =>new(Values(bound,parent.Left),Values(bound,parent.Right??throw Denied()));
+
+    private async Task VerifyParent(Parent parent,ReportParameterBindings bound,CancellationToken ct)
+    {
+        if(parent.Kind=="query")_=await queryDesigns.Read(parent.Id,Values(bound,parent.Left),ct);
+        else _=await composedDesigns.Read(parent.Id,CompositionValues(parent,bound),ct);
+    }
+
+    private static ReportParameterProfileDto Dto(ReportParameterProfile row,Parent parent,ReportParameterDocument document)
+        =>new(row.GUID,row.Name,parent.Kind,parent.Id,document);
+
+    public async Task<ReportParameterProfileDto> Create(string name,string kind,Guid designGuid,ReportParameterDocument document,
+        IReadOnlyList<ReportParameterInput>? sampleInputs,CancellationToken ct=default)
+    {
+        var scope=await RequireScope();
+        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>256||document==null)throw Denied();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        // Freeze the typed definition before validating. Sample inputs are never serialized.
+        var json=JsonSerializer.Serialize(document,Json);
+        var frozen=Decode(json);
+        var bound=Bind(parent,frozen,sampleInputs,scope.Org);
+        await VerifyParent(parent,bound,ct);
+        var row=new ReportParameterProfile{Name=name.Trim(),OwnerRoleGuid=scope.Role,OrganizationGuid=scope.Org,
+            QueryDesignGuid=kind=="query"?designGuid:null,ComposedDesignGuid=kind=="composition"?designGuid:null,
+            DocumentJson=json,Created=DateTime.UtcNow};
+        db.ReportParameterProfile.Add(row);
+        try{await db.SaveChangesAsync(ct);}
+        catch(DbUpdateException){throw Denied();}
+        return Dto(row,parent,frozen);
+    }
+
+    private async Task<(ReportParameterProfileDto Profile,Parent Parent,Scope Scope)> Resolve(Guid id,CancellationToken ct)
+    {
+        var scope=await RequireScope();
+        if(id==Guid.Empty)throw Denied();
+        var row=await db.ReportParameterProfile.AsNoTracking().SingleOrDefaultAsync(x=>x.GUID==id&&
+            x.OwnerRoleGuid==scope.Role&&x.OrganizationGuid==scope.Org,ct)??throw Denied();
+        if(row.QueryDesignGuid.HasValue==row.ComposedDesignGuid.HasValue)throw Denied();
+        var parent=await ResolveParent(row.QueryDesignGuid.HasValue?"query":"composition",
+            row.QueryDesignGuid??row.ComposedDesignGuid!.Value,ct);
+        return (Dto(row,parent,Decode(row.DocumentJson)),parent,scope);
+    }
+
+    public async Task<ReportParameterProfilePage> List(string kind,Guid designGuid,int page,CancellationToken ct=default)
+    {
+        var scope=await RequireScope();
+        if(page<1||page>100000)throw Denied();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        var query=db.ReportParameterProfile.AsNoTracking().Where(x=>x.OwnerRoleGuid==scope.Role&&x.OrganizationGuid==scope.Org);
+        query=parent.Kind=="query"?query.Where(x=>x.QueryDesignGuid==parent.Id):query.Where(x=>x.ComposedDesignGuid==parent.Id);
+        var rows=await query.OrderBy(x=>x.GUID).Skip((page-1)*50).Take(51)
+            .Select(x=>new ReportParameterProfileItem(x.GUID,x.Name)).ToListAsync(ct);
+        return new(page,rows.Count>50,rows.Take(50).ToArray());
+    }
+
+    public async Task<ReportParameterProfileDto> Open(Guid id,CancellationToken ct=default)
+        =>(await Resolve(id,ct)).Profile;
+
+    public async Task<ReportParameterProfilePreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? inputs,CancellationToken ct=default)
+    {
+        var r=await Resolve(id,ct);
+        var bound=Bind(r.Parent,r.Profile.Document,inputs,r.Scope.Org);
+        if(r.Parent.Kind=="query")
+        {
+            var result=await queryDesigns.Preview(r.Parent.Id,Values(bound,r.Parent.Left),ct);
+            var columns=result.Design.SelectedOrdinals.Select((ordinal,index)=>result.Design.Columns[ordinal-1] with{Ordinal=index+1}).ToArray();
+            return new(id,columns,result.Rows,result.HasMore);
+        }
+        var composed=await composedDesigns.Preview(r.Parent.Id,CompositionValues(r.Parent,bound),ct);
+        return new(id,composed.Design.Columns,composed.Rows,composed.HasMore);
+    }
+}
