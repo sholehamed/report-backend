@@ -65,6 +65,8 @@ public static class DependencyInjection
 
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomQueryMetadataService>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryCompositionVerifier,CustomQueryMetadataVerifier>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomQueryCompositionService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.QueryReportDesignService>();
 
         builder.Services.AddScoped<IApplicationDbContext>(provider =>
