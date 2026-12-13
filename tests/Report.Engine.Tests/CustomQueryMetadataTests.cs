@@ -486,6 +486,7 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<ICustomQueryCompositionVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<CustomQueryCompositionService>();
             builder.Services.AddScoped<ComposedReportDesignService>();
+            builder.Services.AddScoped<ReportParameterProfileService>();
             await using(var app=builder.Build())
             {
                 new global::Web.Endpoints.Report().Map(app);
@@ -594,6 +595,75 @@ public class CustomQueryMetadataTests
                     Assert.Equal(100,projected.Rows.Count);Assert.True(projected.HasMore);
                     Assert.All(projected.Rows,r=>Assert.Equal(new string?[]{"1","12.34"},r));
                 }
+                const string profileRoot="/Report/Report/Designer/ParameterProfiles";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanManageParameters);
+                async Task<T> ProfilePost<T>(string route,object body)
+                {
+                    using var response=await http.PostAsJsonAsync(profileRoot+route,body);
+                    response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
+                    return (await response.Content.ReadFromJsonAsync<T>())!;
+                }
+                var compositionTargets=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery("composition",savedTwo.Guid));
+                Assert.Equal(savedTwo.Guid,compositionTargets.DesignGuid);Assert.False(compositionTargets.MetadataVerified);
+                Assert.Equal(new[]{aId,bId},compositionTargets.Targets.Select(t=>t.Binding.DatasetGuid));
+                Assert.All(compositionTargets.Targets,t=>{
+                    Assert.Equal(first.RevisionGuid,t.Binding.RevisionGuid);Assert.Equal("حداقل",t.Label);
+                    Assert.Equal("decimal",t.Type);Assert.True(t.Required);Assert.False(t.System);
+                });
+                Assert.StartsWith("منبع اول",compositionTargets.Targets[0].SourceLabel!);
+                Assert.StartsWith("منبع دوم",compositionTargets.Targets[1].SourceLabel!);
+                var validationCommand=new ParameterProfileValidateCommand("composition",savedTwo.Guid,parameterDocument,null);
+                var existingProfiles=await db.ReportParameterProfile.CountAsync();
+                var validProfile=await ProfilePost<ReportParameterProfileValidation>("/Validate",validationCommand);
+                Assert.True(validProfile.Valid);Assert.True(validProfile.MetadataVerified);
+                Assert.Equal(existingProfiles,await db.ReportParameterProfile.CountAsync());
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/Validate",validationCommand with{Document=invalidProfile}))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/Validate",validationCommand with{SampleInputs=new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"invalid"}))}}))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                var createdProfile=await ProfilePost<ReportParameterProfileDto>("",new ParameterProfileCreateCommand("پروفایل API","composition",savedTwo.Guid,parameterDocument,
+                    new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"99.12345678"}))}));
+                Assert.False(createdProfile.MetadataVerified);Assert.Equal(savedTwo.Guid,createdProfile.DesignGuid);
+                var profileList=await ProfilePost<ReportParameterProfilePage>("/List",new ParameterProfileListQuery("composition",savedTwo.Guid,1));
+                Assert.Equal(2,profileList.Items.Count);Assert.Contains(profileList.Items,p=>p.Guid==createdProfile.Guid);
+                var openedProfile=await ProfilePost<ReportParameterProfileDto>("/Open",new ParameterProfileOpenQuery(createdProfile.Guid));
+                Assert.Equal("0.1",Assert.Single(openedProfile.Document.Parameters[0].Default!.Values));
+                var persistedProfile=await db.ReportParameterProfile.AsNoTracking().SingleAsync(p=>p.GUID==createdProfile.Guid);
+                Assert.DoesNotContain("99.12345678",persistedProfile.DocumentJson);
+                var profileSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(createdProfile.Guid,null));
+                Assert.Equal(createdProfile.Guid,profileSample.ProfileGuid);Assert.True(profileSample.MetadataVerified);
+                Assert.Equal(100,profileSample.Rows.Count);Assert.All(profileSample.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
+                Assert.Empty((await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(createdProfile.Guid,
+                    new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"13"}))}))).Rows);
+
+                var queryTargets=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery("query",design.Guid));
+                Assert.Equal(design.Guid,Assert.Single(queryTargets.Targets).Binding.DatasetGuid);
+                Assert.True((await ProfilePost<ReportParameterProfileValidation>("/Validate",new ParameterProfileValidateCommand("query",design.Guid,singleDocument,null))).Valid);
+                var singleProfileSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(singleProfile.Guid,null));
+                Assert.Equal(new[]{"تعداد","امتیاز"},singleProfileSample.Columns.Select(x=>x.Label));
+                Assert.All(singleProfileSample.Rows,r=>Assert.Equal(new string?[]{"1","12.34"},r));
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(singleProfile.Guid,
+                    new[]{new ReportParameterInput(manualThreshold.Id,new("value",new[]{"999"}))})))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                config["Report:EnableReportParameterProfiles"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanManageParameters);
+                using(var disabled=await http.PostAsJsonAsync(profileRoot+"/Open",new ParameterProfileOpenQuery(createdProfile.Guid)))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                config["Report:EnableReportParameterProfiles"]="true";
+                config["Report:EnableComposedReportDesigns"]="false";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanManageParameters);
+                using(var disabled=await http.PostAsJsonAsync(profileRoot+"/Targets",new ParameterProfileTargetsQuery("composition",savedTwo.Guid)))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                config["Report:EnableComposedReportDesigns"]="true";
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Open",new ParameterProfileOpenQuery(createdProfile.Guid)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(createdProfile.Guid,null)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
+
                 config["Report:EnableQueryReportDesigns"]="false";
                 Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanDesign);
                 using(var disabled=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))
@@ -621,6 +691,10 @@ public class CustomQueryMetadataTests
                 using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 config["Report:DemoOrganizationGuid"]=org.ToString();
                 await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(createdProfile.Guid,null)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Validate",validationCommand))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using(var denied=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 await app.StopAsync();

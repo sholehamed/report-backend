@@ -15,7 +15,7 @@ public sealed record ReportParameterInput(Guid ParameterId,ReportParameterValue 
 
 // Only server-resolved, currently authorized targets may be supplied. Never accept these descriptors from HTTP.
 public sealed record ReportParameterTarget(ReportParameterBinding Binding,string Type,string Cardinality,string Operator,
-    bool Required,bool System,IReadOnlyList<string>? AllowedValues=null);
+    bool Required,bool System,IReadOnlyList<string>? AllowedValues=null,string? Label=null,string? SourceLabel=null);
 public sealed record ReportParameterBindings(
     IReadOnlyDictionary<Guid,Dictionary<string,string?>> SqlValues,
     IReadOnlyDictionary<Guid,List<RuntimeValue>> FilterValues);
@@ -34,11 +34,11 @@ public static class ReportParameterContract
         throw Denied();
     }
 
-    public static IReadOnlyList<ReportParameterTarget> SqlTargets(Guid datasetGuid,Guid revisionGuid,CustomQueryDraft draft)
+    public static IReadOnlyList<ReportParameterTarget> SqlTargets(Guid datasetGuid,Guid revisionGuid,CustomQueryDraft draft,string? sourceLabel=null)
     {
         if(!Id(datasetGuid)||!Id(revisionGuid)||!CustomQueryDraftAnalyzer.Analyze(draft).StructurallyValid)throw Denied();
         return draft.Parameters.Select(p=>new ReportParameterTarget(new(datasetGuid,"sql",revisionGuid,p.Name),
-            p.Type,"single","sql",p.Required,p.Source=="system")).ToArray();
+            p.Type,"single","sql",p.Required,p.Source=="system",Label:p.Label,SourceLabel:sourceLabel??draft.Title)).ToArray();
     }
 
     // Opt-in bridge for existing scalar/manual filters. Dynamic lookups stay on their original path

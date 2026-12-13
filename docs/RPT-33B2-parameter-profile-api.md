@@ -1,0 +1,7 @@
+# RPT-33B.2 — Parameter profile author API
+RPT-33B.1 merged backend #45, 162/162 (49116957952); frontend 93/93 last verified.
+
+- Capability CanManageParameters requires current author, profile/metadata/preview flags and at least one enabled design kind. Per-kind authorization still enforced.
+- POST Designer/ParameterProfiles/Targets, /Validate, /List, /Open, /Preview and root Create. All requests sensitive, response no-store, sanitized errors. Targets return semantic label, source label, exact dataset/revision/name binding, type, cardinality and required/system flags. No SQL or raw input value maps returned. The server derives target descriptors from saved designs and pinned revisions, never from client metadata. Metadata-only targets/open/list do not prove live grants.
+- Validate uses the same typed document, sample inputs and metadata-only verification as Create, without persisting or executing result rows. Create revalidates independently; Preview uses persisted profile, current input IDs, current grants and existing projected schema checks. Sample inputs never stored. Immutable profiles, no update/delete, no raw SQL, no new migration.
+- Real HTTP tests on SQL Server for both design kinds, feature gates, semantic target labels, no-store, validate no side effects, persisted profile preview, forged input, wrong pin, role/org denial and SQL grant revocation. No frontend until RPT-33C. Legacy filters unchanged; dynamic lookup sources, full runtime, PostgreSQL and combined live browser/API still open.
