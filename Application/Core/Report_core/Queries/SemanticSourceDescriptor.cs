@@ -1,6 +1,6 @@
 using Application.Common.Exceptions;
 using Application.Core.Permission_core;
-using Microsoft.Data.SqlClient;
+using System.Data.Common;
 
 namespace Application.Core.Report_core.Queries;
 
@@ -46,7 +46,7 @@ public sealed class SemanticSourceDescriptorHandler(IApplicationDbContext db,Rep
             _=SqlSourceMetadata.ResolveFilters(info,source);
         }
         catch(ServiceExeption){throw new ServiceExeption("ساختار یا تنظیمات منبع اطلاعاتی معتبر نیست.");}
-        catch(SqlException){throw new ServiceExeption("ساختار یا تنظیمات منبع اطلاعاتی معتبر نیست.");}
+        catch(DbException){throw new ServiceExeption("ساختار یا تنظیمات منبع اطلاعاتی معتبر نیست.");}
         var fields=registered.Select((f,i)=>{
             var column=info.Columns.FirstOrDefault(c=>c.ColumnName==f.EnName);
             var kind=column==null?"other":ReportFilterSql.Type(column.SystemTypeId);
