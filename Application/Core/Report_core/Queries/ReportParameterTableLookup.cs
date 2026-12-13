@@ -14,6 +14,7 @@ public interface IReportParameterTableLookupVerifier
 {
     Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct);
     Task<bool> Contains(ResolvedParameterTableSource source,string value,CancellationToken ct);
+    Task VerifyValues(ResolvedParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct);
 }
 
 public static class ReportParameterLookupTypes
@@ -66,6 +67,21 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
         {
             budget.Token.ThrowIfCancellationRequested();
             return await verifier.Options(await Resolve(catalogGuid,source,budget.Token),page,budget.Token);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    public async Task VerifyValues(Guid catalogGuid,ReportParameterTableSource source,IReadOnlyList<string> values,CancellationToken ct=default)
+    {
+        if(values==null||values.Count>2)throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            budget.Token.ThrowIfCancellationRequested();
+            var resolved=await Resolve(catalogGuid,source,budget.Token);
+            foreach(var value in values)_=ReportParameterScalar.Parse(resolved.Type,true,value);
+            await verifier.VerifyValues(resolved,values,budget.Token);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
