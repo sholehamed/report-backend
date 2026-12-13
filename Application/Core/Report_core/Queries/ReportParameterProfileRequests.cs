@@ -12,6 +12,12 @@ public sealed record ParameterProfileListQuery(string DesignKind,Guid DesignGuid
 public sealed record ParameterProfileOpenQuery(Guid ProfileGuid):IRequest<ReportParameterProfileDto>,ISensitiveRequest;
 public sealed record ParameterProfilePreviewQuery(Guid ProfileGuid,IReadOnlyList<ReportParameterInput>? Inputs):IRequest<ReportParameterProfilePreview>,ISensitiveRequest;
 
+public sealed record ReportParameterFkSuggestionResult(string DesignKind,Guid DesignGuid,ReportParameterBinding Binding,IReadOnlyList<ReportParameterLookupSuggestion> Suggestions)
+{
+    public bool ExecutionAllowed=>false;
+}
+public sealed record ParameterProfileFkSuggestionsQuery(string DesignKind,Guid DesignGuid,ReportParameterBinding Binding):IRequest<ReportParameterFkSuggestionResult>,ISensitiveRequest;
+
 public sealed record ParameterProfileOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterTableSource Source,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1,string? Search=null,IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 
@@ -33,6 +39,7 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     IRequestHandler<ParameterProfileOpenQuery,ReportParameterProfileDto>,
     IRequestHandler<ParameterProfilePreviewQuery,ReportParameterProfilePreview>,
     IRequestHandler<ParameterProfileOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<ParameterProfileFkSuggestionsQuery,ReportParameterFkSuggestionResult>,
     IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<ParameterProfileDependentOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<ParameterProfileQueryOptionsQuery,ReportParameterLookupPage>,
@@ -48,6 +55,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
 
     public static bool TableOptionsEnabled(IConfiguration configuration)
         =>Enabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterTableLookups");
+
+    public static bool FkSuggestionsEnabled(IConfiguration configuration)
+        =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterFkSuggestions");
 
     public static bool ViewOptionsEnabled(IConfiguration configuration)
         =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterViewLookups");
@@ -85,6 +95,10 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     public Task<ReportParameterProfileDto> Handle(ParameterProfileOpenQuery request,CancellationToken ct)
     {
         RequireEnabled();return profiles.Open(request.ProfileGuid,ct);
+    }
+    public Task<ReportParameterFkSuggestionResult> Handle(ParameterProfileFkSuggestionsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.ForeignKeySuggestions(request.DesignKind,request.DesignGuid,request.Binding,ct);
     }
     public Task<ReportParameterLookupPage> Handle(ParameterProfileOptionsQuery request,CancellationToken ct)
     {
