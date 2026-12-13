@@ -1,8 +1,10 @@
+using Microsoft.Extensions.Configuration;
+
 namespace Application.Core.Report_core.Queries;
 
 public sealed record CustomQueryDraftItem(Guid QueryGuid,Guid RevisionGuid,int Version,string Title,DateTime Created);
 public sealed record CustomQueryDraftPage(int Page,bool HasMore,IReadOnlyList<CustomQueryDraftItem> Items);
-public sealed record CustomQueryAuthorAccess(bool CanAuthor)
+public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false)
 {
     public bool ExecutionAllowed=>false;
 }
@@ -14,7 +16,7 @@ public sealed record CustomQueryReadQuery(Guid QueryGuid,Guid? RevisionGuid):IRe
 public sealed record CustomQuerySaveCommand(Guid QueryGuid,Guid ExpectedRevisionGuid,CustomQueryDraft Draft):IRequest<CustomQueryDraftSnapshot>,ISensitiveRequest;
 public sealed record CustomQueryHistoryQuery(Guid QueryGuid,int Page):IRequest<CustomQueryDraftPage>,ISensitiveRequest;
 
-public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store):
+public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store,IConfiguration configuration):
     IRequestHandler<CustomQueryAccessQuery,CustomQueryAuthorAccess>,
     IRequestHandler<CustomQueryListQuery,CustomQueryDraftPage>,
     IRequestHandler<CustomQueryAnalyzeCommand,QueryDraftAnalysis>,
@@ -24,7 +26,11 @@ public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store):
     IRequestHandler<CustomQueryHistoryQuery,CustomQueryDraftPage>
 {
     public async Task<CustomQueryAuthorAccess> Handle(CustomQueryAccessQuery request,CancellationToken ct)
-        =>new(await store.CanAuthor());
+    {
+        var canAuthor=await store.CanAuthor();
+        return new(canAuthor,canAuthor&&configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")&&
+            configuration.GetValue<bool>("Report:EnableCustomQueryPreview"));
+    }
     public Task<CustomQueryDraftPage> Handle(CustomQueryListQuery request,CancellationToken ct)
         =>store.List(request.CatalogGuid,request.Page,ct);
     public Task<QueryDraftAnalysis> Handle(CustomQueryAnalyzeCommand request,CancellationToken ct)
@@ -37,4 +43,12 @@ public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store):
         =>store.Save(request.QueryGuid,request.ExpectedRevisionGuid,request.Draft,ct);
     public Task<CustomQueryDraftPage> Handle(CustomQueryHistoryQuery request,CancellationToken ct)
         =>store.History(request.QueryGuid,request.Page,ct);
+}
+
+public sealed record CustomQueryPreviewCommand(Guid QueryGuid,Guid RevisionGuid,
+    IReadOnlyDictionary<string,string?> Values):IRequest<CustomQueryPreviewResult>,ISensitiveRequest;
+public sealed class CustomQueryPreviewHandler(CustomQueryMetadataService service):IRequestHandler<CustomQueryPreviewCommand,CustomQueryPreviewResult>
+{
+    public Task<CustomQueryPreviewResult> Handle(CustomQueryPreviewCommand request,CancellationToken ct)
+        =>service.Preview(request.QueryGuid,request.RevisionGuid,request.Values,ct);
 }
