@@ -10,6 +10,25 @@ public sealed record ParameterCascadeCondition(Guid FieldGuid,string Type,string
 public static class ReportParameterCascade
 {
     private static ServiceExeption Denied()=>new("وابستگی پارامترهای گزارش معتبر نیست.");
+    // Includes the requested child as the last node; unrelated nodes are excluded,
+    // but their edges still participate in global cycle/shape validation.
+    public static IReadOnlyList<ReportParameterDefinition> OptionContext(ReportParameterDocument document,Guid childId)
+    {
+        var ordered=Order(document);
+        var child=ordered.SingleOrDefault(p=>p.Id==childId)??throw Denied();
+        if(child.Dependencies==null||child.Dependencies.Count==0||child.ValueSource!="table"||
+            ordered.Count(p=>p.ValueSource=="table")>16)throw Denied();
+        var byId=ordered.ToDictionary(p=>p.Id);
+        var included=new HashSet<Guid>();
+        void Include(ReportParameterDefinition node)
+        {
+            if(!included.Add(node.Id))return;
+            foreach(var edge in node.Dependencies??Array.Empty<ReportParameterDependency>())Include(byId[edge.ParentParameterId]);
+        }
+        Include(child);
+        return ordered.Where(p=>included.Contains(p.Id)).ToArray();
+    }
+
     public static IReadOnlyList<ReportParameterDefinition> Order(ReportParameterDocument document)
     {
         if(document==null||document.ContractVersion!=1||document.Parameters==null||document.Parameters.Count>100)throw Denied();
