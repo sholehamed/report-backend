@@ -19,7 +19,6 @@ public sealed record ScopedDatasetPlan(string Sql,DynamicParameters Parameters,s
 public static class ScopedDatasetComposition
 {
     private static ServiceExeption Denied()=>new("ترکیب منابع یا ستون‌های رابطه معتبر نیست.");
-    private const string OrgDeclaration="@CurrentOrgLocationGUID uniqueidentifier";
 
     public static ScopedDatasetPlan Compile(ScopedDatasetInput left,ScopedDatasetInput right,string joinKind,
         IReadOnlyList<DatasetJoinKey> keys,IReadOnlyList<DatasetColumnRef> projection,Guid organization)
@@ -71,18 +70,12 @@ public static class ScopedDatasetComposition
         var parameters=new DynamicParameters();
         parameters.AddDynamicParams(a.Parameters);
         parameters.AddDynamicParams(b.Parameters);
-        // Both compiler invocations receive the same trusted organization. Other names are disjoint.
-        var declarations=new List<string>{OrgDeclaration};
-        foreach(var plan in new[]{a,b})
-        {
-            if(plan.ParameterDeclarations==OrgDeclaration)continue;
-            if(!plan.ParameterDeclarations.StartsWith(OrgDeclaration+", ",StringComparison.Ordinal))throw Denied();
-            declarations.Add(plan.ParameterDeclarations[(OrgDeclaration.Length+2)..]);
-        }
+        // Both inputs use the same trusted organization value but disjoint parameter names.
+        var declarations=a.ParameterDeclarations+", "+b.ParameterDeclarations;
         var sql="SELECT "+string.Join(", ",columns)+" FROM ("+a.Sql+") AS [s0] "+
             (joinKind=="left"?"LEFT JOIN":"INNER JOIN")+" ("+b.Sql+") AS [s1] ON "+
             string.Join(" AND ",conditions.Select(c=>"("+c+")"));
-        return new(sql,parameters,string.Join(", ",declarations),outputs);
+        return new(sql,parameters,declarations,outputs);
     }
 
     private static bool CompatibleKey(int left,int right)
