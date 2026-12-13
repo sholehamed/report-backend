@@ -13,6 +13,8 @@ public sealed class SourceColumn
     public string DataType { get; set; } = "";
     public int SystemTypeId { get; set; }
     public bool IsPrimaryKey { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool? IsNullable { get; set; }
 }
 public sealed record RegisteredSourceField(Guid Guid, string ColumnName, string Label);
 public sealed record SqlSourceInfo(string ObjectType, string Schema, string Name, IReadOnlyList<SourceColumn> Columns)
@@ -56,6 +58,7 @@ public sealed class SqlSourceMetadata(DapperRepository repository)
                     SELECT s.name AS [Schema], o.name AS ObjectName,
                       CASE WHEN o.type = 'V' THEN 'View' ELSE 'Table' END AS ObjectType,
                       c.name AS ColumnName, ty.name AS DataType, CONVERT(int,c.system_type_id) AS SystemTypeId,
+                      c.is_nullable AS IsNullable,
                       CAST(CASE WHEN EXISTS (
                         SELECT 1 FROM {db}.sys.indexes i
                         JOIN {db}.sys.index_columns ic ON i.object_id=ic.object_id AND i.index_id=ic.index_id

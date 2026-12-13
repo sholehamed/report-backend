@@ -58,6 +58,8 @@ public class BaselineHttpSqlTests
         var report=new Domain.Entities.Report{Name="گزارش آزمایشی",TargetTableGUID=source.GUID};
         var output=new ReportField{ReportGUID=report.GUID,FieldGUID=field.GUID,IsActive=true,Gorder=1};
         var filterField=new ReportField{ReportGUID=report.GUID,FieldGUID=status.GUID,IsActive=false,Gorder=2};
+        var hiddenField=new Field{TableGUID=source.GUID,Name="فیلد محرمانه",EnName="OrgLocationGUID",FieldType="uniqueidentifier",CreatedByIP="",LastModifiedByIP=""};
+        var missingField=new Field{TableGUID=source.GUID,Name="فیلد قدیمی",EnName="RemovedPhysicalField",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
         var filterId=Guid.NewGuid();
         var lookupId=Guid.NewGuid();var chartId=Guid.NewGuid();
         report.ChartsJson=ChartDocument.Write(new(){new(chartId,"شناسه","kpi",null,new(){output.GUID},false,true)});
@@ -77,7 +79,7 @@ public class BaselineHttpSqlTests
         var joinedKey=new ReportField{ReportGUID=joinedReport.GUID,ReportTableGUID=join.GUID,FieldGUID=relatedKey.GUID,IsActive=false,Gorder=2};
         var joinedRank=new ReportField{ReportGUID=joinedReport.GUID,ReportTableGUID=join.GUID,FieldGUID=relatedRank.GUID,IsActive=true,Gorder=3};
         var role=DemoIdentityRoles.Roles.Single(r=>r.Code==101).Guid;
-        var grants=new[]{field,status,relatedKey,relatedRank}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,
+        var grants=new[]{field,status,relatedKey,relatedRank,missingField}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,
             OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
         await using var setup=new ApplicationDbContext(options,new AuthService(new HttpContextAccessor()));
         try
@@ -85,6 +87,7 @@ public class BaselineHttpSqlTests
             await setup.Database.EnsureCreatedAsync();
             setup.AddRange(catalog,category,source,field,status,report,output,filterField);
             setup.AddRange(relatedSource,relatedKey,relatedRank,joinedReport,join,joinedRoot,joinedKey,joinedRank);
+            setup.AddRange(hiddenField,missingField);
             setup.AddRange(grants);
             await setup.SaveChangesAsync();
             await using(var con=new SqlConnection(connection))
@@ -152,6 +155,35 @@ public class BaselineHttpSqlTests
                 Assert.Equal(2,sources!.Count);
                 Assert.Contains(sources,x=>x.Guid==source.GUID);
                 Assert.Contains(sources,x=>x.Guid==relatedSource.GUID);
+
+                var descriptorUrl="/Report/Report/Designer/SourceDescriptor";
+                var tableDescriptor=await http.GetFromJsonAsync<SemanticSourceDescriptor>($"{descriptorUrl}/{source.GUID}");
+                Assert.Equal(1,tableDescriptor!.ContractVersion);
+                Assert.Equal("table",tableDescriptor.Kind);
+                Assert.Equal(source.GUID,tableDescriptor.Guid);
+                Assert.Equal("آزمایش‌ها",tableDescriptor.Name);
+                Assert.Equal(3,tableDescriptor.Fields.Count);
+                var idField=Assert.Single(tableDescriptor.Fields.Where(x=>x.Guid==field.GUID));
+                Assert.Equal("number",idField.FieldType);
+                Assert.True(idField.Available);
+                Assert.Equal(false,idField.Nullable);
+                var statusDescriptor=Assert.Single(tableDescriptor.Fields.Where(x=>x.Guid==status.GUID));
+                Assert.Equal(true,statusDescriptor.Nullable);
+                var drift=Assert.Single(tableDescriptor.Fields.Where(x=>x.Guid==missingField.GUID));
+                Assert.False(drift.Available);
+                Assert.Null(drift.Nullable);
+                Assert.Equal("other",drift.FieldType);
+                var semanticJson=JsonSerializer.Serialize(tableDescriptor);
+                Assert.DoesNotContain("Rpt29Rows",semanticJson);
+                Assert.DoesNotContain("OrgLocationGUID",semanticJson);
+                Assert.DoesNotContain("RemovedPhysicalField",semanticJson);
+                Assert.DoesNotContain(hiddenField.GUID.ToString(),semanticJson);
+                var viewDescriptor=await http.GetFromJsonAsync<SemanticSourceDescriptor>($"{descriptorUrl}/{relatedSource.GUID}");
+                Assert.Equal("view",viewDescriptor!.Kind);
+                Assert.Equal(2,viewDescriptor.Fields.Count);
+                Assert.Equal("text",Assert.Single(viewDescriptor.Fields.Where(x=>x.Guid==relatedRank.GUID)).FieldType);
+                using var unknownSource=await http.GetAsync($"{descriptorUrl}/{Guid.NewGuid()}");
+                Assert.Equal(HttpStatusCode.BadRequest,unknownSource.StatusCode);
 
                 var filters=new[]{new RuntimeValue(filterId,new(){"0"})};
                 var root="/Report/Report";
@@ -268,6 +300,9 @@ public class BaselineHttpSqlTests
                 http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","107");
                 var restricted=await http.GetFromJsonAsync<List<DesignerItem>>($"{root}/Designer/Sources/{catalog.GUID}");
                 Assert.Empty(restricted!);
+                using var deniedDescriptor=await http.GetAsync($"{descriptorUrl}/{source.GUID}");
+                Assert.Equal(HttpStatusCode.BadRequest,deniedDescriptor.StatusCode);
+                Assert.Equal(await unknownSource.Content.ReadAsStringAsync(),await deniedDescriptor.Content.ReadAsStringAsync());
                 using var denied=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters});
                 Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using var deniedLookup=await http.GetAsync($"{root}/Filters/{report.GUID}/{lookupId}/Options");
