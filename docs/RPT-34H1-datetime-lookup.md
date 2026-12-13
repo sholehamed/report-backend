@@ -1,0 +1,6 @@
+# RPT-34H.1 — Exact DateTime lookup
+Frontend #53 merged after mock 112/112 (49170851137), real Chrome 1/1 and restricted SQL/HTTP fixture 1/1 (49170851088); backend #59 merged 214/214 (49170220099).
+- Lookup supports SQL datetime2 (42), scale 0..7, only. Reject date, legacy datetime/smalldatetime and datetimeoffset as lookup values or table cascade match columns; legacy free-form parameter support is unchanged. This intentionally avoids ambiguous legacy rounding and offset conversion.
+- Canonical values and no-display searchable labels use ISO local/wall-clock `yyyy-MM-ddTHH:mm:ss.fffffff`, including zero fractional seconds, no timezone suffix. Typed SQL parameters use DateTime2 scale 7 in membership, cascades and restricted query compiler. No conversion to UTC or JavaScript number/date transport. Separate label fields and current role/org grants remain unchanged.
+- Unit and restricted SQL regression covers seven-digit precision, midnight, duplicates/NULL, scope and revocation, exact membership, rejection of offsets/nearby ticks, query/table parity, cascade and persisted profiles. No production schema/package changes.
+- Frontend Jalali display without changing wire value, updated paired CI pin, and dedicated Boolean/Decimal/DateTime live browser cases remain pending. Require exact-head green CI before merging.
