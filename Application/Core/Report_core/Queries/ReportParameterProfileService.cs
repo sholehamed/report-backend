@@ -130,8 +130,11 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         if(requirement.QuerySource!=null)
         {
             if(requirement.Source!=null||requirement.Conditions.Count!=0)throw Denied();
-            return queryLookup.VerifyValues(catalogGuid,requirement.QuerySource,requirement.Values,ct);
+            return requirement.QueryInputs!=null
+                ?queryLookup.VerifyBoundValues(catalogGuid,requirement.QuerySource,requirement.QueryInputs,requirement.Values,ct)
+                :queryLookup.VerifyValues(catalogGuid,requirement.QuerySource,requirement.Values,ct);
         }
+        if(requirement.QueryInputs!=null)throw Denied();
         return lookup.VerifyValues(catalogGuid,requirement.Source??throw Denied(),requirement.Values,ct,requirement.Conditions);
     }
 
@@ -197,10 +200,10 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         if(p.ValueSource=="query")
         {
             if(p.TableSource!=null||!ReportParameterQueryLookupShape.Valid(p.QuerySource)||p.QuerySource!.Type!=p.Type||
-                p.Dependencies?.Count>0||inputs?.Count>0)throw Denied();
+                p.Dependencies?.Count>0||p.QueryBindings?.Count>0||inputs?.Count>0)throw Denied();
             return await queryLookup.Options(r.Parent.CatalogGuid,p.QuerySource,page,ct,search);
         }
-        if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||p.QuerySource!=null)throw Denied();
+        if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||p.QuerySource!=null||p.QueryBindings?.Count>0)throw Denied();
         // No fallback to unfiltered rows, even for an old client that omits the context.
         if(p.Dependencies?.Count>0)
             return await DependentPage(r.Parent,r.Profile.Document,parameterId,inputs,page,search,r.Scope.Org,ct);

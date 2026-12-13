@@ -883,6 +883,46 @@ public class CustomQueryMetadataTests
             config["Report:EnableParameterQueryLookups"]="false";
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(mixedProfile.Guid,childParameter.Id,1,
                 inputs:new[]{new ReportParameterInput(areaParameter.Id,new("value",new[]{"5"}))}));
+            // Mixed graph: table region -> bound query area -> table child.
+            var areaLookupQuery=await store.Create(new(1,catalog.GUID,"ناحیه وابسته",
+                "SELECT NumberValue FROM dbo.LabLookupOptions WHERE ParentValue = @parent",
+                new[]{new CustomQueryParameter("@parent","والد","integer",true,"user")}));
+            var boundArea=areaParameter with{ValueSource="query",TableSource=null,Dependencies=null,
+                QuerySource=new(areaLookupQuery.QueryGuid,areaLookupQuery.RevisionGuid,1,"integer"),
+                QueryBindings=new[]{new ReportParameterQueryBinding(regionParameter.Id,"@PARENT")}};
+            var boundDocument=new ReportParameterDocument(1,new[]{childParameter,boundArea,regionParameter});
+            config["Report:EnableParameterQueryLookups"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("غیرفعال","query",cascadeDesign.Guid,boundDocument,CascadeInputs("5","105")));
+            config["Report:EnableParameterQueryInputBindings"]="true";
+            Assert.True((await profiles.Validate("query",cascadeDesign.Guid,boundDocument,CascadeInputs("5","105"))).Valid);
+            var boundProfile=await profiles.Create("وابستگی ترکیبی","query",cascadeDesign.Guid,boundDocument,CascadeInputs("5","105"));
+            var openedBound=await profiles.Open(boundProfile.Guid);
+            Assert.Equal(boundArea.QueryBindings!.ToArray(),openedBound.Document.Parameters.Single(p=>p.Id==boundArea.Id).QueryBindings!.ToArray());
+            Assert.Equal(boundArea.QuerySource,openedBound.Document.Parameters.Single(p=>p.Id==boundArea.Id).QuerySource);
+            Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(boundProfile.Guid,CascadeInputs("5","105"))).Rows)));
+            Assert.Equal("100",Assert.Single(Assert.Single((await profiles.Preview(boundProfile.Guid,CascadeInputs("6","100","2"))).Rows)));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(boundProfile.Guid,CascadeInputs("5","105","2")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(boundProfile.Guid,CascadeInputs("900","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(boundProfile.Guid,boundArea.Id,1));
+            // An existing table-child options endpoint also verifies its bound query ancestor.
+            Assert.Equal("105",Assert.Single((await profiles.SavedOptions(boundProfile.Guid,childParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(boundArea.Id,new("value",new[]{"5"}))})).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(boundProfile.Guid,childParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(boundArea.Id,new("value",new[]{"5"})),new ReportParameterInput(regionParameter.Id,new("value",new[]{"2"}))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("ورودی نامعتبر","query",cascadeDesign.Guid,
+                new(1,new[]{childParameter,boundArea with{QueryBindings=new[]{new ReportParameterQueryBinding(regionParameter.Id,"@unknown")}},regionParameter}),CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("بدون ورودی","query",cascadeDesign.Guid,
+                new(1,new[]{childParameter,boundArea with{QueryBindings=null},regionParameter}),CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نسخه نامعتبر","query",cascadeDesign.Guid,
+                new(1,new[]{childParameter,boundArea with{QuerySource=boundArea.QuerySource! with{RevisionGuid=Guid.NewGuid()}},regionParameter}),CascadeInputs("5","105")));
+            parentGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(boundProfile.Guid,CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(boundProfile.Guid,childParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(boundArea.Id,new("value",new[]{"5"}))}));
+            parentGrant.IsDelete=false;await db.SaveChangesAsync();
+            config["Report:EnableParameterQueryInputBindings"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(boundProfile.Guid,CascadeInputs("5","105")));
+            config["Report:EnableParameterQueryLookups"]="false";
             var openedCascade=await profiles.Open(cascadeProfile.Guid);
             Assert.Equal(childParameter.Dependencies!.ToArray(),openedCascade.Document.Parameters[0].Dependencies!.ToArray());
             Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105"))).Rows)));
@@ -951,6 +991,25 @@ public class CustomQueryMetadataTests
             var optionalChild=areaParameter with{Id=Guid.NewGuid(),Required=false,
                 Bindings=new[]{optionalCascadeTargets.Single(t=>t.Binding.SqlParameter=="@id").Binding},
                 Dependencies=new[]{new ReportParameterDependency(optionalParent.Id,parentField.GUID)}};
+            config["Report:EnableParameterQueryLookups"]="true";
+            config["Report:EnableParameterQueryInputBindings"]="true";
+            var optionalBound=optionalChild with{ValueSource="query",TableSource=null,Dependencies=null,
+                QuerySource=new(userOption.QueryGuid,userOption.RevisionGuid,1,"integer"),
+                QueryBindings=new[]{new ReportParameterQueryBinding(optionalParent.Id,"@min")}};
+            var optionalBoundProfile=await profiles.Create("کوئری وابسته اختیاری","query",optionalCascadeDesign.Guid,
+                new(1,new[]{optionalBound,optionalParent}),null);
+            Assert.Empty((await profiles.Preview(optionalBoundProfile.Guid,null)).Rows);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalBoundProfile.Guid,
+                new[]{new ReportParameterInput(optionalBound.Id,new("value",new[]{"5"}))}));
+            Assert.Equal("5",Assert.Single(Assert.Single((await profiles.Preview(optionalBoundProfile.Guid,
+                new[]{new ReportParameterInput(optionalParent.Id,new("value",new[]{"1"})),
+                    new ReportParameterInput(optionalBound.Id,new("value",new[]{"5"}))})).Rows)));
+            var requiredBound=optionalBound with{QuerySource=new(areaLookupQuery.QueryGuid,areaLookupQuery.RevisionGuid,1,"integer"),
+                QueryBindings=new[]{new ReportParameterQueryBinding(optionalParent.Id,"@parent")}};
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("والد الزامی خالی","query",optionalCascadeDesign.Guid,
+                new(1,new[]{requiredBound,optionalParent}),null));
+            config["Report:EnableParameterQueryInputBindings"]="false";
+            config["Report:EnableParameterQueryLookups"]="false";
             var optionalCascade=await profiles.Create("وابسته اختیاری","query",optionalCascadeDesign.Guid,new(1,new[]{optionalChild,optionalParent}),null);
             Assert.Empty((await profiles.Preview(optionalCascade.Guid,null)).Rows);
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalCascade.Guid,
@@ -1175,6 +1234,16 @@ public class CustomQueryMetadataTests
                 using(var disabled=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",savedDependentRequest))
                     Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
                 config["Report:EnableParameterCascades"]="true";
+                config["Report:EnableParameterQueryLookups"]="true";
+                config["Report:EnableParameterQueryInputBindings"]="true";
+                var boundSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(boundProfile.Guid,CascadeInputs("5","105")));
+                Assert.Equal("105",Assert.Single(Assert.Single(boundSample.Rows)));
+                using(var badBound=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(boundProfile.Guid,CascadeInputs("5","105","2"))))
+                    Assert.Equal(HttpStatusCode.BadRequest,badBound.StatusCode);
+                using(var badBoundOptions=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(boundProfile.Guid,boundArea.Id,1)))
+                    Assert.Equal(HttpStatusCode.BadRequest,badBoundOptions.StatusCode);
+                config["Report:EnableParameterQueryInputBindings"]="false";
+                config["Report:EnableParameterQueryLookups"]="false";
                 var cascadeSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105")));
                 Assert.Equal("105",Assert.Single(Assert.Single(cascadeSample.Rows)));
                 using(var badCascade=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105","2"))))
