@@ -7,7 +7,7 @@ using Microsoft.SqlServer.TransactSql.ScriptDom;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record ScopedQueryOutput(int Ordinal,string Name,string Label,int SqlType);
-public sealed record ScopedQueryPlan(string Sql,DynamicParameters Parameters,IReadOnlyList<ScopedQueryOutput> Outputs);
+public sealed record ScopedQueryPlan(string Sql,DynamicParameters Parameters,IReadOnlyList<ScopedQueryOutput> Outputs,string ParameterDeclarations);
 
 // Internal compiler; callers must resolve catalog, source, field grants and organization on the server.
 // Never forwards the author's SQL or executes a connection.
@@ -70,6 +70,7 @@ public static class ScopedCustomQueryCompiler
 
         var args=new DynamicParameters();
         args.Add("CurrentOrgLocationGUID",organization,DbType.Guid);
+        var parameterDeclarations=new List<string>{"@CurrentOrgLocationGUID uniqueidentifier"};
         var conditions=filters.Predicates("q").ToList();
         var declarations=draft.Parameters.ToDictionary(p=>p.Name,StringComparer.OrdinalIgnoreCase);
         var input=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase);
@@ -95,6 +96,7 @@ public static class ScopedCustomQueryCompiler
                     }
                     else if(parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase))throw Denied();
                     Bind(args,name,definition,value);
+                    parameterDeclarations.Add("@"+name+" "+ParameterSqlType(definition.Type));
                     binding=(name,definition.Type);bound.Add(parameter,binding);
                 }
                 conditions.Add(Col(col)+" "+op+" @"+binding.Name);
@@ -115,8 +117,15 @@ public static class ScopedCustomQueryCompiler
         var sql="SELECT "+string.Join(", ",projected)+" FROM "+SqlSourceMetadata.Quote(physical.Schema)+"."+SqlSourceMetadata.Quote(physical.Name)+
             " AS [q] WHERE "+string.Join(" AND ",conditions.Select(c=>"("+c+")"));
         if(grouping.Count>0)sql+=" GROUP BY "+string.Join(", ",grouping.Select(Col));
-        return new(sql,args,outputs);
+        return new(sql,args,outputs,string.Join(", ",parameterDeclarations));
     }
+
+    private static string ParameterSqlType(string type)=>type switch
+    {
+        "text"=>"nvarchar(4000)","integer"=>"bigint","decimal"=>"decimal(28,8)",
+        "boolean"=>"bit","identifier"=>"uniqueidentifier","date"=>"date","datetime"=>"datetime2(7)",
+        _=>throw Denied()
+    };
 
     private static bool Compatible(int sqlType,string type)=>type switch
     {
