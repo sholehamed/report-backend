@@ -60,7 +60,10 @@ public class ReportParameterCascadeTests
         var root=Node("root");var other=Node("other");var child=Node("child");var edge=Edge(root);
         void Reject(ReportParameterDefinition candidate,ReportParameterDefinition? parent=null)
             =>Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.Order(new(1,new[]{candidate,parent??root,other})));
-        Reject(child with{Dependencies=new[]{edge}},root with{Type="text"});
+        Reject(child with{Dependencies=new[]{edge}},root with{Type="unsupported"});
+        var textParent=Node("textParent",true,"text");
+        var textChild=child with{Dependencies=new[]{Edge(textParent)}};
+        Assert.Equal(new[]{textParent.Id,textChild.Id},ReportParameterCascade.Order(new(1,new[]{textChild,textParent})).Select(p=>p.Id));
         Reject(child with{Dependencies=new[]{edge}},root with{Cardinality="multi"});
         Reject(child with{ValueSource="free",TableSource=null,Dependencies=new[]{edge}});
         Reject(child with{Default=new("value",new[]{"1"}),Dependencies=new[]{edge}});
