@@ -100,15 +100,63 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
     }
 
+    private static async Task<ScopedTableDataset> LookupDataset(SqlConnection connection,ResolvedParameterTableSource source,Guid[] fields,CancellationToken ct)
+    {
+        if(source.ResolveViewBase!=null)
+        {
+            var registered=source.Registered;
+            var view=await connection.QuerySingleOrDefaultAsync<LookupViewMetadata>(Command("""
+                SELECT m.definition AS Definition, m.is_schema_bound AS SchemaBound
+                FROM sys.views v JOIN sys.schemas s ON s.schema_id=v.schema_id
+                LEFT JOIN sys.sql_modules m ON m.object_id=v.object_id
+                WHERE s.name=@schema AND v.name=@name;
+                """,new{schema=registered.Schema,name=registered.EnName},ct));
+            if(view!=null)
+            {
+                var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
+                var permissions=(await connection.QueryAsync<string>(Command(
+                    "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName},ct))).ToArray();
+                if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION")||
+                    permissions.Any(p=>p is not ("SELECT" or "VIEW DEFINITION")))throw Denied();
+                var projection=LookupViewProjection.Parse(view.Definition,registered.Schema,registered.EnName);
+                var resolved=await source.ResolveViewBase(projection.BaseSchema,projection.BaseName,ct)??throw Denied();
+                if(resolved.Registered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||resolved.Registered.GUID==registered.GUID||
+                    resolved.Registered.Schema!=projection.BaseSchema||resolved.Registered.EnName!=projection.BaseName)throw Denied();
+                var physical=await ReadPhysical(connection,resolved.Registered,ct);
+                var projected=projection.Columns.Select(n=>physical.Columns.SingleOrDefault(x=>x.ColumnName==n)??throw Denied()).ToArray();
+                var viewPhysical=new SqlSourceInfo("View",registered.Schema,registered.EnName,projected);
+                var viewScope=SqlSourceMetadata.ResolveFilters(viewPhysical,registered);
+                var baseScope=SqlSourceMetadata.ResolveFilters(physical,resolved.Registered);
+                if(viewScope.Organization==null||viewScope.Deleted==null||baseScope.Organization==null||baseScope.Deleted==null||
+                    viewScope.Organization.ColumnName!=baseScope.Organization.ColumnName||viewScope.Deleted.ColumnName!=baseScope.Deleted.ColumnName)throw Denied();
+                var mapped=fields.Select(id=>{
+                    var viewField=source.Allowed.SingleOrDefault(f=>f.GUID==id&&!f.IsDelete&&f.TableGUID==registered.GUID)??throw Denied();
+                    if(!projection.Columns.Contains(viewField.EnName,StringComparer.Ordinal))throw Denied();
+                    var baseField=resolved.Allowed.SingleOrDefault(f=>!f.IsDelete&&f.TableGUID==resolved.Registered.GUID&&f.EnName==viewField.EnName)??throw Denied();
+                    return baseField.GUID;
+                }).ToArray();
+                // Execute the proven equivalent base projection, never the view SQL.
+                return new(Guid.NewGuid(),resolved.Registered,physical,resolved.Allowed,mapped);
+            }
+        }
+        var table=await ReadPhysical(connection,source.Registered,ct);
+        return new(Guid.NewGuid(),source.Registered,table,source.Allowed,fields);
+    }
+
+    private sealed class LookupViewMetadata
+    {
+        public string? Definition {get;set;}
+        public bool SchemaBound {get;set;}
+    }
+
     private static async Task<ScopedQueryPlan> LookupPlan(SqlConnection connection,ResolvedParameterTableSource source,CancellationToken ct)
     {
-        var physical=await ReadPhysical(connection,source.Registered,ct);
         var baseFields=source.DisplayField==null?new[]{source.Field.GUID}:new[]{source.Field.GUID,source.DisplayField.GUID};
         var conditions=source.Conditions??Array.Empty<ResolvedParameterLookupCondition>();
         if(conditions.Count>8)throw Denied();
         var fields=baseFields.Concat(conditions.Select(x=>x.Field.GUID)).ToArray();
-        var plan=ScopedDatasetComposition.CompileInput(new ScopedTableDataset(Guid.NewGuid(),source.Registered,physical,
-            source.Allowed,fields),source.Organization,0);
+        var dataset=await LookupDataset(connection,source,fields,ct);
+        var plan=ScopedDatasetComposition.CompileInput(dataset,source.Organization,0);
         if(plan.Outputs.Count!=fields.Length||plan.Outputs[0].Name!="field1"||
             !ReportParameterLookupTypes.Compatible(source.Type,plan.Outputs[0].SqlType))throw Denied();
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);

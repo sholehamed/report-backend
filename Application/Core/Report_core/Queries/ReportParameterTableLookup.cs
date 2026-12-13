@@ -10,7 +10,9 @@ public sealed record ReportParameterTableSource(Guid TableGuid,Guid FieldGuid,st
     Guid? DisplayFieldGuid=null);
 public sealed record ReportParameterLookupPage(int Page,bool HasMore,IReadOnlyList<ReportParameterOption> Options);
 public sealed record ResolvedParameterLookupCondition(Field Field,string Type,string? Value);
-public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization,Field? DisplayField=null,IReadOnlyList<ResolvedParameterLookupCondition>? Conditions=null);
+public sealed record ResolvedLookupBase(Table Registered,IReadOnlyCollection<Field> Allowed);
+public sealed record ResolvedParameterTableSource(Table Registered,Field Field,IReadOnlyCollection<Field> Allowed,string CatalogName,string Type,Guid Organization,Field? DisplayField=null,IReadOnlyList<ResolvedParameterLookupCondition>? Conditions=null,
+    Func<string,string,CancellationToken,Task<ResolvedLookupBase?>>? ResolveViewBase=null);
 
 // Only server-resolved metadata crosses the infrastructure boundary.
 public interface IReportParameterTableLookupVerifier
@@ -98,7 +100,18 @@ public sealed class ReportParameterTableLookup(IApplicationDbContext db,ReportFi
                 filters.Add(new(match,condition.Type,condition.Value));
             }
         }
-        return new(table,field,allowed,catalog.EnName,source.Type,org,display,filters);
+        async Task<ResolvedLookupBase?> ResolveBase(string schema,string name,CancellationToken token)
+        {
+            var candidates=await db.Table.AsNoTracking().Where(t=>t.SqlDatabaseGUID==catalogGuid&&!t.IsDelete&&
+                t.Schema==schema&&t.EnName==name).ToListAsync(token);
+            var matches=candidates.Where(t=>t.Schema==schema&&t.EnName==name&&t.GUID!=table.GUID).ToArray();
+            if(matches.Length!=1)return null;
+            var baseTable=matches[0];
+            var baseFields=await policy.AllowedFields(role.Value).Where(f=>f.TableGUID==baseTable.GUID).ToListAsync(token);
+            return new(baseTable,baseFields);
+        }
+        return new(table,field,allowed,catalog.EnName,source.Type,org,display,filters,
+            configuration.GetValue<bool>("Report:EnableParameterViewLookups")?ResolveBase:null);
     }
 
     public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterTableSource source,int page=1,CancellationToken ct=default,string? search=null,IReadOnlyList<ParameterCascadeCondition>? conditions=null)

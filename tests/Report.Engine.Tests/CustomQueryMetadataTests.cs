@@ -1684,6 +1684,45 @@ public class CustomQueryMetadataTests
                 textGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,textSource));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,textQuerySource));
+                // View lookup is opt-in and only executes a proven, independently authorized base projection.
+                await source.ExecuteAsync("CREATE VIEW dbo.LabLookupView WITH SCHEMABINDING AS SELECT NumberValue, LabelValue, ParentValue, OrgLocationGUID, IsDeleted FROM dbo.LabLookupOptions;");
+                await source.ExecuteAsync("GRANT SELECT, VIEW DEFINITION ON OBJECT::dbo.LabLookupView TO "+principal);
+                var viewTable=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="نمای گزینه‌ها",EnName="LabLookupView",Schema="dbo",KeyName="NumberValue",CreatedByIP="",LastModifiedByIP=""};
+                var viewFields=new[]{"NumberValue","LabelValue","ParentValue"}.Select((n,i)=>new Field{
+                    TableGUID=viewTable.GUID,EnName=n,Name="ستون "+i,FieldType=i==1?"text":"int",CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                var viewGrants=viewFields.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                db.Add(viewTable);db.AddRange(viewFields);db.AddRange(viewGrants);await db.SaveChangesAsync();
+                var viewSource=new ReportParameterTableSource(viewTable.GUID,viewFields[0].GUID,"integer",viewFields[1].GUID);
+                var viewCondition=new[]{new ParameterCascadeCondition(viewFields[2].GUID,"integer","5")};
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                config["Report:EnableParameterViewLookups"]="true";
+                var viewPage=await lookup.Options(catalog.GUID,viewSource,conditions:viewCondition);
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(viewPage.Options));
+                Assert.Equal(viewPage.Options.ToArray(),(await lookup.Options(catalog.GUID,viewSource,search:"نهایی",conditions:viewCondition)).Options.ToArray());
+                await lookup.VerifyValues(catalog.GUID,viewSource,new[]{"105"},conditions:viewCondition);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,viewSource,"900"));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,viewSource,"901"));
+                viewGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                viewGrants[0].IsDelete=false;lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                lookupGrants[0].IsDelete=false;labelGrant.IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                labelGrant.IsDelete=false;parentGrant.IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource,conditions:viewCondition));
+                parentGrant.IsDelete=false;viewTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                viewTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
+                await source.ExecuteAsync("REVOKE VIEW DEFINITION ON OBJECT::dbo.LabLookupView FROM "+principal);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                await source.ExecuteAsync("GRANT VIEW DEFINITION ON OBJECT::dbo.LabLookupView TO "+principal);
+                await source.ExecuteAsync("ALTER VIEW dbo.LabLookupView WITH SCHEMABINDING AS SELECT NumberValue, LabelValue, ParentValue, OrgLocationGUID, IsDeleted FROM dbo.LabLookupOptions WHERE NumberValue=105;");
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                await source.ExecuteAsync("ALTER VIEW dbo.LabLookupView WITH SCHEMABINDING AS SELECT NumberValue, LabelValue, ParentValue, OrgLocationGUID, IsDeleted FROM dbo.LabLookupOptions;");
+                Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,viewSource,conditions:viewCondition)).Options).Value);
+                config["Report:EnableParameterViewLookups"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                await lookup.RequireValue(catalog.GUID,numberSource,"105");
                 await app.StopAsync();
             }
         }
