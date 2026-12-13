@@ -12,6 +12,7 @@ public class ReportParameterQueryLookupShapeTests
         Assert.True(ReportParameterQueryLookupShape.Valid(source));
         Assert.True(ReportParameterQueryLookupShape.Valid(source with{DisplayOrdinal=null,Type="identifier",ValueOrdinal=256}));
         Assert.True(ReportParameterQueryLookupShape.Valid(source with{Type="date"}));
+        Assert.True(ReportParameterQueryLookupShape.Valid(source with{Type="boolean"}));
         Assert.False(ReportParameterQueryLookupShape.Valid(null));
         Assert.False(ReportParameterQueryLookupShape.Valid(source with{QueryGuid=Guid.Empty}));
         Assert.False(ReportParameterQueryLookupShape.Valid(source with{RevisionGuid=Guid.Empty}));
