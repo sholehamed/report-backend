@@ -138,6 +138,22 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         return lookup.VerifyValues(catalogGuid,requirement.Source??throw Denied(),requirement.Values,ct,requirement.Conditions);
     }
 
+    public async Task<QueryLookupInputCatalog> QuerySourceInputs(string kind,Guid designGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+    {
+        _=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        return await queryLookup.Inputs(parent.CatalogGuid,queryGuid,revisionGuid,ct);
+    }
+
+    public async Task<CustomQueryVerifiedMetadata> BoundQuerySourceColumns(string kind,Guid designGuid,Guid queryGuid,Guid revisionGuid,
+        IReadOnlyList<QueryLookupInput> sampleInputs,CancellationToken ct=default)
+    {
+        _=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        // Author samples are used for metadata only; no lookup rows are returned.
+        return await queryLookup.BoundColumns(parent.CatalogGuid,queryGuid,revisionGuid,sampleInputs,ct);
+    }
+
     public async Task<CustomQueryVerifiedMetadata> QuerySourceColumns(string kind,Guid designGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
     {
         _=await RequireScope();
