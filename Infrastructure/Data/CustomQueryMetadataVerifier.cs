@@ -113,7 +113,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             !ReportParameterLookupTypes.Compatible(source.Type,plan.Outputs[0].SqlType))throw Denied();
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
         var valueColumn=described.Columns[0];
-        if(!ReportParameterLookupTypes.CompatibleMetadata(source.Type,valueColumn.SqlType,valueColumn.Precision,valueColumn.Scale))throw Denied();
+        if(!ReportParameterLookupTypes.CompatibleMetadata(source.Type,valueColumn.SqlType,valueColumn.Precision,valueColumn.Scale,valueColumn.MaxLength))throw Denied();
         if(source.DisplayField!=null&&(plan.Outputs[1].Name!="field2"||
             !ReportParameterLookupTypes.DisplayCompatible(described.Columns[1].SqlType,described.Columns[1].MaxLength)))throw Denied();
         for(var i=0;i<conditions.Count;i++)
@@ -121,11 +121,11 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var condition=conditions[i];var column=plan.Outputs[baseFields.Length+i];
             var metadata=described.Columns[baseFields.Length+i];
             if(column.Name!="field"+(baseFields.Length+i+1)||
-                !ReportParameterLookupTypes.CompatibleMetadata(condition.Type,metadata.SqlType,metadata.Precision,metadata.Scale))throw Denied();
+                !ReportParameterLookupTypes.CompatibleMetadata(condition.Type,metadata.SqlType,metadata.Precision,metadata.Scale,metadata.MaxLength))throw Denied();
             if(condition.Value!=null)
             {
                 var (value,type)=ReportParameterScalar.Parse(condition.Type,true,condition.Value);
-                plan.Parameters.Add("cascade"+i,value,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
+                plan.Parameters.Add("cascade"+i,value,type,size:type==System.Data.DbType.String?4000:null,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
             }
         }
         return plan;
@@ -133,13 +133,21 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     // Only fixed expressions over compiler-generated aliases. Never interpolate caller labels, search or identifiers.
     private const string DisplayExpression="LTRIM(RTRIM(CONVERT(nvarchar(256),[field2]))) COLLATE Latin1_General_100_BIN2";
+    private static string TextKey(string expression)=>"CONVERT(nvarchar(4000),"+expression+") COLLATE Latin1_General_100_BIN2";
+    // SQL equality pads trailing spaces even under BIN2, so byte length must agree too.
+    private static string ExactText(string field,string parameter)
+        =>"("+TextKey(field)+" = "+TextKey(parameter)+" AND DATALENGTH("+TextKey(field)+") = DATALENGTH("+TextKey(parameter)+"))";
+    private static string TextEligible(string type)=>type=="text"?" AND LEN(LTRIM(RTRIM([field1]))) > 0":"";
     private static string Eligible(ResolvedParameterTableSource source)
     {
-        var predicate="[field1] IS NOT NULL"+(source.DisplayField==null?"":" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0");
+        var predicate="[field1] IS NOT NULL"+TextEligible(source.Type)+(source.DisplayField==null?"":" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0");
         var conditions=source.Conditions??Array.Empty<ResolvedParameterLookupCondition>();
         var firstOrdinal=source.DisplayField==null?2:3;
         for(var i=0;i<conditions.Count;i++)
-            predicate+=conditions[i].Value==null?" AND 1=0":" AND [field"+(firstOrdinal+i)+"] = @cascade"+i;
+        {
+            var field="[field"+(firstOrdinal+i)+"]";var parameter="@cascade"+i;
+            predicate+=conditions[i].Value==null?" AND 1=0":" AND "+(conditions[i].Type=="text"?ExactText(field,parameter):field+" = "+parameter);
+        }
         return predicate;
     }
     private static string LabelExpression(string type,bool display)
@@ -147,7 +155,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             type=="date"?"CONVERT(nvarchar(10),[field1],23)":
             type=="datetime"?"CONVERT(nvarchar(19),[field1],126)+N\'.\'+RIGHT(N\'0000000\'+CONVERT(nvarchar(7),DATEPART(nanosecond,[field1])/100),7)":
             type=="identifier"?"LOWER(CONVERT(nvarchar(36),[field1]))":
-            type=="boolean"?"CASE WHEN [field1] = 1 THEN N'true' ELSE N'false' END":"CONVERT(nvarchar(32),[field1])";
+            type=="boolean"?"CASE WHEN [field1] = 1 THEN N'true' ELSE N'false' END":
+            type=="text"?TextKey("[field1]"):"CONVERT(nvarchar(32),[field1])";
 
     public async Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct,string? search=null)
     {
@@ -168,15 +177,16 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         string type,bool display,string eligible,int page,string? search,CancellationToken ct)
     {
         plan.Parameters.Add("lookupOffset",(page-1)*ReportParameterLookupTypes.PageSize,System.Data.DbType.Int32);
-        var grouped="SELECT [field1], "+LabelExpression(type,display)+" AS [label] FROM ("+plan.Sql+
-            ") AS [lookup] WHERE "+eligible+" GROUP BY [field1]";
+        var key=type=="text"?TextKey("[field1]"):"[field1]";
+        var grouped="SELECT "+key+" AS [field1], "+LabelExpression(type,display)+" AS [label] FROM ("+plan.Sql+
+            ") AS [lookup] WHERE "+eligible+" GROUP BY "+key+(type=="text"?", DATALENGTH("+key+")":"");
         var sql="SELECT [field1],[label] FROM ("+grouped+") AS [options]";
         if(search!=null)
         {
             plan.Parameters.Add("lookupSearch",search,System.Data.DbType.String,size:128);
             sql+=" WHERE CHARINDEX(@lookupSearch COLLATE Latin1_General_100_BIN2,[label] COLLATE Latin1_General_100_BIN2)>0";
         }
-        sql+=" ORDER BY [field1] OFFSET @lookupOffset ROWS FETCH NEXT 51 ROWS ONLY";
+        sql+=" ORDER BY [field1]"+(type=="text"?", DATALENGTH([field1])":"")+" OFFSET @lookupOffset ROWS FETCH NEXT 51 ROWS ONLY";
         await using var reader=await connection.ExecuteReaderAsync(Command(sql,plan.Parameters,ct));
         if(reader.FieldCount!=2||reader.GetName(0)!="field1"||reader.GetName(1)!="label")throw Denied();
         var options=new List<ReportParameterOption>();var more=false;
@@ -200,9 +210,9 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     {
         var (parsed,type)=ReportParameterScalar.Parse(scalarType,true,value);
         var parameters=new DynamicParameters(plan.Parameters);
-        parameters.Add("lookupValue",parsed,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
+        parameters.Add("lookupValue",parsed,type,size:type==System.Data.DbType.String?4000:null,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
         var sql="SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM ("+plan.Sql+
-            ") AS [lookup] WHERE "+eligible+" AND [field1] = @lookupValue) THEN 1 ELSE 0 END AS bit)";
+            ") AS [lookup] WHERE "+eligible+" AND "+(scalarType=="text"?ExactText("[field1]","@lookupValue"):"[field1] = @lookupValue")+") THEN 1 ELSE 0 END AS bit)";
         return connection.QuerySingleAsync<bool>(Command(sql,parameters,ct));
     }
 
@@ -255,7 +265,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         var plan=ScopedCustomQueryCompiler.Compile(source.Draft,source.Registered,physical,source.Allowed,source.Organization,values);
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
         var ordinal=descriptor.ValueOrdinal;
-        if(ordinal>plan.Outputs.Count||!ReportParameterLookupTypes.CompatibleMetadata(descriptor.Type,described.Columns[ordinal-1].SqlType,described.Columns[ordinal-1].Precision,described.Columns[ordinal-1].Scale))
+        if(ordinal>plan.Outputs.Count||!ReportParameterLookupTypes.CompatibleMetadata(descriptor.Type,described.Columns[ordinal-1].SqlType,described.Columns[ordinal-1].Precision,described.Columns[ordinal-1].Scale,described.Columns[ordinal-1].MaxLength))
             throw Denied();
         var output=plan.Outputs[ordinal-1];
         var projection="[queryOptions]."+SqlSourceMetadata.Quote(output.Name)+" AS [field1]";
@@ -274,8 +284,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         return new(statement,plan.Parameters,outputs,plan.ParameterDeclarations);
     }
 
-    private static string QueryEligible(bool display)
-        =>"[field1] IS NOT NULL"+(display?" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0":"");
+    private static string QueryEligible(string type,bool display)
+        =>"[field1] IS NOT NULL"+TextEligible(type)+(display?" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0":"");
 
     public async Task<ReportParameterLookupPage> QueryOptions(ResolvedParameterQuerySource source,int page,string? search,CancellationToken ct)
     {
@@ -286,7 +296,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             await using var connection=await Open(source.Draft.CatalogGuid,source.CatalogName,ct);
             var plan=await QueryLookupPlan(connection,source,ct);
             var display=source.Source.DisplayOrdinal.HasValue;
-            return await ReadLookupOptions(connection,plan,source.Source.Type,display,QueryEligible(display),page,search,ct);
+            return await ReadLookupOptions(connection,plan,source.Source.Type,display,QueryEligible(source.Source.Type,display),page,search,ct);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
@@ -300,7 +310,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             await using var connection=await Open(source.Draft.CatalogGuid,source.CatalogName,ct);
             var plan=await QueryLookupPlan(connection,source,ct);
             foreach(var value in values)
-                if(!await LookupContains(connection,plan,source.Source.Type,QueryEligible(source.Source.DisplayOrdinal.HasValue),value,ct))
+                if(!await LookupContains(connection,plan,source.Source.Type,QueryEligible(source.Source.Type,source.Source.DisplayOrdinal.HasValue),value,ct))
                     throw Denied();
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
