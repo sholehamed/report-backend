@@ -20,7 +20,10 @@ public class ReportParameterLookupTypesTests
     [InlineData("datetime",61,false)]
     [InlineData("integer",106,false)]
     [InlineData("identifier",231,false)]
-    [InlineData("text",231,false)]
+    [InlineData("text",231,true)]
+    [InlineData("text",167,true)]
+    [InlineData("text",175,false)]
+    [InlineData("text",239,false)]
     [InlineData("decimal",106,true)]
     [InlineData("decimal",108,true)]
     [InlineData("decimal",62,false)]
@@ -63,6 +66,18 @@ public class ReportParameterLookupTypesTests
     public void DateTimeLookupRequiresExactDateTime2(int sqlType,int scale,bool expected)
         =>Assert.Equal(expected,ReportParameterLookupTypes.CompatibleMetadata("datetime",sqlType,27,scale));
 
+    [Theory]
+    [InlineData(167,256,true)]
+    [InlineData(167,257,false)]
+    [InlineData(231,512,true)]
+    [InlineData(231,514,false)]
+    [InlineData(231,-1,false)]
+    [InlineData(231,3,false)]
+    [InlineData(239,512,false)]
+    [InlineData(175,256,false)]
+    public void TextLookupRequiresBoundedVariableLength(int sqlType,int length,bool expected)
+        =>Assert.Equal(expected,ReportParameterLookupTypes.CompatibleMetadata("text",sqlType,0,0,length));
+
     [Fact]
     public void SearchIsBoundedAndLiteral()
     {
@@ -84,7 +99,7 @@ public class ReportParameterLookupTypesTests
         Assert.True(ReportParameterLookupTypes.Supported("boolean"));
         Assert.True(ReportParameterLookupTypes.Supported("decimal"));
         Assert.True(ReportParameterLookupTypes.Supported("datetime"));
-        Assert.False(ReportParameterLookupTypes.Supported("text"));
+        Assert.True(ReportParameterLookupTypes.Supported("text"));
         Assert.False(ReportParameterLookupTypes.Supported(null));
     }
 }

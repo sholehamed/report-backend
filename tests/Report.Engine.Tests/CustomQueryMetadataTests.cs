@@ -1619,6 +1619,71 @@ public class CustomQueryMetadataTests
                 instantGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,instantSource));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,instantQuerySource));
+                // Text identities are exact even on a case/accent-insensitive source collation.
+                await source.ExecuteAsync("ALTER TABLE dbo.LabLookupOptions ADD TextValue nvarchar(80) COLLATE Latin1_General_100_CI_AI NULL, AsciiValue varchar(80) NULL, FixedValue nchar(80) NULL, HugeValue nvarchar(max) NULL;");
+                await source.ExecuteAsync("""
+                    UPDATE dbo.LabLookupOptions SET TextValue=CASE
+                        WHEN OrgLocationGUID<>@org OR IsDeleted=1 THEN N'محرمانه'
+                        WHEN NumberValue=1 THEN N'Alpha'
+                        WHEN NumberValue=2 THEN N'alpha'
+                        WHEN NumberValue=3 THEN N'Alpha '
+                        WHEN NumberValue=4 THEN N'Álpha'
+                        WHEN NumberValue=5 THEN N''
+                        WHEN NumberValue=6 THEN N'   '
+                        WHEN NumberValue=105 THEN N'پروژه %_[A]' ELSE NULL END,
+                        AsciiValue=CASE WHEN NumberValue=105 AND OrgLocationGUID=@org AND IsDeleted=0 THEN 'Code-105' ELSE NULL END,
+                        FixedValue=N'fixed',HugeValue=N'long';
+                    """,new{org});
+                var textFields=new[]{"TextValue","AsciiValue","FixedValue","HugeValue"}.Select(n=>new Field{
+                    TableGUID=lookupTable.GUID,EnName=n,Name="متن",FieldType="text",CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                var textGrants=textFields.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                db.AddRange(textFields);db.AddRange(textGrants);await db.SaveChangesAsync();
+                var textSource=new ReportParameterTableSource(lookupTable.GUID,textFields[0].GUID,"text");
+                var textValues=new[]{"Alpha","alpha","Alpha ","Álpha","پروژه %_[A]"};
+                var textPage=await lookup.Options(catalog.GUID,textSource);
+                Assert.False(textPage.HasMore);
+                Assert.Equal(textValues.OrderBy(v=>v,StringComparer.Ordinal),textPage.Options.Select(o=>o.Value).OrderBy(v=>v,StringComparer.Ordinal));
+                Assert.Equal(textPage.Options.Select(o=>o.Value),textPage.Options.Select(o=>o.Label));
+                Assert.Equal(textPage.Options.ToArray(),(await lookup.Options(catalog.GUID,textSource)).Options.ToArray());
+                Assert.Equal(new[]{"Alpha","Alpha "},(await lookup.Options(catalog.GUID,textSource,search:"Alpha")).Options.Select(o=>o.Value));
+                Assert.Equal("پروژه %_[A]",Assert.Single((await lookup.Options(catalog.GUID,textSource,search:"%_[A]")).Options).Value);
+                foreach(var value in textValues)await lookup.RequireValue(catalog.GUID,textSource,value);
+                foreach(var rejected in new[]{"ALPHA","Alpha  ","","   ","محرمانه","پروژه %_[a]",new string('x',257)})
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,textSource,rejected));
+                Assert.Equal("Code-105",Assert.Single((await lookup.Options(catalog.GUID,textSource with{FieldGuid=textFields[1].GUID})).Options).Value);
+                foreach(var unsupported in textFields.Skip(2))
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,textSource with{FieldGuid=unsupported.GUID}));
+                var textQuery=await store.Create(new(1,catalog.GUID,"گزینه متن","SELECT TextValue, AsciiValue, FixedValue, HugeValue FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+                var textQuerySource=new ReportParameterQuerySource(textQuery.QueryGuid,textQuery.RevisionGuid,1,"text");
+                Assert.Equal(textPage.Options.ToArray(),(await queryLookup.Options(catalog.GUID,textQuerySource)).Options.ToArray());
+                await queryLookup.VerifyValues(catalog.GUID,textQuerySource,new[]{"Alpha ","پروژه %_[A]"});
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,textQuerySource,new[]{"ALPHA"}));
+                foreach(var ordinal in new[]{3,4})
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,textQuerySource with{ValueOrdinal=ordinal}));
+                Assert.Equal("1",Assert.Single((await lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(textFields[0].GUID,"text","Alpha")})).Options).Value);
+                Assert.Equal("3",Assert.Single((await lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(textFields[0].GUID,"text","Alpha ")})).Options).Value);
+                Assert.Empty((await lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(textFields[0].GUID,"text","ALPHA")})).Options);
+                var textTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش متن",
+                    "SELECT TextValue FROM dbo.LabLookupOptions WHERE TextValue = @textValue GROUP BY TextValue",
+                    new[]{new CustomQueryParameter("@textValue","متن","text",true,"user")}));
+                var textDesign=await designs.Create("طرح متن",textTargetQuery.QueryGuid,textTargetQuery.RevisionGuid,new[]{1},
+                    new Dictionary<string,string?>{{"@textValue","پروژه %_[A]"}});
+                var textTarget=Assert.Single(await profiles.Targets("query",textDesign.Guid));
+                var textParameter=new ReportParameterDefinition(Guid.NewGuid(),"textValue","text","single",true,
+                    new("متن","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{"پروژه %_[A]"}),new[]{textTarget.Binding},textSource);
+                var textProfile=await profiles.Create("پروفایل متن","query",textDesign.Guid,new(1,new[]{textParameter}),null);
+                Assert.Equal("پروژه %_[A]",Assert.Single(Assert.Single((await profiles.Preview(textProfile.Guid,null)).Rows)));
+                var textQueryParameter=textParameter with{ValueSource="query",TableSource=null,QuerySource=textQuerySource};
+                var textQueryProfile=await profiles.Create("پروفایل کوئری متن","query",textDesign.Guid,new(1,new[]{textQueryParameter}),null);
+                Assert.Equal("پروژه %_[A]",Assert.Single(Assert.Single((await profiles.Preview(textQueryProfile.Guid,null)).Rows)));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(textQueryProfile.Guid,
+                    new[]{new ReportParameterInput(textParameter.Id,new("value",new[]{"ALPHA"}))}));
+                textGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,textSource));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,textQuerySource));
                 await app.StopAsync();
             }
         }
