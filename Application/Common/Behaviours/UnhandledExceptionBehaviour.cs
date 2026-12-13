@@ -23,8 +23,11 @@ public class UnhandledExceptionBehaviour<TRequest, TResponse> : IPipelineBehavio
         {
             var requestName = typeof(TRequest).Name;
 
-            _logger.LogError(ex, "CleanArchitecture Request: Unhandled Exception for Request {Name} {@Request}",
-                requestName, request);
+            if(request is ISensitiveRequest)
+                _logger.LogError("Sensitive request failed: {Name}, {ExceptionType}",requestName,ex.GetType().Name);
+            else
+                _logger.LogError(ex, "CleanArchitecture Request: Unhandled Exception for Request {Name} {@Request}",
+                    requestName, request);
 
             throw;
         }
