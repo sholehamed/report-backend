@@ -687,6 +687,26 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
                 new ReportParameterQuerySource(userOption.QueryGuid,userOption.RevisionGuid,1,"integer")));
 
+            var longOption=await store.Create(new(1,catalog.GUID,"عنوان نامحدود",
+                "SELECT NumberValue, LongLabel FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
+                new ReportParameterQuerySource(longOption.QueryGuid,longOption.RevisionGuid,1,"integer",2)));
+
+            var orgOptionField=new Field{TableGUID=lookupTable.GUID,EnName="OrgLocationGUID",Name="سازمان",FieldType="identifier",CreatedByIP="",LastModifiedByIP=""};
+            var orgOptionGrant=new Permission{FieldGuid=orgOptionField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            db.Add(orgOptionField);db.Add(orgOptionGrant);await db.SaveChangesAsync();
+            var systemOption=await store.Create(new(1,catalog.GUID,"ورودی سیستمی",
+                "SELECT NumberValue FROM dbo.LabLookupOptions WHERE OrgLocationGUID = @CurrentOrgLocationGUID",
+                new[]{new CustomQueryParameter("@CurrentOrgLocationGUID","سازمان","identifier",true,"system")}));
+            var systemDescriptor=new ReportParameterQuerySource(systemOption.QueryGuid,systemOption.RevisionGuid,1,"integer");
+            Assert.Equal("105",Assert.Single((await queryLookup.Options(catalog.GUID,systemDescriptor,search:"105")).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,systemDescriptor,new[]{"900"}));
+            orgOptionGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,systemDescriptor));
+
+            accessor.HttpContext!.Request.Headers["UserRole"]="102";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
+            accessor.HttpContext.Request.Headers["UserRole"]="101";
             config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
             await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
             config["Report:DemoOrganizationGuid"]=org.ToString();
