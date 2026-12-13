@@ -65,14 +65,26 @@ public class BaselineHttpSqlTests
             new(Guid.NewGuid(),"group","and",null,null,null,new()),
             new(){new(filterId,filterField.GUID,"وضعیت","select","eq",new(){new("0","فعال"),new("1","غیرفعال")}),
                 new(lookupId,filterField.GUID,"گزینه‌های وضعیت","select","eq",new(),filterField.GUID)}));
+        // A separate report exercises the designer without changing the existing live-browser fixture.
+        var relatedSource=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="نتایج مرتبط",
+            EnName="Rpt29RelatedView",Schema="dbo",KeyName="RowId",CreatedByIP="",LastModifiedByIP=""};
+        var relatedKey=new Field{TableGUID=relatedSource.GUID,Name="شناسه آزمایش",EnName="RootId",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+        var relatedRank=new Field{TableGUID=relatedSource.GUID,Name="رتبه",EnName="RankCode",FieldType="nvarchar",CreatedByIP="",LastModifiedByIP=""};
+        var joinedReport=new Domain.Entities.Report{Name="گزارش مرتبط",TargetTableGUID=source.GUID};
+        var join=new ReportTable{ReportGUID=joinedReport.GUID,ChildTableGUID=source.GUID,ParentTableGUID=relatedSource.GUID,
+            ChildColumnName="Id",ParentColumnName="RootId",ChildTableAlias=source.EnName,ParentTableAlias="related_instance",Level=2};
+        var joinedRoot=new ReportField{ReportGUID=joinedReport.GUID,FieldGUID=field.GUID,IsActive=true,Gorder=1};
+        var joinedKey=new ReportField{ReportGUID=joinedReport.GUID,ReportTableGUID=join.GUID,FieldGUID=relatedKey.GUID,IsActive=false,Gorder=2};
+        var joinedRank=new ReportField{ReportGUID=joinedReport.GUID,ReportTableGUID=join.GUID,FieldGUID=relatedRank.GUID,IsActive=true,Gorder=3};
         var role=DemoIdentityRoles.Roles.Single(r=>r.Code==101).Guid;
-        var grants=new[]{field,status}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,
+        var grants=new[]{field,status,relatedKey,relatedRank}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,
             OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
         await using var setup=new ApplicationDbContext(options,new AuthService(new HttpContextAccessor()));
         try
         {
             await setup.Database.EnsureCreatedAsync();
             setup.AddRange(catalog,category,source,field,status,report,output,filterField);
+            setup.AddRange(relatedSource,relatedKey,relatedRank,joinedReport,join,joinedRoot,joinedKey,joinedRank);
             setup.AddRange(grants);
             await setup.SaveChangesAsync();
             await using(var con=new SqlConnection(connection))
@@ -87,6 +99,15 @@ public class BaselineHttpSqlTests
                         (91,0,@other,0),(92,0,@org,1),(93,8,@other,0),(94,9,@org,1);
                     """,new{org,other});
                 await con.ExecuteAsync("CREATE VIEW dbo.Rpt29View AS SELECT Id, Status, OrgLocationGUID, IsDeleted FROM dbo.Rpt29Rows");
+                await con.ExecuteAsync("""
+                    CREATE TABLE dbo.Rpt29Related(RowId int PRIMARY KEY, RootId int, RankCode nvarchar(10),
+                        OrgLocationGUID uniqueidentifier, IsDeleted bit);
+                    """);
+                await con.ExecuteAsync("""
+                    INSERT dbo.Rpt29Related VALUES(1,11,N'2',@org,0),(2,11,N'10',@org,0),
+                        (3,11,N'99',@other,0),(4,11,N'98',@org,1),(5,12,N'97',@other,0);
+                    """,new{org,other});
+                await con.ExecuteAsync("CREATE VIEW dbo.Rpt29RelatedView AS SELECT RowId,RootId,RankCode,OrgLocationGUID,IsDeleted FROM dbo.Rpt29Related");
             }
 
             var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Development"});
@@ -128,7 +149,9 @@ public class BaselineHttpSqlTests
                 var catalogs=await http.GetFromJsonAsync<List<DesignerItem>>("/Report/Report/Designer/Catalogs");
                 Assert.Equal(catalog.GUID,Assert.Single(catalogs!).Guid);
                 var sources=await http.GetFromJsonAsync<List<DesignerItem>>($"/Report/Report/Designer/Sources/{catalog.GUID}");
-                Assert.Equal(source.GUID,Assert.Single(sources!).Guid);
+                Assert.Equal(2,sources!.Count);
+                Assert.Contains(sources,x=>x.Guid==source.GUID);
+                Assert.Contains(sources,x=>x.Guid==relatedSource.GUID);
 
                 var filters=new[]{new RuntimeValue(filterId,new(){"0"})};
                 var root="/Report/Report";
@@ -167,6 +190,77 @@ public class BaselineHttpSqlTests
                 pdf.EnsureSuccessStatusCode();
                 var pdfData=await pdf.Content.ReadFromJsonAsync<ExportPdfData>();
                 Assert.Equal("11",Assert.Single(Assert.Single(pdfData!.Rows)));
+
+                // Real HTTP saves, with a stale revision rejected on both documents.
+                var designerUrl=root+"/Designer/Output";
+                var graph=await http.GetFromJsonAsync<DesignerOutput>($"{designerUrl}/{joinedReport.GUID}");
+                Assert.Equal(2,graph!.Nodes.Count);
+                Assert.Contains(graph.Nodes,n=>n.Guid==join.GUID&&n.SourceTitle=="نتایج مرتبط");
+                Assert.DoesNotContain("Rpt29RelatedView",JsonSerializer.Serialize(graph));
+                var settingsUrl=root+"/Designer/Settings";
+                var settings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
+                using var settingsSaved=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
+                    settings!.Revision,new(){[join.GUID]=new(350,20,400,300)},join.GUID,"left"));
+                settingsSaved.EnsureSuccessStatusCode();
+                var selectionUrl=root+"/Designer/RelatedSelection";
+                var selection=await http.GetFromJsonAsync<RelatedSelectionDto>($"{selectionUrl}/{joinedReport.GUID}/{join.GUID}");
+                var top=new RelatedSelection(1,new(){new(joinedRank.GUID,"desc",new(){new("toInteger",new())})},new());
+                var topCommand=new SaveRelatedSelectionCommand(joinedReport.GUID,join.GUID,selection!.Revision,top);
+                using var topSaved=await http.PutAsJsonAsync(selectionUrl,topCommand);
+                topSaved.EnsureSuccessStatusCode();
+                using var staleTop=await http.PutAsJsonAsync(selectionUrl,topCommand);
+                Assert.Equal(HttpStatusCode.BadRequest,staleTop.StatusCode);
+                var reloaded=await http.GetFromJsonAsync<RelatedSelectionDto>($"{selectionUrl}/{joinedReport.GUID}/{join.GUID}");
+                Assert.Equal(1,reloaded!.Selection.Limit);
+                Assert.Equal("toInteger",Assert.Single(Assert.Single(reloaded.Selection.Sort).Transformations!).Function);
+                var savedSettings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
+                Assert.Equal("left",savedSettings!.Settings.JoinModes[join.GUID]);
+                Assert.Equal(400d,savedSettings.Settings.Positions[join.GUID].Width);
+                Assert.Equal(1,savedSettings.RelatedSummary![join.GUID].Limit);
+
+                async Task<JsonDocument> ReadJoined()
+                {
+                    using var response=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=25});
+                    response.EnsureSuccessStatusCode();
+                    return JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                }
+                using(var joined=await ReadJoined())
+                {
+                    var records=joined.RootElement.GetProperty("data").EnumerateArray().ToArray();
+                    Assert.Equal(2,records.Length);
+                    var byId=records.ToDictionary(r=>r.GetProperty(OutputColumnDocument.Alias(joinedRoot.GUID)).GetInt32());
+                    Assert.Equal("10",byId[11].GetProperty(OutputColumnDocument.Alias(joinedRank.GUID)).GetString());
+                    Assert.Equal(JsonValueKind.Null,byId[12].GetProperty(OutputColumnDocument.Alias(joinedRank.GUID)).ValueKind);
+                }
+                var idColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRoot.GUID,"raw","شناسه",null);
+                var rankColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRank.GUID,"raw","رتبه عددی",null,
+                    Transformations:new(){new("toInteger",new())});
+                var caseColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRoot.GUID,"raw","وضعیت نتیجه",
+                    new FieldCase(new[]{new CaseBranch("eq","11","دارای نتیجه")},"بدون نتیجه"));
+                var outputCommand=new SaveDesignerOutputCommand(joinedReport.GUID,graph.Revision,new(){idColumn,rankColumn,caseColumn});
+                using var outputSaved=await http.PutAsJsonAsync(designerUrl,outputCommand);
+                outputSaved.EnsureSuccessStatusCode();
+                using var staleOutput=await http.PutAsJsonAsync(designerUrl,outputCommand);
+                Assert.Equal(HttpStatusCode.BadRequest,staleOutput.StatusCode);
+                var savedOutput=await http.GetFromJsonAsync<DesignerOutput>($"{designerUrl}/{joinedReport.GUID}");
+                Assert.Equal(new[]{idColumn.Guid,rankColumn.Guid,caseColumn.Guid},savedOutput!.Columns.Select(x=>x.Guid));
+                using(var joined=await ReadJoined())
+                {
+                    var records=joined.RootElement.GetProperty("data").EnumerateArray().ToDictionary(r=>r.GetProperty(OutputColumnDocument.Alias(idColumn.Guid)).GetInt32());
+                    Assert.Equal(10,records[11].GetProperty(OutputColumnDocument.Alias(rankColumn.Guid)).GetInt32());
+                    Assert.Equal("دارای نتیجه",records[11].GetProperty(OutputColumnDocument.Alias(caseColumn.Guid)).GetString());
+                    Assert.Equal("بدون نتیجه",records[12].GetProperty(OutputColumnDocument.Alias(caseColumn.Guid)).GetString());
+                }
+                var countColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRank.GUID,"formula","تعداد نتایج معتبر",null,
+                    Formula:new ReportFormula("countWhere",null,new(){new(joinedRank.GUID,"gt",new(){"5"},new(){new("toInteger",new())})}));
+                using var countSaved=await http.PutAsJsonAsync(designerUrl,new SaveDesignerOutputCommand(joinedReport.GUID,savedOutput.Revision,new(){countColumn}));
+                countSaved.EnsureSuccessStatusCode();
+                using(var joined=await ReadJoined())
+                    Assert.Equal(1m,Assert.Single(joined.RootElement.GetProperty("data").EnumerateArray()).GetProperty(OutputColumnDocument.Alias(countColumn.Guid)).GetDecimal());
+                using var originalAgain=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters});
+                originalAgain.EnsureSuccessStatusCode();
+                using(var originalBody=JsonDocument.Parse(await originalAgain.Content.ReadAsStringAsync()))
+                    Assert.Equal(11,Assert.Single(originalBody.RootElement.GetProperty("data").EnumerateArray()).GetProperty(alias).GetInt32());
 
                 var forged=new[]{new RuntimeValue(filterId,new(){"99"})};
                 using var invalid=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters=forged});
