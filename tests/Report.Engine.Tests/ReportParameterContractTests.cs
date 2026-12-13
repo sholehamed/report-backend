@@ -1,5 +1,6 @@
 using System.Data;
 using Application.Common.Exceptions;
+using Application.Common.Interfaces;
 using Application.Core.Report_core.Queries;
 using Xunit;
 
@@ -172,11 +173,11 @@ public class ReportParameterContractTests
     [Fact]
     public void ScalarParserPreservesSqlTypesAndNull()
     {
-        Assert.Equal((0L,DbType.Int64),ReportParameterScalar.Parse("integer",true,"0"));
-        Assert.Equal((12.34m,DbType.Decimal),ReportParameterScalar.Parse("decimal",true,"12.34"));
-        Assert.Equal((false,DbType.Boolean),ReportParameterScalar.Parse("boolean",true,"0"));
-        Assert.Equal(("",DbType.String),ReportParameterScalar.Parse("text",true,""));
-        Assert.Equal((null,DbType.String),ReportParameterScalar.Parse("text",false,null));
+        Assert.Equal(((object?)0L,DbType.Int64),ReportParameterScalar.Parse("integer",true,"0"));
+        Assert.Equal(((object?)12.34m,DbType.Decimal),ReportParameterScalar.Parse("decimal",true,"12.34"));
+        Assert.Equal(((object?)false,DbType.Boolean),ReportParameterScalar.Parse("boolean",true,"0"));
+        Assert.Equal(((object?)"",DbType.String),ReportParameterScalar.Parse("text",true,""));
+        Assert.Equal(((object?)null,DbType.String),ReportParameterScalar.Parse("text",false,null));
         Assert.Throws<ServiceExeption>(()=>ReportParameterScalar.Parse("text",true,null));
     }
 }
