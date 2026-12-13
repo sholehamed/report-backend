@@ -1,0 +1,91 @@
+using System.Text.Json;
+using Application.Common.Exceptions;
+using Microsoft.Extensions.Configuration;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record QueryReportDesignDto(Guid Guid,string Name,Guid QueryGuid,Guid RevisionGuid,
+    IReadOnlyList<CustomQueryVerifiedColumn> Columns,IReadOnlyList<int> SelectedOrdinals)
+{
+    public string SourceKind=>"query";
+    public bool RuntimeAvailable=>false;
+}
+public sealed record QueryReportDesignPreview(QueryReportDesignDto Design,IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore)
+{
+    public int PreviewLimit=>100;
+}
+
+// Deliberately separate from the legacy physical-report compiler.
+public sealed class QueryReportDesignService(IApplicationDbContext db,CustomQueryMetadataService metadata,IConfiguration configuration)
+{
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    private static ServiceExeption Denied()=>new("طرح گزارش کوئری در دسترس نیست یا ساختار آن تغییر کرده است.");
+    private void RequireEnabled()
+    {
+        if(!configuration.GetValue<bool>("Report:EnableQueryReportDesigns"))throw Denied();
+    }
+
+    private static bool ValidSelection(IReadOnlyList<int>? selected,IReadOnlyList<CustomQueryVerifiedColumn> columns)
+        =>selected!=null&&selected.Count is >=1 and <=64&&selected.Distinct().Count()==selected.Count&&
+            selected.All(n=>columns.Any(c=>c.Ordinal==n));
+    private static (CustomQueryVerifiedColumn[] Columns,int[] Selected) Decode(QueryReportDesign entity)
+    {
+        try
+        {
+            var columns=JsonSerializer.Deserialize<CustomQueryVerifiedColumn[]>(entity.SchemaJson,Json);
+            var selected=JsonSerializer.Deserialize<int[]>(entity.SelectedOrdinalsJson,Json);
+            if(columns==null||columns.Length is <1 or >64||
+                columns.Where((c,i)=>c==null||c.Ordinal!=i+1).Any()||!ValidSelection(selected,columns))throw Denied();
+            return (columns,selected!);
+        }
+        catch(JsonException){throw Denied();}
+    }
+    private static QueryReportDesignDto Describe(QueryReportDesign entity,Guid queryGuid,CustomQueryVerifiedColumn[] columns,int[] selected)
+        =>new(entity.GUID,entity.Name,queryGuid,entity.RevisionGuid,columns,selected);
+
+    public async Task<QueryReportDesignDto> Create(string name,Guid queryGuid,Guid revisionGuid,
+        IReadOnlyList<int> selectedOrdinals,IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        RequireEnabled();
+        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>256||selectedOrdinals==null||
+            selectedOrdinals.Count is <1 or >64||values==null)throw Denied();
+        var verified=await metadata.Verify(queryGuid,revisionGuid,values,ct);
+        var columns=verified.Columns.ToArray();var selected=selectedOrdinals.ToArray();
+        if(columns.Length>64||!ValidSelection(selected,columns))throw Denied();
+        var entity=new QueryReportDesign{Name=name.Trim(),RevisionGuid=verified.RevisionGuid,
+            SchemaJson=JsonSerializer.Serialize(columns,Json),SelectedOrdinalsJson=JsonSerializer.Serialize(selected,Json),Created=DateTime.UtcNow};
+        db.QueryReportDesign.Add(entity);
+        try{await db.SaveChangesAsync(ct);}
+        catch(DbUpdateException){throw Denied();}
+        return Describe(entity,verified.QueryGuid,columns,selected);
+    }
+
+    private async Task<(QueryReportDesign Entity,Guid QueryGuid,CustomQueryVerifiedColumn[] Columns,int[] Selected)> Resolve(Guid id,CancellationToken ct)
+    {
+        RequireEnabled();
+        if(id==Guid.Empty)throw Denied();
+        var entity=await db.QueryReportDesign.AsNoTracking().Include(x=>x.Revision).SingleOrDefaultAsync(x=>x.GUID==id,ct);
+        if(entity==null||entity.Revision==null)throw Denied();
+        var (columns,selected)=Decode(entity);
+        return (entity,entity.Revision.QueryGuid,columns,selected);
+    }
+    private static void RequireSchema(IReadOnlyList<CustomQueryVerifiedColumn> saved,IReadOnlyList<CustomQueryVerifiedColumn> current)
+    {
+        if(!saved.SequenceEqual(current))throw Denied();
+    }
+    public async Task<QueryReportDesignDto> Read(Guid id,IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        var r=await Resolve(id,ct);
+        var verified=await metadata.Verify(r.QueryGuid,r.Entity.RevisionGuid,values,ct);
+        RequireSchema(r.Columns,verified.Columns);
+        return Describe(r.Entity,r.QueryGuid,r.Columns,r.Selected);
+    }
+    public async Task<QueryReportDesignPreview> Preview(Guid id,IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        var r=await Resolve(id,ct);
+        var verified=await metadata.Preview(r.QueryGuid,r.Entity.RevisionGuid,values,ct);
+        RequireSchema(r.Columns,verified.Columns);
+        var rows=verified.Rows.Select(row=>(IReadOnlyList<string?>)r.Selected.Select(n=>row[n-1]).ToArray()).ToArray();
+        return new(Describe(r.Entity,r.QueryGuid,r.Columns,r.Selected),rows,verified.HasMore);
+    }
+}
