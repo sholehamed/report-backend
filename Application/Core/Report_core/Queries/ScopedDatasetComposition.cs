@@ -84,7 +84,7 @@ public static class ScopedDatasetComposition
         return Integer(left)&&Integer(right)||left==right&&left is 36 or 104 or 40;
     }
 
-    private static ScopedQueryPlan CompileInput(ScopedDatasetInput input,Guid organization,int slot)
+    public static ScopedQueryPlan CompileInput(ScopedDatasetInput input,Guid organization,int slot)
     {
         if(input.Physical==null||input.Allowed==null||input.Physical.ObjectType!="Table")throw Denied();
         if(input is ScopedQueryDataset query)
