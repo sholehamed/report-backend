@@ -698,8 +698,51 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","900")));
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1));
             Assert.Equal("1",(await profiles.SavedOptions(cascadeProfile.Guid,regionParameter.Id,1)).Options[0].Value);
+
+            // Partial option context must not require the unrelated required child or execute the report.
+            ReportParameterInput[] ParentInputs(string area,string? region=null)
+            {
+                var inputs=new List<ReportParameterInput>{new(areaParameter.Id,new("value",new[]{area}))};
+                if(region!=null)inputs.Add(new(regionParameter.Id,new("value",new[]{region})));
+                return inputs.ToArray();
+            }
+            var emptyContext=Array.Empty<ReportParameterInput>();
+            var areaPage=await profiles.DependentOptions("query",cascadeDesign.Guid,cascadeDocument,areaParameter.Id,emptyContext,1);
+            Assert.Equal(new[]{"2","5"},areaPage.Options.Select(o=>o.Value));
+            var missingArea=await profiles.DependentOptions("query",cascadeDesign.Guid,cascadeDocument,childParameter.Id,emptyContext,1);
+            Assert.Empty(missingArea.Options);Assert.False(missingArea.HasMore);
+            var childPage=await profiles.DependentOptions("query",cascadeDesign.Guid,cascadeDocument,childParameter.Id,ParentInputs("5"),1,search:"نهایی");
+            Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(childPage.Options));
+            Assert.Equal("100",Assert.Single((await profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("6","2"))).Options).Value);
+            Assert.Empty((await profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:emptyContext)).Options);
+            Assert.Empty((await profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,search:"Alpha",inputs:ParentInputs("5"))).Options);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("5","2")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("900")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("5").Concat(ParentInputs("5")).ToArray()));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:new[]{
+                new ReportParameterInput(areaParameter.Id,new("null",Array.Empty<string>()))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:new[]{
+                new ReportParameterInput(Guid.NewGuid(),new("value",new[]{"5"}))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,regionParameter.Id,1,inputs:ParentInputs("5")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.DependentOptions("query",cascadeDesign.Guid,
+                new(1,new[]{childParameter,areaParameter,regionParameter with{Bindings=new[]{regionParameter.Bindings[0] with{RevisionGuid=Guid.NewGuid()}}}}),
+                childParameter.Id,ParentInputs("5"),1));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.DependentOptions("query",cascadeDesign.Guid,
+                new(1,new[]{childParameter,areaParameter,regionParameter with{Default=null,Dependencies=new[]{new ReportParameterDependency(childParameter.Id,parentField.GUID)}}}),
+                childParameter.Id,ParentInputs("5"),1));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.DependentOptions("query",cascadeDesign.Guid,
+                new(1,new[]{childParameter with{Dependencies=new[]{new ReportParameterDependency(areaParameter.Id,projectId.GUID)}},areaParameter,regionParameter}),
+                childParameter.Id,ParentInputs("5"),1));
+            // Even though the selected child is valid, an ancestor whose lookup loses access must block the page.
+            lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("5")));
+            lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();
+
             parentGrant.IsDelete=true;await db.SaveChangesAsync();
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:ParentInputs("5")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(cascadeProfile.Guid,childParameter.Id,1,inputs:emptyContext));
             await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.VerifyValues(catalog.GUID,labelledSource,Array.Empty<string>(),conditions:ChildConditions(null,"1")));
             parentGrant.IsDelete=false;await db.SaveChangesAsync();
             await lookup.VerifyValues(catalog.GUID,labelledSource,Array.Empty<string>(),conditions:ChildConditions(null,"1"));
@@ -914,6 +957,27 @@ public class CustomQueryMetadataTests
                     response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
                     return (await response.Content.ReadFromJsonAsync<T>())!;
                 }
+                config["Report:EnableParameterCascades"]="true";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseParameterCascades);
+                var draftOptionRequest=new ParameterProfileDependentOptionsQuery("query",cascadeDesign.Guid,cascadeDocument,childParameter.Id,ParentInputs("5"),1,"نهایی");
+                var beforeOptionCount=await db.ReportParameterProfile.CountAsync();
+                var draftOptions=await ProfilePost<ReportParameterLookupPage>("/DependentOptions",draftOptionRequest);
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(draftOptions.Options));
+                Assert.Equal(beforeOptionCount,await db.ReportParameterProfile.CountAsync());
+                var savedDependentRequest=new ParameterProfileSavedOptionsQuery(cascadeProfile.Guid,childParameter.Id,1,Inputs:ParentInputs("6","2"));
+                var savedDependentOptions=await ProfilePost<ReportParameterLookupPage>("/SavedOptions",savedDependentRequest);
+                Assert.Equal("100",Assert.Single(savedDependentOptions.Options).Value);
+                Assert.Empty((await ProfilePost<ReportParameterLookupPage>("/DependentOptions",draftOptionRequest with{Inputs=emptyContext})).Options);
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/DependentOptions",draftOptionRequest with{Inputs=ParentInputs("5","2")}))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",savedDependentRequest with{Inputs=null}))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                config["Report:EnableParameterCascades"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseParameterCascades);
+                using(var disabled=await http.PostAsJsonAsync(profileRoot+"/DependentOptions",draftOptionRequest))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                using(var disabled=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",savedDependentRequest))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
                 config["Report:EnableParameterCascades"]="true";
                 var cascadeSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105")));
                 Assert.Equal("105",Assert.Single(Assert.Single(cascadeSample.Rows)));

@@ -13,7 +13,10 @@ public sealed record ParameterProfileOpenQuery(Guid ProfileGuid):IRequest<Report
 public sealed record ParameterProfilePreviewQuery(Guid ProfileGuid,IReadOnlyList<ReportParameterInput>? Inputs):IRequest<ReportParameterProfilePreview>,ISensitiveRequest;
 
 public sealed record ParameterProfileOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterTableSource Source,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
-public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid ParameterId,int Page=1,string? Search=null,IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+
+public sealed record ParameterProfileDependentOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterDocument Document,Guid ParameterId,
+    IReadOnlyList<ReportParameterInput>? Inputs,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 
 public sealed class ReportParameterProfileHandler(ReportParameterProfileService profiles,IConfiguration configuration):
     IRequestHandler<ParameterProfileTargetsQuery,ReportParameterTargetCatalog>,
@@ -23,7 +26,8 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     IRequestHandler<ParameterProfileOpenQuery,ReportParameterProfileDto>,
     IRequestHandler<ParameterProfilePreviewQuery,ReportParameterProfilePreview>,
     IRequestHandler<ParameterProfileOptionsQuery,ReportParameterLookupPage>,
-    IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>
+    IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<ParameterProfileDependentOptionsQuery,ReportParameterLookupPage>
 {
     public static bool Enabled(IConfiguration configuration)
         =>configuration.GetValue<bool>("Report:EnableReportParameterProfiles")&&
@@ -33,6 +37,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
 
     public static bool TableOptionsEnabled(IConfiguration configuration)
         =>Enabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterTableLookups");
+
+    public static bool CascadesEnabled(IConfiguration configuration)
+        =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterCascades");
 
     private void RequireEnabled()
     {
@@ -65,7 +72,11 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     }
     public Task<ReportParameterLookupPage> Handle(ParameterProfileSavedOptionsQuery request,CancellationToken ct)
     {
-        RequireEnabled();return profiles.SavedOptions(request.ProfileGuid,request.ParameterId,request.Page,ct,request.Search);
+        RequireEnabled();return profiles.SavedOptions(request.ProfileGuid,request.ParameterId,request.Page,ct,request.Search,request.Inputs);
+    }
+    public Task<ReportParameterLookupPage> Handle(ParameterProfileDependentOptionsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.DependentOptions(request.DesignKind,request.DesignGuid,request.Document,request.ParameterId,request.Inputs,request.Page,ct,request.Search);
     }
     public Task<ReportParameterProfilePreview> Handle(ParameterProfilePreviewQuery request,CancellationToken ct)
     {
