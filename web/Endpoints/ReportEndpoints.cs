@@ -71,7 +71,7 @@ public class Report : EndpointGroupBase
         context.Response.Headers.CacheControl="no-store";
         try{return Results.Ok(await work());}
         catch(OperationCanceledException) when(context.RequestAborted.IsCancellationRequested){throw;}
-        catch(Application.Common.Exceptions.ServiceExeption ex){return Results.BadRequest(new{message=ex.Message});}
+        catch(Application.Common.Exceptions.ServiceExeption ex){return Results.BadRequest(new{message=((Exception)ex).Message});}
         catch(Exception){return Results.Json(new{message="عملیات پیش‌نویس کوئری ناموفق بود."},statusCode:500);}
     }
 
