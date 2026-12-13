@@ -17,7 +17,9 @@ public class ReportParameterLookupTypesTests
     [InlineData("identifier",231,false)]
     [InlineData("text",231,false)]
     [InlineData("decimal",106,false)]
-    [InlineData("boolean",104,false)]
+    [InlineData("boolean",104,true)]
+    [InlineData("boolean",56,false)]
+    [InlineData("boolean",231,false)]
     public void LookupTypesRequireExactSupportedSqlFamilies(string type,int sqlType,bool compatible)
         =>Assert.Equal(compatible,ReportParameterLookupTypes.Compatible(type,sqlType));
 
@@ -50,6 +52,7 @@ public class ReportParameterLookupTypesTests
         Assert.True(ReportParameterLookupTypes.Supported("integer"));
         Assert.True(ReportParameterLookupTypes.Supported("identifier"));
         Assert.True(ReportParameterLookupTypes.Supported("date"));
+        Assert.True(ReportParameterLookupTypes.Supported("boolean"));
         Assert.False(ReportParameterLookupTypes.Supported("text"));
         Assert.False(ReportParameterLookupTypes.Supported(null));
     }
