@@ -15,6 +15,12 @@ public interface IReportParameterQueryLookupVerifier
 
 // Trusted parent values only. A later profile layer will resolve semantic graph edges.
 public sealed record QueryLookupInput(string Name,string Type,string? Value);
+public sealed record QueryLookupInputDeclaration(string Name,string Label,string Type,bool Required);
+public sealed record QueryLookupInputCatalog(Guid QueryGuid,Guid RevisionGuid,IReadOnlyList<QueryLookupInputDeclaration> Inputs)
+{
+    public bool MetadataVerified=>false;
+    public bool ExecutionAllowed=>false;
+}
 
 public static class ReportParameterQueryInputBinding
 {
@@ -92,6 +98,21 @@ public sealed class ReportParameterQueryLookup(CustomQueryMetadataService metada
         if(!ReportParameterQueryLookupShape.Valid(source))throw Denied();
         var (r,values)=await ResolveBoundRevision(catalogGuid,source.QueryGuid,source.RevisionGuid,inputs,ct);
         return new(r.Snapshot.Draft,r.Registered,r.Allowed,r.Catalog,r.Organization,source,values);
+    }
+
+    public async Task<QueryLookupInputCatalog> Inputs(Guid catalogGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+    {
+        if(!ReportParameterQueryInputBinding.Enabled(configuration))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var revision=await ResolveRevision(catalogGuid,queryGuid,revisionGuid,budget.Token,bound:true);
+            var inputs=revision.Snapshot.Draft.Parameters.Where(p=>p.Source=="user").ToArray();
+            if(inputs.Length>8)throw Denied();
+            return new(queryGuid,revisionGuid,inputs.Select(p=>new QueryLookupInputDeclaration(p.Name,p.Label,p.Type,p.Required)).ToArray());
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
     public async Task<CustomQueryVerifiedMetadata> BoundColumns(Guid catalogGuid,Guid queryGuid,Guid revisionGuid,
