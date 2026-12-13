@@ -36,8 +36,8 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
 {
     private static ServiceExeption Denied()=>new("تأیید متادیتای کوئری در دسترس نیست.");
 
-    private sealed record Resolved(CustomQueryDraftSnapshot Snapshot,string Catalog,Table Registered,IReadOnlyCollection<Field> Allowed,Guid Organization);
-    private async Task<Resolved> Resolve(Guid queryGuid,Guid revisionGuid,
+    internal sealed record Resolved(CustomQueryDraftSnapshot Snapshot,string Catalog,Table Registered,IReadOnlyCollection<Field> Allowed,Guid Organization);
+    internal async Task<Resolved> Resolve(Guid queryGuid,Guid revisionGuid,
         IReadOnlyDictionary<string,string?> values,CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||

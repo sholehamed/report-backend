@@ -629,6 +629,100 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(labelledProfile.Guid,null));
             await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET LabelValue=N'پروژه نهایی' WHERE NumberValue=105 AND OrgLocationGUID=@org",new{org});
 
+            // Query-backed options must not be derived from the bounded query preview.
+            var optionDraft=new CustomQueryDraft(1,catalog.GUID,"گزینه‌های کوئری",
+                "SELECT NumberValue AS [value], LabelValue AS [display], IdentifierValue AS [identifier], DateValue AS [day] FROM dbo.LabLookupOptions",
+                Array.Empty<CustomQueryParameter>());
+            var optionQuery=await store.Create(optionDraft);
+            var queryLookup=new ReportParameterQueryLookup(service,config,new CustomQueryMetadataVerifier(config));
+            var queryNumber=new ReportParameterQuerySource(optionQuery.QueryGuid,optionQuery.RevisionGuid,1,"integer");
+            var queryLabelled=queryNumber with{DisplayOrdinal=2};
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
+            config["Report:EnableParameterQueryLookups"]="true";
+            var queryFirst=await queryLookup.Options(catalog.GUID,queryNumber);
+            var querySecond=await queryLookup.Options(catalog.GUID,queryNumber,2);
+            var queryThird=await queryLookup.Options(catalog.GUID,queryNumber,3);
+            Assert.True(queryFirst.HasMore);Assert.True(querySecond.HasMore);Assert.False(queryThird.HasMore);
+            Assert.Equal(Enumerable.Range(1,105).Select(n=>n.ToString(System.Globalization.CultureInfo.InvariantCulture)),
+                queryFirst.Options.Concat(querySecond.Options).Concat(queryThird.Options).Select(o=>o.Value));
+            Assert.Equal((await lookup.Options(catalog.GUID,labelledSource)).Options.ToArray(),
+                (await queryLookup.Options(catalog.GUID,queryLabelled)).Options.ToArray());
+            Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),
+                Assert.Single((await queryLookup.Options(catalog.GUID,queryLabelled,search:"%")).Options));
+            Assert.Empty((await queryLookup.Options(catalog.GUID,queryLabelled,search:"محرمانه")).Options);
+            Assert.Empty((await queryLookup.Options(catalog.GUID,queryLabelled,search:"Zulu")).Options);
+            await queryLookup.VerifyValues(catalog.GUID,queryLabelled,new[]{"1","105"});
+            await queryLookup.VerifyValues(catalog.GUID,queryLabelled,Array.Empty<string>());
+            foreach(var badValue in new[]{"3","4","900","901","1 OR 1=1"})
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,queryLabelled,new[]{badValue}));
+            var queryIdentifier=queryNumber with{ValueOrdinal=3,Type="identifier"};
+            Assert.Equal(2,(await queryLookup.Options(catalog.GUID,queryIdentifier)).Options.Count);
+            await queryLookup.VerifyValues(catalog.GUID,queryIdentifier,new[]{secondIdentifier.ToString("D")});
+            var queryDate=queryNumber with{ValueOrdinal=4,Type="date"};
+            Assert.Equal(new[]{"2026-03-21","2026-03-22"},(await queryLookup.Options(catalog.GUID,queryDate)).Options.Select(o=>o.Value));
+            await queryLookup.VerifyValues(catalog.GUID,queryDate,new[]{"2026-03-22"});
+            foreach(var badSource in new[]{queryNumber with{ValueOrdinal=0},queryNumber with{ValueOrdinal=5},
+                queryNumber with{Type="date"},queryNumber with{DisplayOrdinal=1},queryNumber with{DisplayOrdinal=3},
+                queryNumber with{DisplayOrdinal=5},queryNumber with{RevisionGuid=Guid.NewGuid()},
+                queryNumber with{QueryGuid=Guid.NewGuid()},queryNumber with{Type="text"}})
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,badSource));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(Guid.NewGuid(),queryNumber));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber,0));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber,search:new string('x',129)));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,queryNumber,new[]{"1","2","3"}));
+
+            var nextOptionRevision=await store.Save(optionQuery.QueryGuid,optionQuery.RevisionGuid,optionDraft with{
+                Sql="SELECT LabelValue AS [display], NumberValue AS [value] FROM dbo.LabLookupOptions"});
+            Assert.Equal("105",Assert.Single((await queryLookup.Options(catalog.GUID,queryLabelled,search:"نهایی")).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryLabelled with{RevisionGuid=nextOptionRevision.RevisionGuid}));
+            var nextDescriptor=queryLabelled with{RevisionGuid=nextOptionRevision.RevisionGuid,ValueOrdinal=2,DisplayOrdinal=1};
+            Assert.Equal("105",Assert.Single((await queryLookup.Options(catalog.GUID,nextDescriptor,search:"نهایی")).Options).Value);
+            var aggregateOption=await store.Create(new(1,catalog.GUID,"تعداد گروه",
+                "SELECT COUNT(NumberValue) AS Total FROM dbo.LabLookupOptions GROUP BY NumberValue",Array.Empty<CustomQueryParameter>()));
+            var aggregateDescriptor=new ReportParameterQuerySource(aggregateOption.QueryGuid,aggregateOption.RevisionGuid,1,"integer");
+            Assert.Contains((await queryLookup.Options(catalog.GUID,aggregateDescriptor)).Options,o=>o.Value=="2");
+            var userOption=await store.Create(new(1,catalog.GUID,"دارای ورودی",
+                "SELECT NumberValue FROM dbo.LabLookupOptions WHERE NumberValue >= @min",
+                new[]{new CustomQueryParameter("@min","حداقل","integer",false,"user")}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
+                new ReportParameterQuerySource(userOption.QueryGuid,userOption.RevisionGuid,1,"integer")));
+
+            var longOption=await store.Create(new(1,catalog.GUID,"عنوان نامحدود",
+                "SELECT NumberValue, LongLabel FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
+                new ReportParameterQuerySource(longOption.QueryGuid,longOption.RevisionGuid,1,"integer",2)));
+
+            var orgOptionField=new Field{TableGUID=lookupTable.GUID,EnName="OrgLocationGUID",Name="سازمان",FieldType="identifier",CreatedByIP="",LastModifiedByIP=""};
+            var orgOptionGrant=new Permission{FieldGuid=orgOptionField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+            db.Add(orgOptionField);db.Add(orgOptionGrant);await db.SaveChangesAsync();
+            var systemOption=await store.Create(new(1,catalog.GUID,"ورودی سیستمی",
+                "SELECT NumberValue FROM dbo.LabLookupOptions WHERE OrgLocationGUID = @CurrentOrgLocationGUID",
+                new[]{new CustomQueryParameter("@CurrentOrgLocationGUID","سازمان","identifier",true,"system")}));
+            var systemDescriptor=new ReportParameterQuerySource(systemOption.QueryGuid,systemOption.RevisionGuid,1,"integer");
+            Assert.Equal("105",Assert.Single((await queryLookup.Options(catalog.GUID,systemDescriptor,search:"105")).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,systemDescriptor,new[]{"900"}));
+            orgOptionGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,systemDescriptor));
+
+            accessor.HttpContext!.Request.Headers["UserRole"]="102";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
+            accessor.HttpContext.Request.Headers["UserRole"]="101";
+            config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            labelGrant.IsDelete=true;await db.SaveChangesAsync();
+            // The complete pinned projection, including its nonselected columns, must be authorized.
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryNumber));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,queryLabelled,Array.Empty<string>()));
+            labelGrant.IsDelete=false;await db.SaveChangesAsync();
+            await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabLookupOptions FROM "+principal);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,queryLabelled,new[]{"105"}));
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupOptions TO "+principal);
+            config["Report:EnableParameterQueryLookups"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryLabelled));
+            Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,labelledSource,search:"نهایی")).Options).Value);
+
+
             // Cascading options are scoped by typed parent values before label grouping.
             await source.ExecuteAsync("""
                 ALTER TABLE dbo.LabLookupOptions ADD ParentValue int NULL, RegionValue int NULL;
