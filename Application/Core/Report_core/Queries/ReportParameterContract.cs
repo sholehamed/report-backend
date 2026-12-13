@@ -159,7 +159,7 @@ public static class ReportParameterContract
         var lookups=new List<ParameterLookupRequirement>();
         _=BindCore(new(1,selected),subset,supplied,organization,lookups,allowMissingForOptions:true);
         // Topological order guarantees the requested child is the final lookup.
-        if(lookups.Count==0||lookups[^1].Source!=child.TableSource||lookups[^1].Values.Count!=0)throw Denied();
+        if(lookups.Count==0||lookups[^1].Source!=child.TableSource||lookups[^1].QuerySource!=child.QuerySource||lookups[^1].Values.Count!=0)throw Denied();
         return lookups;
     }
 

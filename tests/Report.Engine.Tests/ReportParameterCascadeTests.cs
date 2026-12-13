@@ -89,8 +89,7 @@ public class ReportParameterCascadeTests
         var document=new ReportParameterDocument(1,new[]{child,intermediate,root,unrelated});
         Assert.Equal(new[]{root.Id,intermediate.Id,child.Id,unrelated.Id},ReportParameterCascade.Order(document).Select(p=>p.Id));
         Assert.Equal(new[]{root.Id,intermediate.Id,child.Id},ReportParameterCascade.OptionContext(document,child.Id).Select(p=>p.Id));
-        // Bound query child option authoring is intentionally not exposed yet.
-        Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.OptionContext(document,intermediate.Id));
+        Assert.Equal(new[]{root.Id,intermediate.Id},ReportParameterCascade.OptionContext(document,intermediate.Id).Select(p=>p.Id));
     }
 
     [Fact]

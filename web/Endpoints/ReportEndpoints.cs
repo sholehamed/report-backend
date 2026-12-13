@@ -56,6 +56,8 @@ public class Report : EndpointGroupBase
             .MapPost(ParameterProfileDependentOptions,"Designer/ParameterProfiles/DependentOptions")
             .MapPost(ParameterProfileQueryOptions,"Designer/ParameterProfiles/QueryOptions")
             .MapPost(ParameterProfileQuerySourceColumns,"Designer/ParameterProfiles/QuerySourceColumns")
+            .MapPost(ParameterProfileQuerySourceInputs,"Designer/ParameterProfiles/QuerySourceInputs")
+            .MapPost(ParameterProfileBoundQuerySourceColumns,"Designer/ParameterProfiles/BoundQuerySourceColumns")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -152,6 +154,10 @@ public class Report : EndpointGroupBase
     public Task<IResult> ParameterProfileQueryOptions(ISender sender,HttpContext context,ParameterProfileQueryOptionsQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ParameterProfileQuerySourceColumns(ISender sender,HttpContext context,ParameterProfileQuerySourceColumnsQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfileQuerySourceInputs(ISender sender,HttpContext context,ParameterProfileQuerySourceInputsQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfileBoundQuerySourceColumns(ISender sender,HttpContext context,ParameterProfileBoundQuerySourceColumnsQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ParameterProfilePreview(ISender sender,HttpContext context,ParameterProfilePreviewQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
