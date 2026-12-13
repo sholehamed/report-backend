@@ -1764,6 +1764,47 @@ public class CustomQueryMetadataTests
                 config["Report:EnableParameterViewLookups"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
                 await lookup.RequireValue(catalog.GUID,numberSource,"105");
+                // Real FK discovery uses trusted single-column constraints, never registered name guesses.
+                await source.ExecuteAsync("""
+                    CREATE TABLE dbo.LabFkParent(Id int NOT NULL PRIMARY KEY, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
+                    CREATE TABLE dbo.LabFkChild(Id int NOT NULL PRIMARY KEY, ParentId int NULL, OtherId int NULL,
+                        OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL,
+                        CONSTRAINT FK_LabFkChild_Parent FOREIGN KEY(ParentId) REFERENCES dbo.LabFkParent(Id));
+                    ALTER TABLE dbo.LabFkChild WITH NOCHECK ADD CONSTRAINT FK_LabFkChild_Untrusted FOREIGN KEY(OtherId) REFERENCES dbo.LabFkParent(Id);
+                    INSERT dbo.LabFkParent VALUES(1,@org,0),(2,@otherOrg,0),(3,@org,1);
+                    INSERT dbo.LabFkChild VALUES(1,1,NULL,@org,0);
+                    """,new{org,otherOrg});
+                await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabFkParent TO "+principal+"; GRANT SELECT ON OBJECT::dbo.LabFkChild TO "+principal);
+                var fkParentTable=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="پروژه‌های مرتبط",EnName="LabFkParent",Schema="dbo",KeyName="Id",CreatedByIP="",LastModifiedByIP=""};
+                var fkChildTable=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="ثبت پروژه",EnName="LabFkChild",Schema="dbo",KeyName="Id",CreatedByIP="",LastModifiedByIP=""};
+                var fkParentField=new Field{TableGUID=fkParentTable.GUID,EnName="Id",Name="شناسه پروژه",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+                var fkChildField=new Field{TableGUID=fkChildTable.GUID,EnName="ParentId",Name="پروژه",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+                var fkOtherField=new Field{TableGUID=fkChildTable.GUID,EnName="OtherId",Name="سایر",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+                var fkGrants=new[]{fkParentField,fkChildField,fkOtherField}.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                db.AddRange(fkParentTable,fkChildTable);db.AddRange(fkParentField,fkChildField,fkOtherField);db.AddRange(fkGrants);await db.SaveChangesAsync();
+                var fkOrigin=new ReportParameterTableSource(fkChildTable.GUID,fkChildField.GUID,"integer");
+                var fkDestination=new ReportParameterTableSource(fkParentTable.GUID,fkParentField.GUID,"integer");
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                config["Report:EnableParameterFkSuggestions"]="true";
+                var fkSuggestion=Assert.Single(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                Assert.Equal(new ReportParameterLookupSuggestion(fkDestination,"پروژه‌های مرتبط","شناسه پروژه"),fkSuggestion);
+                Assert.Equal("1",Assert.Single((await lookup.Options(catalog.GUID,fkSuggestion.Source)).Options).Value);
+                Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin with{FieldGuid=fkOtherField.GUID}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(Guid.NewGuid(),fkOrigin));
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                fkGrants[0].IsDelete=false;fkGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                fkGrants[1].IsDelete=false;fkParentTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
+                Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                fkParentTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
+                await source.ExecuteAsync("ALTER TABLE dbo.LabFkChild NOCHECK CONSTRAINT FK_LabFkChild_Parent;");
+                Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                await source.ExecuteAsync("ALTER TABLE dbo.LabFkChild WITH CHECK CHECK CONSTRAINT FK_LabFkChild_Parent;");
+                Assert.Equal(fkDestination,Assert.Single(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin)).Source);
+                config["Report:EnableParameterFkSuggestions"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                await lookup.RequireValue(catalog.GUID,fkDestination,"1");
                 await app.StopAsync();
             }
         }
