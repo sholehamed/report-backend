@@ -256,6 +256,61 @@ public class CustomQueryMetadataTests
             var inner=await composition.Preview(join with{JoinKind="inner"});
             Assert.Equal("One",Assert.Single(inner.Rows)[0]);
 
+            // Persist only the semantic definition and verified schema; values are supplied at runtime.
+            var composedDesigns=new ComposedReportDesignService(db,composition,store,policy,external,config);
+            static CompositionSourceDefinition DefinitionOf(CompositionSourceRef s)
+                =>new(s.InstanceGuid,s.Kind,s.TableGuid,s.QueryGuid,s.RevisionGuid,s.FieldGuids);
+            var definition=new CompositionDefinition(1,DefinitionOf(a),DefinitionOf(b),join.JoinKind,join.Keys,join.Projection);
+            var runtime=new CompositionRuntimeValues(a.Values,b.Values);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Create("طرح ترکیبی",definition,runtime));
+            config["Report:EnableComposedReportDesigns"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Create("طرح نامعتبر",definition with{ContractVersion=2},runtime));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Create("طرح نامعتبر",definition with{Projection=new[]{new DatasetColumnRef(aId,99)}},runtime));
+            var savedComposition=await composedDesigns.Create("طرح ترکیبی",definition,runtime);
+            Assert.Equal("composition",savedComposition.SourceKind);Assert.False(savedComposition.RuntimeAvailable);
+            Assert.Equal(first.RevisionGuid,savedComposition.Definition.Right.RevisionGuid);
+            Assert.Equal(join.Projection.ToArray(),savedComposition.Definition.Projection.ToArray());
+            Assert.Equal(combined.Columns.ToArray(),savedComposition.Columns.ToArray());
+            var storedComposition=await db.ComposedReportDesign.AsNoTracking().SingleAsync(d=>d.GUID==savedComposition.Guid);
+            Assert.Equal(projects.GUID,storedComposition.LeftTableGuid);
+            Assert.Equal(first.RevisionGuid,storedComposition.RightRevisionGuid);
+            Assert.Null(storedComposition.LeftRevisionGuid);Assert.Null(storedComposition.RightTableGuid);
+            Assert.DoesNotContain("\"values\"",storedComposition.DefinitionJson,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("\"sql\"",storedComposition.DefinitionJson,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("12.34",storedComposition.SchemaJson);
+            Assert.DoesNotContain("\"rows\"",storedComposition.SchemaJson,StringComparison.OrdinalIgnoreCase);
+            await using(var fresh=new ApplicationDbContext(options,new AuthService(accessor)))
+            {
+                var freshPolicy=new ReportFieldPolicy(fresh,external);
+                var freshStore=new CustomQueryDraftStore(fresh,freshPolicy,external,config);
+                var freshComposition=new CustomQueryCompositionService(fresh,freshStore,freshPolicy,external,config,new CustomQueryMetadataVerifier(config));
+                var freshDesigns=new ComposedReportDesignService(fresh,freshComposition,freshStore,freshPolicy,external,config);
+                var loaded=await freshDesigns.Read(savedComposition.Guid,runtime);
+                Assert.Equal(first.RevisionGuid,loaded.Definition.Right.RevisionGuid);
+                Assert.Equal("امتیاز",loaded.Columns[2].Label);
+                var restored=await freshDesigns.Preview(savedComposition.Guid,runtime);
+                Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(restored.Rows.Where(r=>r[0]=="One")));
+                Assert.Equal(new string?[]{"Two",null,null},Assert.Single(restored.Rows.Where(r=>r[0]=="Two")));
+            }
+            await source.ExecuteAsync("ALTER TABLE dbo.LabProjects ALTER COLUMN Title nvarchar(60) NOT NULL");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Read(savedComposition.Guid,runtime));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,runtime));
+            await source.ExecuteAsync("ALTER TABLE dbo.LabProjects ALTER COLUMN Title nvarchar(50) NOT NULL");
+            Assert.Equal(2,(await composedDesigns.Preview(savedComposition.Guid,runtime)).Rows.Count);
+            config["Report:EnableComposedReportDesigns"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Read(savedComposition.Guid,runtime));
+            config["Report:EnableComposedReportDesigns"]="true";
+            config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Read(savedComposition.Guid,runtime));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            var otherAuthor=DemoIdentityRoles.Roles.Single(r=>r.Code==102).Guid;
+            config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+            accessor.HttpContext!.Request.Headers["UserRole"]="102";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,runtime));
+            accessor.HttpContext.Request.Headers["UserRole"]="101";
+            config["Report:CustomQueryAuthorRoles:1"]=null;
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,new CompositionRuntimeValues(a.Values,new Dictionary<string,string?>())));
+
             // A second instance of the same query uses its own typed parameter values.
             var twoQueries=join with{
                 Left=b with{InstanceGuid=aId},
@@ -264,6 +319,18 @@ public class CustomQueryMetadataTests
             var independent=await composition.Preview(twoQueries);
             Assert.Equal(100,independent.Rows.Count);Assert.True(independent.HasMore);
             Assert.All(independent.Rows,r=>Assert.Equal(new string?[]{"12.34",null},r));
+            var twoDefinition=new CompositionDefinition(1,DefinitionOf(twoQueries.Left),DefinitionOf(twoQueries.Right),
+                twoQueries.JoinKind,twoQueries.Keys,twoQueries.Projection);
+            var twoRuntime=new CompositionRuntimeValues(twoQueries.Left.Values,twoQueries.Right.Values);
+            var savedTwo=await composedDesigns.Create("دو کوئری",twoDefinition,twoRuntime);
+            var restoredTwo=await composedDesigns.Preview(savedTwo.Guid,twoRuntime);
+            Assert.True(restoredTwo.HasMore);Assert.Equal(100,restoredTwo.Rows.Count);
+            Assert.All(restoredTwo.Rows,r=>Assert.Equal(new string?[]{"12.34",null},r));
+            var differentValues=await composedDesigns.Preview(savedTwo.Guid,
+                twoRuntime with{Right=new Dictionary<string,string?>{{"@min","0.1"}}});
+            Assert.All(differentValues.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
+            Assert.Equal(2,await db.ComposedReportDesign.CountAsync());
+
             await source.ExecuteAsync("""
                 DECLARE @i int=3;
                 WHILE @i<=105
@@ -277,9 +344,11 @@ public class CustomQueryMetadataTests
 
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,runtime));
             await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabRows TO "+principal);
             projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Read(savedComposition.Guid,runtime));
             projectGrants[1].IsDelete=false;await db.SaveChangesAsync();
             grants[1].IsDelete=true;await db.SaveChangesAsync();
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
