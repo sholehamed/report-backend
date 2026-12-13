@@ -37,7 +37,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
     private static ServiceExeption Denied()=>new("تعریف پارامترهای گزارش در دسترس نیست یا با منابع طرح سازگار نیست.");
 
     private sealed record Scope(Guid Role,Guid Org);
-    private sealed record Parent(string Kind,Guid Id,Guid Left,Guid? Right,Guid CatalogGuid,IReadOnlyList<ReportParameterTarget> Targets);
+    private sealed record Parent(string Kind,Guid Id,Guid Left,Guid? Right,Guid CatalogGuid,IReadOnlyList<ReportParameterTarget> Targets,IReadOnlyDictionary<Guid,CustomQueryDraftSnapshot> Snapshots);
 
     private async Task<Scope> RequireScope()
     {
@@ -58,7 +58,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             var design=await db.QueryReportDesign.AsNoTracking().Include(x=>x.Revision).SingleOrDefaultAsync(x=>x.GUID==id,ct);
             if(design==null||design.Revision==null||design.RevisionGuid==Guid.Empty)throw Denied();
             var snapshot=await store.Read(design.Revision.QueryGuid,design.RevisionGuid,ct);
-            return new(kind,id,id,null,snapshot.Draft.CatalogGuid,ReportParameterContract.SqlTargets(id,snapshot.RevisionGuid,snapshot.Draft));
+            return new(kind,id,id,null,snapshot.Draft.CatalogGuid,ReportParameterContract.SqlTargets(id,snapshot.RevisionGuid,snapshot.Draft),new Dictionary<Guid,CustomQueryDraftSnapshot>{{id,snapshot}});
         }
         if(kind!="composition")throw Denied();
         var opened=await composedDesigns.Open(id,ct);
@@ -67,6 +67,7 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             definition.Left.InstanceGuid==Guid.Empty||definition.Right.InstanceGuid==Guid.Empty||
             definition.Left.InstanceGuid==definition.Right.InstanceGuid)throw Denied();
         var targets=new List<ReportParameterTarget>();
+        var snapshots=new Dictionary<Guid,CustomQueryDraftSnapshot>();
         Guid? catalogGuid=null;
         foreach(var source in new[]{definition.Left,definition.Right})
         {
@@ -82,8 +83,9 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             catalogGuid=snapshot.Draft.CatalogGuid;
             var side=source.InstanceGuid==definition.Left.InstanceGuid?"منبع اول":"منبع دوم";
             targets.AddRange(ReportParameterContract.SqlTargets(source.InstanceGuid,snapshot.RevisionGuid,snapshot.Draft,side+" · "+snapshot.Draft.Title));
+            snapshots.Add(source.InstanceGuid,snapshot);
         }
-        return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,catalogGuid??throw Denied(),targets);
+        return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,catalogGuid??throw Denied(),targets,snapshots);
     }
 
     // Only saved metadata: does not establish live schema or SQL execution permission.
@@ -95,6 +97,38 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
 
     public async Task<ReportParameterTargetCatalog> DescribeTargets(string kind,Guid designGuid,CancellationToken ct=default)
         =>new(kind,designGuid,await Targets(kind,designGuid,ct));
+
+    public async Task<ReportParameterFkSuggestionResult> ForeignKeySuggestions(string kind,Guid designGuid,ReportParameterBinding binding,CancellationToken ct=default)
+    {
+        if(!ReportParameterProfileHandler.FkSuggestionsEnabled(configuration)||binding==null||binding.Kind!="sql"||
+            binding.DatasetGuid==Guid.Empty||binding.RevisionGuid==null||binding.FilterGuid!=null||binding.FieldGuid!=null||
+            !CustomQueryDraftAnalyzer.ValidParameterName(binding.SqlParameter))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var scope=await RequireScope();
+            var parent=await ResolveParent(kind,designGuid,budget.Token);
+            var target=parent.Targets.SingleOrDefault(t=>t.Binding.DatasetGuid==binding.DatasetGuid&&
+                t.Binding.RevisionGuid==binding.RevisionGuid&&string.Equals(t.Binding.SqlParameter,binding.SqlParameter,StringComparison.OrdinalIgnoreCase));
+            if(target==null||target.System||!parent.Snapshots.TryGetValue(binding.DatasetGuid,out var snapshot)||
+                snapshot.RevisionGuid!=binding.RevisionGuid)throw Denied();
+            ReportParameterFkSuggestionResult Result(IReadOnlyList<ReportParameterLookupSuggestion> suggestions)
+                =>new(kind,designGuid,target.Binding,suggestions);
+            if(target.Type is not ("integer" or "identifier"))return Result(Array.Empty<ReportParameterLookupSuggestion>());
+            var origin=LookupParameterOrigin.Find(snapshot.Draft,target.Binding.SqlParameter!);
+            if(origin==null)return Result(Array.Empty<ReportParameterLookupSuggestion>());
+            var tables=await db.Table.AsNoTracking().Where(t=>t.SqlDatabaseGUID==parent.CatalogGuid&&!t.IsDelete&&
+                t.Schema==origin.Schema&&t.EnName==origin.Table).Take(2).ToListAsync(budget.Token);
+            if(tables.Count!=1||tables[0].Schema!=origin.Schema||tables[0].EnName!=origin.Table)throw Denied();
+            var table=tables[0];
+            var fields=await policy.AllowedFields(scope.Role).Where(f=>f.TableGUID==table.GUID&&f.EnName==origin.Column)
+                .Take(2).ToListAsync(budget.Token);
+            if(fields.Count!=1||fields[0].EnName!=origin.Column)throw Denied();
+            return Result(await lookup.SuggestForeignKeys(parent.CatalogGuid,new(table.GUID,fields[0].GUID,target.Type),budget.Token));
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
 
     private static ReportParameterDocument Decode(string json)
     {
