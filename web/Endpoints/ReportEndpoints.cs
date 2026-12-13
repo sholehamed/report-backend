@@ -29,6 +29,13 @@ public class Report : EndpointGroupBase
             .MapGet(DesignerCatalogs,"Designer/Catalogs")
             .MapGet(ReportDesignerSources,"Designer/Sources/{catalogGuid:guid}")
             .MapGet(ReportDesignerSourceDescriptor,"Designer/SourceDescriptor/{sourceGuid:guid}")
+            .MapGet(CustomQueryAccess,"Designer/CustomQueries/Access")
+            .MapGet(CustomQueryList,"Designer/CustomQueries/Catalog/{catalogGuid:guid}")
+            .MapPost(CustomQueryAnalyze,"Designer/CustomQueries/Analyze")
+            .MapPost(CustomQueryCreate,"Designer/CustomQueries")
+            .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
+            .MapPut(CustomQuerySave,"Designer/CustomQueries")
+            .MapGet(CustomQueryHistory,"Designer/CustomQueries/{queryGuid:guid}/History")
             .MapGet(DesignerGraph,"Designer/Output/{reportGuid:guid}")
             .MapGet(ReportDesignerRelationFields,"Designer/RelationFields/{reportGuid:guid}/{targetGuid:guid}")
             .MapPost(ReportDesignerRelationMutation,"Designer/Relations")
@@ -57,6 +64,31 @@ public class Report : EndpointGroupBase
             .MapDelete(DeleteReport, "{Guid}")
             ;
     }
+
+    // Never let raw parser/DB exceptions or SQL-bearing request objects escape these routes.
+    private static async Task<IResult> DraftResponse<T>(HttpContext context,Func<Task<T>> work)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        try{return Results.Ok(await work());}
+        catch(OperationCanceledException) when(context.RequestAborted.IsCancellationRequested){throw;}
+        catch(Application.Common.Exceptions.ServiceExeption ex){return Results.BadRequest(new{message=ex.Message});}
+        catch(Exception){return Results.Json(new{message="عملیات پیش‌نویس کوئری ناموفق بود."},statusCode:500);}
+    }
+
+    public Task<IResult> CustomQueryAccess(ISender sender,HttpContext context,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryAccessQuery(),ct));
+    public Task<IResult> CustomQueryList(ISender sender,HttpContext context,Guid catalogGuid,CancellationToken ct,int page=1)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryListQuery(catalogGuid,page),ct));
+    public Task<IResult> CustomQueryAnalyze(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryAnalyzeCommand(draft),ct));
+    public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
+    public Task<IResult> CustomQueryRead(ISender sender,HttpContext context,Guid queryGuid,Guid? revisionGuid,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryReadQuery(queryGuid,revisionGuid),ct));
+    public Task<IResult> CustomQuerySave(ISender sender,HttpContext context,CustomQuerySaveCommand command,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> CustomQueryHistory(ISender sender,HttpContext context,Guid queryGuid,CancellationToken ct,int page=1)
+        =>DraftResponse(context,()=>sender.Send(new CustomQueryHistoryQuery(queryGuid,page),ct));
 
     public async Task<IResult> Export(ISender sender,Guid reportGuid,string format,ExportRequest request,HttpContext context,CancellationToken ct)
     {
