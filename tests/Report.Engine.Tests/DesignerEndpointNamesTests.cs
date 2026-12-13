@@ -23,6 +23,9 @@ public class DesignerEndpointNamesTests
         Assert.Contains("ReportDesignerSources",names);
         Assert.Contains("ReportDesignerRelatedSelection",names);
         Assert.Contains("ReportDesignerSaveRelatedSelection",names);
+        foreach(var name in new[]{"CustomQueryAccess","CustomQueryList","CustomQueryAnalyze","CustomQueryCreate",
+            "CustomQueryRead","CustomQuerySave","CustomQueryHistory"})
+            Assert.Contains(name,names);
         Assert.Empty(names.GroupBy(n=>n,StringComparer.Ordinal).Where(g=>g.Count()>1));
     }
 }

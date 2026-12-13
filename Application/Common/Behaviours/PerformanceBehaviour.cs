@@ -37,9 +37,12 @@ public class PerformanceBehaviour<TRequest, TResponse> : IPipelineBehavior<TRequ
             {
             }
 
-            _logger.LogWarning(
-                "CleanArchitecture Long Running Request: {Name} ({ElapsedMilliseconds} milliseconds) {@UserId} {@UserName} {@Request}",
-                requestName, elapsedMilliseconds, userId, userName, request);
+            if(request is ISensitiveRequest)
+                _logger.LogWarning("Sensitive long running request: {Name} ({ElapsedMilliseconds} milliseconds)",requestName,elapsedMilliseconds);
+            else
+                _logger.LogWarning(
+                    "CleanArchitecture Long Running Request: {Name} ({ElapsedMilliseconds} milliseconds) {@UserId} {@UserName} {@Request}",
+                    requestName, elapsedMilliseconds, userId, userName, request);
         }
 
         return response;
