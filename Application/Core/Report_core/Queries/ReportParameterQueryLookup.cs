@@ -34,14 +34,35 @@ public sealed class ReportParameterQueryLookup(CustomQueryMetadataService metada
 {
     private static ServiceExeption Denied()=>new("منبع کوئری مقادیر پارامتر در دسترس نیست یا ساختار آن معتبر نیست.");
 
-    private async Task<ResolvedParameterQuerySource> Resolve(Guid catalogGuid,ReportParameterQuerySource source,CancellationToken ct)
+    private async Task<CustomQueryMetadataService.Resolved> ResolveRevision(Guid catalogGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct)
     {
-        if(catalogGuid==Guid.Empty||!ReportParameterQueryLookupShape.Enabled(configuration)||!ReportParameterQueryLookupShape.Valid(source))
+        if(catalogGuid==Guid.Empty||!ReportParameterQueryLookupShape.Enabled(configuration)||queryGuid==Guid.Empty||revisionGuid==Guid.Empty)
             throw Denied();
-        var resolved=await metadata.Resolve(source.QueryGuid,source.RevisionGuid,new Dictionary<string,string?>(),ct);
+        var resolved=await metadata.Resolve(queryGuid,revisionGuid,new Dictionary<string,string?>(),ct);
         if(resolved.Snapshot.Draft.CatalogGuid!=catalogGuid||resolved.Snapshot.Draft.Parameters.Any(p=>p.Source!="system")||
             resolved.Registered.IsDelete)throw Denied();
+        return resolved;
+    }
+
+    private async Task<ResolvedParameterQuerySource> Resolve(Guid catalogGuid,ReportParameterQuerySource source,CancellationToken ct)
+    {
+        if(!ReportParameterQueryLookupShape.Valid(source))throw Denied();
+        var resolved=await ResolveRevision(catalogGuid,source.QueryGuid,source.RevisionGuid,ct);
         return new(resolved.Snapshot.Draft,resolved.Registered,resolved.Allowed,resolved.Catalog,resolved.Organization,source);
+    }
+
+    public async Task<CustomQueryVerifiedMetadata> Columns(Guid catalogGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var resolved=await ResolveRevision(catalogGuid,queryGuid,revisionGuid,budget.Token);
+            var columns=await metadata.VerifyResolved(resolved,new Dictionary<string,string?>(),budget.Token);
+            return new(queryGuid,revisionGuid,columns);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    
     }
 
     public async Task<ReportParameterLookupPage> Options(Guid catalogGuid,ReportParameterQuerySource source,int page=1,

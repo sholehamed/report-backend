@@ -171,6 +171,19 @@ public class ReportParameterContractTests
         Assert.Equal("1",Bind(manual,target).SqlValues[target.Binding.DatasetGuid]["@id"]);
     }
 
+    [Fact]
+    public void PlainBinderCannotBypassQueryMembershipOrSmuggleQueryDescriptorIntoOldSources()
+    {
+        var target=Sql(Guid.NewGuid(),Guid.NewGuid(),"@id");
+        var query=new ReportParameterQuerySource(Guid.NewGuid(),Guid.NewGuid(),1,"integer",2);
+        var definition=Parameter(target,"select","query",fallback:Value("1")) with{QuerySource=query};
+        Assert.Throws<ServiceExeption>(()=>Bind(definition,target));
+        Assert.Throws<ServiceExeption>(()=>Bind(Parameter(target,fallback:Value("1")) with{QuerySource=query},target));
+        var manual=Parameter(target,"select","manual",fallback:Value("1"),options:new[]{new ReportParameterOption("1","یک")});
+        Assert.Throws<ServiceExeption>(()=>Bind(manual with{QuerySource=query},target));
+        Assert.Equal("1",Bind(manual,target).SqlValues[target.Binding.DatasetGuid]["@id"]);
+    }
+
     [Theory]
     [InlineData("integer","9223372036854775808")]
     [InlineData("integer","1.5")]

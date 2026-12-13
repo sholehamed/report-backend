@@ -17,7 +17,7 @@ public static class ReportParameterCascade
         var ordered=Order(document);
         var child=ordered.SingleOrDefault(p=>p.Id==childId)??throw Denied();
         if(child.Dependencies==null||child.Dependencies.Count==0||child.ValueSource!="table"||
-            ordered.Count(p=>p.ValueSource=="table")>16)throw Denied();
+            ordered.Count(p=>p.ValueSource is "table" or "query")>16)throw Denied();
         var byId=ordered.ToDictionary(p=>p.Id);
         var included=new HashSet<Guid>();
         void Include(ReportParameterDefinition node)

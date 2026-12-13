@@ -351,7 +351,7 @@ public class CustomQueryMetadataTests
             Assert.Empty(changedPreview.Rows);Assert.False(changedPreview.HasMore);
 
             // Persist shared parameters independently of the underlying immutable designs.
-            var profiles=new ReportParameterProfileService(db,store,designs,composedDesigns,policy,external,config,new ReportParameterTableLookup(db,policy,external,store,config,new CustomQueryMetadataVerifier(config)));
+            var profiles=new ReportParameterProfileService(db,store,designs,composedDesigns,policy,external,config,new ReportParameterTableLookup(db,policy,external,store,config,new CustomQueryMetadataVerifier(config)),new ReportParameterQueryLookup(service,config,new CustomQueryMetadataVerifier(config)));
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("پارامتر مشترک","composition",savedTwo.Guid,parameterDocument,null));
             config["Report:EnableReportParameterProfiles"]="true";
             var profileTargets=await profiles.Targets("composition",savedTwo.Guid);
@@ -400,7 +400,7 @@ public class CustomQueryMetadataTests
                 var freshQueryDesigns=new QueryReportDesignService(fresh,freshMetadata,config);
                 var freshComposition=new CustomQueryCompositionService(fresh,freshStore,freshPolicy,external,config,freshVerifier);
                 var freshComposedDesigns=new ComposedReportDesignService(fresh,freshComposition,freshStore,freshPolicy,external,config);
-                var freshProfiles=new ReportParameterProfileService(fresh,freshStore,freshQueryDesigns,freshComposedDesigns,freshPolicy,external,config,new ReportParameterTableLookup(fresh,freshPolicy,external,freshStore,config,freshVerifier));
+                var freshProfiles=new ReportParameterProfileService(fresh,freshStore,freshQueryDesigns,freshComposedDesigns,freshPolicy,external,config,new ReportParameterTableLookup(fresh,freshPolicy,external,freshStore,config,freshVerifier),new ReportParameterQueryLookup(freshMetadata,config,freshVerifier));
                 var reopened=await freshProfiles.Open(profile.Guid);
                 Assert.Equal(first.RevisionGuid,reopened.Document.Parameters[0].Bindings[0].RevisionGuid);
                 Assert.Equal("0.1",Assert.Single(reopened.Document.Parameters[0].Default!.Values));
@@ -722,6 +722,50 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,queryLabelled));
             Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,labelledSource,search:"نهایی")).Options).Value);
 
+            // A Query descriptor is persisted independently of the report's target query.
+            var queryParameter=labelledParameter with{Id=Guid.NewGuid(),ValueSource="query",TableSource=null,QuerySource=queryLabelled};
+            var queryDocument=new ReportParameterDocument(1,new[]{queryParameter});
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("غیرفعال","query",integerDesign.Guid,queryDocument,null));
+            config["Report:EnableParameterQueryLookups"]="true";
+            var queryColumns=await profiles.QuerySourceColumns("query",integerDesign.Guid,optionQuery.QueryGuid,optionQuery.RevisionGuid);
+            Assert.True(queryColumns.MetadataVerified);Assert.False(queryColumns.ExecutionAllowed);
+            Assert.Equal(new[]{56,231,36,40},queryColumns.Columns.Select(x=>x.SqlType));
+            Assert.Equal("ستون 1",queryColumns.Columns[0].Label);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.QuerySourceColumns("query",integerDesign.Guid,userOption.QueryGuid,userOption.RevisionGuid));
+            Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),
+                Assert.Single((await profiles.QueryOptions("query",integerDesign.Guid,queryLabelled,1,search:"نهایی")).Options));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("هر دو منبع","query",integerDesign.Guid,
+                new(1,new[]{queryParameter with{TableSource=labelledSource}}),null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نوع نادرست","query",integerDesign.Guid,
+                new(1,new[]{queryParameter with{QuerySource=queryIdentifier}}),null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("پیش‌فرض نامعتبر","query",integerDesign.Guid,
+                new(1,new[]{queryParameter with{Default=new("value",new[]{"900"})}}),
+                new[]{new ReportParameterInput(queryParameter.Id,new("value",new[]{"1"}))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نمونه نامعتبر","query",integerDesign.Guid,queryDocument,
+                new[]{new ReportParameterInput(queryParameter.Id,new("value",new[]{"3"}))}));
+            Assert.True((await profiles.Validate("query",integerDesign.Guid,queryDocument,null)).Valid);
+            var queryProfile=await profiles.Create("گزینه‌های کوئری","query",integerDesign.Guid,queryDocument,
+                new[]{new ReportParameterInput(queryParameter.Id,new("value",new[]{"2"}))});
+            Assert.Equal(queryLabelled,Assert.Single((await profiles.Open(queryProfile.Guid)).Document.Parameters).QuerySource);
+            Assert.Empty(Assert.Single(queryProfile.Document.Parameters).Options);
+            Assert.Null(Assert.Single(queryProfile.Document.Parameters).TableSource);
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(queryProfile.Guid,null)).Rows)));
+            Assert.Null(Assert.Single(Assert.Single((await profiles.Preview(queryProfile.Guid,
+                new[]{new ReportParameterInput(queryParameter.Id,new("value",new[]{"2"}))})).Rows)));
+            Assert.Equal("105",Assert.Single((await profiles.SavedOptions(queryProfile.Guid,queryParameter.Id,1,search:"نهایی")).Options).Value);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(queryProfile.Guid,queryParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(queryParameter.Id,new("value",new[]{"1"}))}));
+            var optionalQueryParameter=optionalParameter with{Id=Guid.NewGuid(),ValueSource="query",TableSource=null,QuerySource=queryLabelled};
+            var optionalQueryProfile=await profiles.Create("کوئری اختیاری","query",optionalDesign.Guid,new(1,new[]{optionalQueryParameter}),null);
+            Assert.Empty((await profiles.Preview(optionalQueryProfile.Guid,null)).Rows);
+            labelGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(optionalQueryProfile.Guid,null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(queryProfile.Guid,null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(queryProfile.Guid,queryParameter.Id,1));
+            labelGrant.IsDelete=false;await db.SaveChangesAsync();
+            config["Report:EnableParameterQueryLookups"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(queryProfile.Guid,null));
+            Assert.Equal("12.34",Assert.Single(Assert.Single((await profiles.Preview(labelledProfile.Guid,null)).Rows)));
 
             // Cascading options are scoped by typed parent values before label grouping.
             await source.ExecuteAsync("""
@@ -783,6 +827,16 @@ public class CustomQueryMetadataTests
             config["Report:EnableParameterCascades"]="true";
             await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("والد نامعتبر","query",cascadeDesign.Guid,cascadeDocument,CascadeInputs("5","105","2")));
             var cascadeProfile=await profiles.Create("پارامترهای وابسته","query",cascadeDesign.Guid,cascadeDocument,CascadeInputs("5","105"));
+            config["Report:EnableParameterQueryLookups"]="true";
+            var queryParent=regionParameter with{ValueSource="query",TableSource=null,QuerySource=queryLabelled};
+            var mixedDocument=new ReportParameterDocument(1,new[]{childParameter,areaParameter,queryParent});
+            var mixedProfile=await profiles.Create("والد کوئری","query",cascadeDesign.Guid,mixedDocument,CascadeInputs("5","105"));
+            Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(mixedProfile.Guid,CascadeInputs("5","105"))).Rows)));
+            Assert.Equal("105",Assert.Single((await profiles.SavedOptions(mixedProfile.Guid,childParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(areaParameter.Id,new("value",new[]{"5"}))})).Options).Value);
+            config["Report:EnableParameterQueryLookups"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.SavedOptions(mixedProfile.Guid,childParameter.Id,1,
+                inputs:new[]{new ReportParameterInput(areaParameter.Id,new("value",new[]{"5"}))}));
             var openedCascade=await profiles.Open(cascadeProfile.Guid);
             Assert.Equal(childParameter.Dependencies!.ToArray(),openedCascade.Document.Parameters[0].Dependencies!.ToArray());
             Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(cascadeProfile.Guid,CascadeInputs("5","105"))).Rows)));
@@ -911,6 +965,8 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<ReportParameterProfileService>();
             builder.Services.AddScoped<IReportParameterTableLookupVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<ReportParameterTableLookup>();
+            builder.Services.AddScoped<IReportParameterQueryLookupVerifier,CustomQueryMetadataVerifier>();
+            builder.Services.AddScoped<ReportParameterQueryLookup>();
             await using(var app=builder.Build())
             {
                 new global::Web.Endpoints.Report().Map(app);
@@ -1080,6 +1136,25 @@ public class CustomQueryMetadataTests
                 using(var unscoped=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(cascadeProfile.Guid,childParameter.Id,1)))
                     Assert.Equal(HttpStatusCode.BadRequest,unscoped.StatusCode);
                 config["Report:EnableParameterCascades"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseQueryOptions);
+                config["Report:EnableParameterQueryLookups"]="true";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseQueryOptions);
+                var querySourceRequest=new ParameterProfileQuerySourceColumnsQuery("query",integerDesign.Guid,optionQuery.QueryGuid,optionQuery.RevisionGuid);
+                var verifiedColumns=await ProfilePost<CustomQueryVerifiedMetadata>("/QuerySourceColumns",querySourceRequest);
+                Assert.Equal(optionQuery.RevisionGuid,verifiedColumns.RevisionGuid);
+                Assert.True(verifiedColumns.MetadataVerified);
+                var queryOptionRequest=new ParameterProfileQueryOptionsQuery("query",integerDesign.Guid,queryLabelled,1,"%");
+                Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),
+                    Assert.Single((await ProfilePost<ReportParameterLookupPage>("/QueryOptions",queryOptionRequest)).Options));
+                Assert.Equal("105",Assert.Single((await ProfilePost<ReportParameterLookupPage>("/SavedOptions",
+                    new ParameterProfileSavedOptionsQuery(queryProfile.Guid,queryParameter.Id,1,"نهایی"))).Options).Value);
+                Assert.Equal("12.34",Assert.Single(Assert.Single((await ProfilePost<ReportParameterProfilePreview>("/Preview",
+                    new ParameterProfilePreviewQuery(queryProfile.Guid,null))).Rows)));
+                using(var bad=await http.PostAsJsonAsync(profileRoot+"/QueryOptions",queryOptionRequest with{Source=queryLabelled with{RevisionGuid=Guid.NewGuid()}}))
+                    Assert.Equal(HttpStatusCode.BadRequest,bad.StatusCode);
+                config["Report:EnableParameterQueryLookups"]="false";
+                using(var disabled=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(queryProfile.Guid,queryParameter.Id)))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
                 var searchedOptions=await ProfilePost<ReportParameterLookupPage>("/Options",new ParameterProfileOptionsQuery("query",integerDesign.Guid,labelledSource,1,"%"));
                 Assert.Equal(new ReportParameterOption("2","پروژه 100% [A]"),Assert.Single(searchedOptions.Options));
                 var savedSearch=await ProfilePost<ReportParameterLookupPage>("/SavedOptions",new ParameterProfileSavedOptionsQuery(labelledProfile.Guid,labelledParameter.Id,1,"نهایی"));
