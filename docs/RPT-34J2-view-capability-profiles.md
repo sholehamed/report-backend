@@ -1,0 +1,5 @@
+# RPT-34J.2 — View lookup capability and persisted profiles
+Backend #62 merged after exact-head workflow 49175222246: 247/247, no skips. Frontend #55 remains merged with 114/114 and paired live success.
+- Expose additive `canUseViewOptions` in the existing author access response. It is true only for authorized authors with parameter profiles, table lookup and the opt-in View flag enabled. Default false; old clients remain compatible.
+- Restricted SQL/HTTP fixture validates capability transitions, draft options/search, validate, create, open, saved options, preview and descriptor-only persistence. Deny invalid organization values and revalidate on flag disable or base field grant revocation. No new public endpoint, schema, package or general query/compiler change.
+- Frontend wiring follows after exact-head backend CI. Keep source kind `table` in persisted descriptors for compatibility; View admission is decided by server proof, not a client flag. General joins/aggregates/filtered views remain unsupported. Dedicated browser journeys, exact table descriptor metadata and FK suggestions remain open.

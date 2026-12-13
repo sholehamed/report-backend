@@ -49,6 +49,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     public static bool TableOptionsEnabled(IConfiguration configuration)
         =>Enabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterTableLookups");
 
+    public static bool ViewOptionsEnabled(IConfiguration configuration)
+        =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterViewLookups");
+
     public static bool CascadesEnabled(IConfiguration configuration)
         =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterCascades");
 

@@ -1695,17 +1695,58 @@ public class CustomQueryMetadataTests
                 var viewSource=new ReportParameterTableSource(viewTable.GUID,viewFields[0].GUID,"integer",viewFields[1].GUID);
                 var viewCondition=new[]{new ParameterCascadeCondition(viewFields[2].GUID,"integer","5")};
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseViewOptions);
                 config["Report:EnableParameterViewLookups"]="true";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseViewOptions);
+                config["Report:EnableParameterTableLookups"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseViewOptions);
+                config["Report:EnableParameterTableLookups"]="true";
                 var viewPage=await lookup.Options(catalog.GUID,viewSource,conditions:viewCondition);
                 Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(viewPage.Options));
                 Assert.Equal(viewPage.Options.ToArray(),(await lookup.Options(catalog.GUID,viewSource,search:"نهایی",conditions:viewCondition)).Options.ToArray());
                 await lookup.VerifyValues(catalog.GUID,viewSource,new[]{"105"},conditions:viewCondition);
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,viewSource,"900"));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,viewSource,"901"));
+                var viewTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش نمای گزینه‌ها",
+                    "SELECT NumberValue FROM dbo.LabLookupOptions WHERE NumberValue = @number GROUP BY NumberValue",
+                    new[]{new CustomQueryParameter("@number","عدد","integer",true,"user")}));
+                var viewDesign=await designs.Create("طرح نمای گزینه‌ها",viewTargetQuery.QueryGuid,viewTargetQuery.RevisionGuid,new[]{1},
+                    new Dictionary<string,string?>{{"@number","105"}});
+                var viewTarget=Assert.Single(await profiles.Targets("query",viewDesign.Guid));
+                var viewParameter=new ReportParameterDefinition(Guid.NewGuid(),"selectedNumber","integer","single",true,
+                    new("عدد","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{"105"}),new[]{viewTarget.Binding},viewSource);
+                var viewDocument=new ReportParameterDocument(1,new[]{viewParameter});
+                using(var optionsResponse=await http.PostAsJsonAsync(profileRoot+"/Options",new ParameterProfileOptionsQuery("query",viewDesign.Guid,viewSource,1,"نهایی")))
+                {
+                    optionsResponse.EnsureSuccessStatusCode();Assert.True(optionsResponse.Headers.CacheControl!.NoStore);
+                    Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single((await optionsResponse.Content.ReadFromJsonAsync<ReportParameterLookupPage>())!.Options));
+                }
+                Assert.True((await ProfilePost<ReportParameterProfileValidation>("/Validate",new ParameterProfileValidateCommand("query",viewDesign.Guid,viewDocument,null))).Valid);
+                var savedViewProfile=await ProfilePost<ReportParameterProfileDto>("",new ParameterProfileCreateCommand("پروفایل نمای گزینه‌ها","query",viewDesign.Guid,viewDocument,null));
+                var openedView=await ProfilePost<ReportParameterProfileDto>("/Open",new ParameterProfileOpenQuery(savedViewProfile.Guid));
+                Assert.Equal(viewSource,Assert.Single(openedView.Document.Parameters).TableSource);
+                Assert.Empty(Assert.Single(openedView.Document.Parameters).Options);
+                Assert.Equal("105",Assert.Single(Assert.Single((await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null))).Rows)));
+                using(var savedResponse=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(savedViewProfile.Guid,viewParameter.Id,1,"نهایی")))
+                {
+                    savedResponse.EnsureSuccessStatusCode();Assert.True(savedResponse.Headers.CacheControl!.NoStore);
+                    Assert.Equal("105",Assert.Single((await savedResponse.Content.ReadFromJsonAsync<ReportParameterLookupPage>())!.Options).Value);
+                }
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,
+                    new[]{new ReportParameterInput(viewParameter.Id,new("value",new[]{"900"}))})))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:EnableParameterViewLookups"]="false";
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(savedViewProfile.Guid,viewParameter.Id)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:EnableParameterViewLookups"]="true";
                 viewGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
                 viewGrants[0].IsDelete=false;lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null)))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 lookupGrants[0].IsDelete=false;labelGrant.IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
                 labelGrant.IsDelete=false;parentGrant.IsDelete=true;await db.SaveChangesAsync();
