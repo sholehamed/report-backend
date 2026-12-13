@@ -45,6 +45,12 @@ public class Report : EndpointGroupBase
             .MapPost(ComposedOpen,"Designer/ComposedReports/Open")
             .MapPost(ComposedRead,"Designer/ComposedReports/Read")
             .MapPost(ComposedPreview,"Designer/ComposedReports/SavedPreview")
+            .MapPost(ParameterProfileTargets,"Designer/ParameterProfiles/Targets")
+            .MapPost(ParameterProfileValidate,"Designer/ParameterProfiles/Validate")
+            .MapPost(ParameterProfileCreate,"Designer/ParameterProfiles")
+            .MapPost(ParameterProfileList,"Designer/ParameterProfiles/List")
+            .MapPost(ParameterProfileOpen,"Designer/ParameterProfiles/Open")
+            .MapPost(ParameterProfilePreview,"Designer/ParameterProfiles/Preview")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -120,6 +126,19 @@ public class Report : EndpointGroupBase
     public Task<IResult> ComposedRead(ISender sender,HttpContext context,ComposedReadQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ComposedPreview(ISender sender,HttpContext context,ComposedPreviewQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+
+    public Task<IResult> ParameterProfileTargets(ISender sender,HttpContext context,ParameterProfileTargetsQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfileValidate(ISender sender,HttpContext context,ParameterProfileValidateCommand command,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> ParameterProfileCreate(ISender sender,HttpContext context,ParameterProfileCreateCommand command,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> ParameterProfileList(ISender sender,HttpContext context,ParameterProfileListQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfileOpen(ISender sender,HttpContext context,ParameterProfileOpenQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> ParameterProfilePreview(ISender sender,HttpContext context,ParameterProfilePreviewQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
