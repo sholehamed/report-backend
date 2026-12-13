@@ -158,6 +158,19 @@ public class ReportParameterContractTests
         Assert.Throws<ServiceExeption>(()=>Bind(p,a,Value("1; DROP TABLE Labs")));
     }
 
+    [Fact]
+    public void PlainBinderCannotBypassTableMembershipAndOldSourcesCannotSmuggleDescriptor()
+    {
+        var target=Sql(Guid.NewGuid(),Guid.NewGuid(),"@id");
+        var source=new ReportParameterTableSource(Guid.NewGuid(),Guid.NewGuid(),"integer");
+        var table=Parameter(target,"select","table",fallback:Value("1")) with{TableSource=source};
+        Assert.Throws<ServiceExeption>(()=>Bind(table,target));
+        Assert.Throws<ServiceExeption>(()=>Bind(Parameter(target,fallback:Value("1")) with{TableSource=source},target));
+        var manual=Parameter(target,"select","manual",fallback:Value("1"),options:new[]{new ReportParameterOption("1","یک")});
+        Assert.Throws<ServiceExeption>(()=>Bind(manual with{TableSource=source},target));
+        Assert.Equal("1",Bind(manual,target).SqlValues[target.Binding.DatasetGuid]["@id"]);
+    }
+
     [Theory]
     [InlineData("integer","9223372036854775808")]
     [InlineData("integer","1.5")]
