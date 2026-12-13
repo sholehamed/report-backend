@@ -4,7 +4,7 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record CustomQueryDraftItem(Guid QueryGuid,Guid RevisionGuid,int Version,string Title,DateTime Created);
 public sealed record CustomQueryDraftPage(int Page,bool HasMore,IReadOnlyList<CustomQueryDraftItem> Items);
-public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false)
+public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false,bool CanDesign=false)
 {
     public bool ExecutionAllowed=>false;
 }
@@ -28,8 +28,9 @@ public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store,IConfig
     public async Task<CustomQueryAuthorAccess> Handle(CustomQueryAccessQuery request,CancellationToken ct)
     {
         var canAuthor=await store.CanAuthor();
-        return new(canAuthor,canAuthor&&configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")&&
-            configuration.GetValue<bool>("Report:EnableCustomQueryPreview"));
+        var canPreview=canAuthor&&configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")&&
+            configuration.GetValue<bool>("Report:EnableCustomQueryPreview");
+        return new(canAuthor,canPreview,canPreview&&configuration.GetValue<bool>("Report:EnableQueryReportDesigns"));
     }
     public Task<CustomQueryDraftPage> Handle(CustomQueryListQuery request,CancellationToken ct)
         =>store.List(request.CatalogGuid,request.Page,ct);
