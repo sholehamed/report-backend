@@ -103,7 +103,10 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     private static async Task<ScopedQueryPlan> LookupPlan(SqlConnection connection,ResolvedParameterTableSource source,CancellationToken ct)
     {
         var physical=await ReadPhysical(connection,source.Registered,ct);
-        var fields=source.DisplayField==null?new[]{source.Field.GUID}:new[]{source.Field.GUID,source.DisplayField.GUID};
+        var baseFields=source.DisplayField==null?new[]{source.Field.GUID}:new[]{source.Field.GUID,source.DisplayField.GUID};
+        var conditions=source.Conditions??Array.Empty<ResolvedParameterLookupCondition>();
+        if(conditions.Count>8)throw Denied();
+        var fields=baseFields.Concat(conditions.Select(x=>x.Field.GUID)).ToArray();
         var plan=ScopedDatasetComposition.CompileInput(new ScopedTableDataset(Guid.NewGuid(),source.Registered,physical,
             source.Allowed,fields),source.Organization,0);
         if(plan.Outputs.Count!=fields.Length||plan.Outputs[0].Name!="field1"||
@@ -111,13 +114,31 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
         if(source.DisplayField!=null&&(plan.Outputs[1].Name!="field2"||
             !ReportParameterLookupTypes.DisplayCompatible(described.Columns[1].SqlType,described.Columns[1].MaxLength)))throw Denied();
+        for(var i=0;i<conditions.Count;i++)
+        {
+            var condition=conditions[i];var column=plan.Outputs[baseFields.Length+i];
+            if(column.Name!="field"+(baseFields.Length+i+1)||
+                !ReportParameterLookupTypes.Compatible(condition.Type,column.SqlType))throw Denied();
+            if(condition.Value!=null)
+            {
+                var (value,type)=ReportParameterScalar.Parse(condition.Type,true,condition.Value);
+                plan.Parameters.Add("cascade"+i,value,type);
+            }
+        }
         return plan;
     }
 
     // Only fixed expressions over compiler-generated aliases. Never interpolate caller labels, search or identifiers.
     private const string DisplayExpression="LTRIM(RTRIM(CONVERT(nvarchar(256),[field2]))) COLLATE Latin1_General_100_BIN2";
     private static string Eligible(ResolvedParameterTableSource source)
-        =>"[field1] IS NOT NULL"+(source.DisplayField==null?"":" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0");
+    {
+        var predicate="[field1] IS NOT NULL"+(source.DisplayField==null?"":" AND [field2] IS NOT NULL AND LEN("+DisplayExpression+") > 0");
+        var conditions=source.Conditions??Array.Empty<ResolvedParameterLookupCondition>();
+        var firstOrdinal=source.DisplayField==null?2:3;
+        for(var i=0;i<conditions.Count;i++)
+            predicate+=conditions[i].Value==null?" AND 1=0":" AND [field"+(firstOrdinal+i)+"] = @cascade"+i;
+        return predicate;
+    }
     private static string LabelExpression(ResolvedParameterTableSource source)
         =>source.DisplayField!=null?"MIN("+DisplayExpression+")":
             source.Type=="date"?"CONVERT(nvarchar(10),[field1],23)":
