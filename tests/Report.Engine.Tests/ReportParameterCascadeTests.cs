@@ -27,6 +27,23 @@ public class ReportParameterCascadeTests
     }
 
     [Fact]
+    public void OptionContextIncludesOnlyTransitiveAncestorsAndRequestedChild()
+    {
+        var root=Node("root",false);
+        var middle=Node("middle") with{Dependencies=new[]{Edge(root)}};
+        var leaf=Node("leaf") with{Dependencies=new[]{Edge(middle),Edge(root)}};
+        var unrelated=Node("unrelated",false);
+        var sibling=Node("sibling") with{Dependencies=new[]{Edge(root)}};
+        var document=new ReportParameterDocument(1,new[]{leaf,unrelated,sibling,middle,root});
+        Assert.Equal(new[]{root.Id,middle.Id,leaf.Id},ReportParameterCascade.OptionContext(document,leaf.Id).Select(x=>x.Id));
+        Assert.Equal(new[]{root.Id,middle.Id},ReportParameterCascade.OptionContext(document,middle.Id).Select(x=>x.Id));
+        Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.OptionContext(document,root.Id));
+        Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.OptionContext(document,Guid.NewGuid()));
+        Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.OptionContext(document with{
+            Parameters=new[]{root,middle,leaf,sibling with{Dependencies=new[]{Edge(sibling)}}}},leaf.Id));
+    }
+
+    [Fact]
     public void RejectsSelfIndirectCyclesAndUnknownParents()
     {
         var a=Node("a");var b=Node("b");var c=Node("c");
