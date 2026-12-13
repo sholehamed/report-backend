@@ -11,7 +11,7 @@ public sealed record CustomQueryDraftSnapshot(Guid QueryGuid,Guid RevisionGuid,i
     public bool ExecutionAllowed=>false;
 }
 
-// No HTTP route or generic repository is exposed here. Authorization is checked on every operation.
+// Authorization is checked on every operation. This service never executes a draft.
 public sealed class CustomQueryDraftStore(IApplicationDbContext db,ReportFieldPolicy policy,
     ExternalService external,IConfiguration configuration)
 {
@@ -63,6 +63,60 @@ public sealed class CustomQueryDraftStore(IApplicationDbContext db,ReportFieldPo
         if(draft==null||draft.ContractVersion!=1||draft.CatalogGuid!=source.CatalogGuid)
             throw Unavailable();
         return new(source.GUID,revision.GUID,revision.Version,draft);
+    }
+
+    public async Task<bool> CanAuthor()
+    {
+        try{_=await AuthorScope();return true;}
+        catch(ServiceExeption){return false;}
+    }
+
+    public async Task<QueryDraftAnalysis> Analyze(CustomQueryDraft draft,CancellationToken ct=default)
+    {
+        var scope=await AuthorScope();
+        if(draft==null)throw Unavailable();
+        await RequireCatalog(draft.CatalogGuid,scope,ct);
+        return CustomQueryDraftAnalyzer.Analyze(draft);
+    }
+
+    private static int Offset(int page)
+    {
+        if(page<1||page>100000)throw new ServiceExeption("شماره صفحه معتبر نیست.");
+        return (page-1)*50;
+    }
+
+    public async Task<CustomQueryDraftPage> List(Guid catalogGuid,int page,CancellationToken ct=default)
+    {
+        var scope=await AuthorScope();
+        await RequireCatalog(catalogGuid,scope,ct);
+        var offset=Offset(page);
+        var rows=await (from source in db.CustomQuerySource.AsNoTracking()
+            join revision in db.CustomQueryRevision.AsNoTracking() on new {QueryGuid=source.GUID,Version=source.CurrentVersion}
+                equals new {revision.QueryGuid,revision.Version}
+            where source.CatalogGuid==catalogGuid&&source.OwnerRoleGuid==scope.Role&&source.OrganizationGuid==scope.Organization
+            orderby source.GUID
+            select new {source,revision}).Skip(offset).Take(51).ToListAsync(ct);
+        var items=rows.Take(50).Select(x=>{
+            var snapshot=Snapshot(x.source,x.revision);
+            return new CustomQueryDraftItem(snapshot.QueryGuid,snapshot.RevisionGuid,snapshot.Version,
+                snapshot.Draft.Title,x.revision.Created);
+        }).ToList();
+        return new(page,rows.Count>50,items);
+    }
+
+    public async Task<CustomQueryDraftPage> History(Guid queryGuid,int page,CancellationToken ct=default)
+    {
+        var scope=await AuthorScope();
+        var source=await Source(queryGuid,scope,false,ct);
+        var offset=Offset(page);
+        var rows=await db.CustomQueryRevision.AsNoTracking().Where(r=>r.QueryGuid==source.GUID)
+            .OrderByDescending(r=>r.Version).Skip(offset).Take(51).ToListAsync(ct);
+        var items=rows.Take(50).Select(r=>{
+            var snapshot=Snapshot(source,r);
+            return new CustomQueryDraftItem(snapshot.QueryGuid,snapshot.RevisionGuid,snapshot.Version,
+                snapshot.Draft.Title,r.Created);
+        }).ToList();
+        return new(page,rows.Count>50,items);
     }
 
     public async Task<CustomQueryDraftSnapshot> Create(CustomQueryDraft draft,CancellationToken ct=default)
