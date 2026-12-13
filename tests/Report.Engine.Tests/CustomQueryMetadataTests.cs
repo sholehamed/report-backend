@@ -687,6 +687,52 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
                 new ReportParameterQuerySource(userOption.QueryGuid,userOption.RevisionGuid,1,"integer")));
 
+            // Explicit parent context is a separate internal path; legacy callers cannot supply it accidentally.
+            var boundOptionDraft=new CustomQueryDraft(1,catalog.GUID,"محدوده گزینه‌ها",
+                "SELECT NumberValue AS [value], LabelValue AS [display] FROM dbo.LabLookupOptions WHERE NumberValue >= @min AND NumberValue <= @max",
+                new[]{new CustomQueryParameter("@min","حداقل","integer",true,"user"),
+                      new CustomQueryParameter("@max","حداکثر","integer",false,"user")});
+            var boundOption=await store.Create(boundOptionDraft);
+            var boundDescriptor=new ReportParameterQuerySource(boundOption.QueryGuid,boundOption.RevisionGuid,1,"integer",2);
+            QueryLookupInput[] BoundInputs(string? min,string? max)=>new[]{
+                new QueryLookupInput("@MIN","integer",min),new QueryLookupInput("@max","integer",max)};
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("100","105")));
+            config["Report:EnableParameterQueryInputBindings"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,boundDescriptor));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Columns(catalog.GUID,boundOption.QueryGuid,boundOption.RevisionGuid));
+            var boundColumns=await queryLookup.BoundColumns(catalog.GUID,boundOption.QueryGuid,boundOption.RevisionGuid,BoundInputs("100","105"));
+            Assert.True(boundColumns.MetadataVerified);Assert.False(boundColumns.ExecutionAllowed);
+            Assert.Equal(new[]{56,231},boundColumns.Columns.Select(x=>x.SqlType));
+            var boundedOptions=await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("100","105"));
+            Assert.Equal(new[]{"100","101","102","103","104","105"},boundedOptions.Options.Select(o=>o.Value));
+            Assert.False(boundedOptions.HasMore);
+            Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),
+                Assert.Single((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("100","105"),search:"نهایی")).Options));
+            Assert.Equal("2",Assert.Single((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("1","5"),search:"%")).Options).Value);
+            await queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100","105"),new[]{"100","105"});
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100","104"),new[]{"105"}));
+            Assert.Empty((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("100",null))).Options);
+            await queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100",null),Array.Empty<string>());
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100",null),new[]{"105"}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs(null,"105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("1 OR 1=1","105")));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(catalog.GUID,boundDescriptor,new[]{new QueryLookupInput("@min","integer","1")}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(catalog.GUID,boundDescriptor,new[]{
+                new QueryLookupInput("@min","integer","1"),new QueryLookupInput("@MAX","text","105")}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.BoundOptions(Guid.NewGuid(),boundDescriptor,BoundInputs("100","105")));
+            Assert.Empty((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("900","901"))).Options);
+            var changedBoundRevision=await store.Save(boundOption.QueryGuid,boundOption.RevisionGuid,boundOptionDraft with{
+                Sql="SELECT NumberValue AS [value], LabelValue AS [display] FROM dbo.LabLookupOptions WHERE NumberValue >= @min AND NumberValue < @max"});
+            Assert.Equal("105",Assert.Single((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor,BoundInputs("105","105"))).Options).Value);
+            Assert.Empty((await queryLookup.BoundOptions(catalog.GUID,boundDescriptor with{RevisionGuid=changedBoundRevision.RevisionGuid},BoundInputs("105","105"))).Options);
+            labelGrant.IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100",null),Array.Empty<string>()));
+            labelGrant.IsDelete=false;await db.SaveChangesAsync();
+            config["Report:EnableParameterQueryInputBindings"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyBoundValues(catalog.GUID,boundDescriptor,BoundInputs("100","105"),new[]{"105"}));
+            Assert.Equal("105",Assert.Single((await queryLookup.Options(catalog.GUID,queryLabelled,search:"نهایی")).Options).Value);
+
+
             var longOption=await store.Create(new(1,catalog.GUID,"عنوان نامحدود",
                 "SELECT NumberValue, LongLabel FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
             await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,
