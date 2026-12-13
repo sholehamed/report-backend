@@ -74,6 +74,58 @@ public class ReportParameterCascadeTests
             Dependencies=many.Select(Edge).ToArray()}).ToArray())));
     }
 
+    private static ReportParameterDefinition QueryNode(string key)
+        =>Node(key,false) with{ValueSource="query",Presentation=new(key,"select",0),
+            QuerySource=new(Guid.NewGuid(),Guid.NewGuid(),1,"integer")};
+
+    [Fact]
+    public void OrdersMixedTableAndQueryEdgesAndIncludesQueryAncestorsInTableOptionContext()
+    {
+        var root=Node("root",false);
+        var intermediate=QueryNode("middle") with{QueryBindings=new[]{
+            new ReportParameterQueryBinding(root.Id,"@min"),new ReportParameterQueryBinding(root.Id,"@max")}};
+        var child=Node("child") with{Dependencies=new[]{Edge(intermediate)}};
+        var unrelated=Node("unrelated",false);
+        var document=new ReportParameterDocument(1,new[]{child,intermediate,root,unrelated});
+        Assert.Equal(new[]{root.Id,intermediate.Id,child.Id,unrelated.Id},ReportParameterCascade.Order(document).Select(p=>p.Id));
+        Assert.Equal(new[]{root.Id,intermediate.Id,child.Id},ReportParameterCascade.OptionContext(document,child.Id).Select(p=>p.Id));
+        // Bound query child option authoring is intentionally not exposed yet.
+        Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.OptionContext(document,intermediate.Id));
+    }
+
+    [Fact]
+    public void RejectsMixedCyclesAndInvalidQueryBindings()
+    {
+        var root=Node("root");
+        var query=QueryNode("query");
+        var edge=new ReportParameterQueryBinding(root.Id,"@min");
+        void Reject(ReportParameterDefinition candidate,ReportParameterDefinition? parent=null)
+            =>Assert.Throws<ServiceExeption>(()=>ReportParameterCascade.Order(new(1,new[]{candidate,parent??root})));
+        Reject(query with{QueryBindings=new[]{edge}},root with{Dependencies=new[]{Edge(query)}});
+        Reject(query with{QueryBindings=new[]{edge with{ParentParameterId=query.Id}}});
+        Reject(query with{QueryBindings=new[]{edge with{ParentParameterId=Guid.NewGuid()}}});
+        Reject(query with{QueryBindings=new[]{edge,edge with{SqlParameter="@MIN"}}});
+        Reject(query with{QueryBindings=new[]{edge with{SqlParameter="@CurrentOrgLocationGUID"}}});
+        Reject(query with{QueryBindings=new[]{edge with{SqlParameter="min"}}});
+        Reject(query with{QueryBindings=new[]{edge}},root with{Cardinality="multi"});
+        Reject(query with{QueryBindings=new[]{edge},Default=new("value",new[]{"1"})});
+        Reject(query with{QueryBindings=new[]{edge},Dependencies=new[]{Edge(root)}});
+        Reject(Node("table") with{QueryBindings=new[]{edge}});
+        Reject(query with{QueryBindings=Enumerable.Range(0,9).Select(i=>edge with{SqlParameter="@p"+i}).ToArray()});
+    }
+
+    [Fact]
+    public void PlainBinderCannotAcceptBoundQueryDefinitions()
+    {
+        var root=Node("root",false);
+        var child=QueryNode("child") with{QueryBindings=new[]{new ReportParameterQueryBinding(root.Id,"@min")}};
+        var document=new ReportParameterDocument(1,new[]{child,root});
+        var targets=document.Parameters.Select(p=>new ReportParameterTarget(p.Bindings[0],p.Type,"single","sql",true,false)).ToArray();
+        Assert.Throws<ServiceExeption>(()=>ReportParameterContract.Bind(document,targets,new[]{
+            new ReportParameterInput(root.Id,new("value",new[]{"1"})),
+            new ReportParameterInput(child.Id,new("value",new[]{"2"}))},Guid.NewGuid()));
+    }
+
     [Fact]
     public void PlainBinderCannotAcceptDependentDefinitions()
     {
