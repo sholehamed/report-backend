@@ -63,6 +63,9 @@ public static class DependencyInjection
             new SqlConnection(SqlConnectionString));
 
 
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomQueryMetadataService>();
+
         builder.Services.AddScoped<IApplicationDbContext>(provider =>
             provider.GetRequiredService<ApplicationDbContext>());
         
