@@ -71,11 +71,13 @@ public class CustomQueryDraftStorageTests
             await using(var con=new SqlConnection(connection))
             {
                 await con.OpenAsync();
-                await con.ExecuteAsync("DROP TABLE dbo.QueryReportDesign; DROP TABLE dbo.CustomQueryRevision; DROP TABLE dbo.CustomQuerySource;");
+                await con.ExecuteAsync("DROP TABLE dbo.ComposedReportDesign; DROP TABLE dbo.QueryReportDesign; DROP TABLE dbo.CustomQueryRevision; DROP TABLE dbo.CustomQuerySource;");
                 var script=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-31B-custom-query-storage.sql"));
                 await con.ExecuteAsync(script);await con.ExecuteAsync(script);
                 var designUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
                 await con.ExecuteAsync(designUpgrade);await con.ExecuteAsync(designUpgrade);
+                var compositionUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32C3-composed-report-design.sql"));
+                await con.ExecuteAsync(compositionUpgrade);await con.ExecuteAsync(compositionUpgrade);
             }
             var store=Store(db);
             var p=new CustomQueryParameter("@id","شناسه","integer",true,"user");
