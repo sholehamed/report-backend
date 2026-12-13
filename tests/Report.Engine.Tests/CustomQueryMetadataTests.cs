@@ -226,6 +226,74 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Preview(first.QueryGuid,Guid.Empty,values));
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Preview(first.QueryGuid,first.RevisionGuid,new Dictionary<string,string?>{{"@min","0.1"},{"@extra","2"}}));
 
+            // A second registered table is independently authorized on the same restricted session.
+            var projects=new Table{SqlDatabaseGUID=catalog.GUID,CategoryGUID=category.GUID,Name="پروژه‌ها",EnName="LabProjects",Schema="dbo",KeyName="Id",CreatedByIP="",LastModifiedByIP=""};
+            var projectId=new Field{TableGUID=projects.GUID,EnName="Id",Name="شناسه پروژه",FieldType="int",CreatedByIP="",LastModifiedByIP=""};
+            var projectTitle=new Field{TableGUID=projects.GUID,EnName="Title",Name="عنوان پروژه",FieldType="text",CreatedByIP="",LastModifiedByIP=""};
+            var projectGrants=new[]{projectId,projectTitle}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+            db.AddRange(projects,projectId,projectTitle);db.AddRange(projectGrants);await db.SaveChangesAsync();
+            await source.ExecuteAsync("""
+                CREATE TABLE dbo.LabProjects(Id int NOT NULL, Title nvarchar(50) NOT NULL, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
+                INSERT dbo.LabProjects VALUES(1,N'One',@org,0),(2,N'Two',@org,0),(1001,N'Other',@other,0),(1002,N'Deleted',@org,1);
+                """,new{org,other=Guid.NewGuid()});
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabProjects TO "+principal);
+            var composition=new CustomQueryCompositionService(db,store,policy,external,config,new CustomQueryMetadataVerifier(config));
+            var aId=Guid.NewGuid();var bId=Guid.NewGuid();
+            var a=new CompositionSourceRef(aId,"table",projects.GUID,null,null,new[]{projectId.GUID,projectTitle.GUID},new Dictionary<string,string?>());
+            var b=new CompositionSourceRef(bId,"query",null,first.QueryGuid,first.RevisionGuid,Array.Empty<Guid>(),values);
+            var join=new CompositionPreviewRequest(a,b,"left",
+                new[]{new DatasetJoinKey(new(aId,1),new(bId,1))},
+                new[]{new DatasetColumnRef(aId,2),new DatasetColumnRef(bId,3),new DatasetColumnRef(bId,2)});
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            config["Report:EnableComposedQueryPreview"]="true";
+            var combined=await composition.Preview(join);
+            Assert.True(combined.MetadataVerified);Assert.False(combined.HasMore);
+            Assert.Equal(2,combined.Rows.Count);
+            Assert.Equal(new[]{"عنوان پروژه","تعداد","امتیاز"},combined.Columns.Select(c=>c.Label));
+            Assert.False(combined.Columns[0].Nullable);Assert.True(combined.Columns[1].Nullable);Assert.True(combined.Columns[2].Nullable);
+            Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(combined.Rows.Where(r=>r[0]=="One")));
+            Assert.Equal(new string?[]{"Two",null,null},Assert.Single(combined.Rows.Where(r=>r[0]=="Two")));
+            var inner=await composition.Preview(join with{JoinKind="inner"});
+            Assert.Equal("One",Assert.Single(inner.Rows)[0]);
+
+            // A second instance of the same query uses its own typed parameter values.
+            var twoQueries=join with{
+                Left=b with{InstanceGuid=aId},
+                Right=b with{Values=new Dictionary<string,string?>{{"@min","13"}}},
+                Projection=new[]{new DatasetColumnRef(aId,2),new DatasetColumnRef(bId,2)}};
+            var independent=await composition.Preview(twoQueries);
+            Assert.Equal(100,independent.Rows.Count);Assert.True(independent.HasMore);
+            Assert.All(independent.Rows,r=>Assert.Equal(new string?[]{"12.34",null},r));
+            await source.ExecuteAsync("""
+                DECLARE @i int=3;
+                WHILE @i<=105
+                BEGIN
+                    INSERT dbo.LabProjects VALUES(@i,N'Project',@org,0);
+                    SET @i=@i+1;
+                END;
+                """,new{org});
+            var cappedJoin=await composition.Preview(join);
+            Assert.Equal(100,cappedJoin.Rows.Count);Assert.True(cappedJoin.HasMore);
+
+            await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabRows TO "+principal);
+            projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            projectGrants[1].IsDelete=false;await db.SaveChangesAsync();
+            grants[1].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            grants[1].IsDelete=false;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join with{Right=b with{RevisionGuid=count.RevisionGuid}}));
+            config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            using(var canceled=new CancellationTokenSource())
+            {
+                canceled.Cancel();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>composition.Preview(join,canceled.Token));
+            }
+
             // Actual HTTP route resolves the saved revision again, never accepts SQL from the caller.
             builder.Host.UseDefaultServiceProvider(o=>{o.ValidateOnBuild=false;o.ValidateScopes=true;});
             builder.WebHost.UseUrls("http://127.0.0.1:0");
