@@ -1,0 +1,5 @@
+# RPT-34E.4E1 — Bound parameter browser fixture
+Frontend #49 merged (49165322092); backend #56 merged (49134883695). Existing independent CI does not establish a combined live pass.
+- Reuse the real SQL Server restricted-login CustomQueryMetadataTests fixture, at the exact HTTP state where mixed table/query/table parameter profiles and bound declaration/column endpoints have been validated.
+- Explicit REPORT_BINDING_BROWSER_READY_FILE and REPORT_BINDING_BROWSER_DONE_FILE opt-in; random loopback HTTP address, CORS limited to Chrome Karma localhost:9876, atomic synthetic identifier-only readiness JSON, bounded eight-minute completion wait. Ordinary engine CI remains noninteractive. Existing database/login cleanup remains in finally.
+- Browser receives catalog/design/profile/query/revision and three parameter GUIDs, not SQL or credentials. Existing local demo identity only. The frontend runner/spec and actual paired execution are separate gates; no production code, schema, packages or startup changes.
