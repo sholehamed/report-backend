@@ -8,7 +8,10 @@ public sealed class ComposedReportDesignConfiguration : IEntityTypeConfiguration
 {
     public void Configure(EntityTypeBuilder<ComposedReportDesign> builder)
     {
-        builder.ToTable("ComposedReportDesign");
+        builder.ToTable("ComposedReportDesign",table=>{
+            table.HasCheckConstraint("CK_ComposedReportDesign_Left","(\"LeftTableGuid\" IS NOT NULL AND \"LeftRevisionGuid\" IS NULL) OR (\"LeftTableGuid\" IS NULL AND \"LeftRevisionGuid\" IS NOT NULL)");
+            table.HasCheckConstraint("CK_ComposedReportDesign_Right","(\"RightTableGuid\" IS NOT NULL AND \"RightRevisionGuid\" IS NULL) OR (\"RightTableGuid\" IS NULL AND \"RightRevisionGuid\" IS NOT NULL)");
+        });
         builder.HasKey(x=>x.GUID);
         builder.Property(x=>x.Name).IsRequired().HasMaxLength(256).IsUnicode();
         builder.Property(x=>x.DefinitionJson).IsRequired();
