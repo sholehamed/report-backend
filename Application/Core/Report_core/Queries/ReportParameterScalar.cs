@@ -28,7 +28,14 @@ public static class ReportParameterScalar
                 type=DbType.Decimal;
                 if(value!=null)
                 {
-                    if(!decimal.TryParse(value,numeric,culture,out var n)||Math.Abs(n)>=100000000000000000000m||decimal.Round(n,8)!=n)throw Denied();
+                    // Validate textual precision before decimal.TryParse, which can silently round long inputs.
+                    var digits=value.AsSpan();
+                    if(!digits.IsEmpty&&digits[0] is '+' or '-')digits=digits[1..];
+                    var point=digits.IndexOf('.');
+                    var whole=point<0?digits:digits[..point];
+                    var fraction=point<0?ReadOnlySpan<char>.Empty:digits[(point+1)..];
+                    if(whole.TrimStart('0').Length>20||fraction.TrimEnd('0').Length>8||
+                        !decimal.TryParse(value,numeric,culture,out var n)||Math.Abs(n)>=100000000000000000000m||decimal.Round(n,8)!=n)throw Denied();
                     parsed=n;
                 }break;
             case "boolean":

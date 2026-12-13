@@ -1515,6 +1515,57 @@ public class CustomQueryMetadataTests
                 flagGrant.IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,flagSource));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,flagQuerySource));
+                // Decimal lookup domain is verified from SQL metadata, not inferred from sample rows.
+                await source.ExecuteAsync("ALTER TABLE dbo.LabLookupOptions ADD DecimalValue decimal(28,8) NULL, WideValue decimal(29,8) NULL, FineValue numeric(28,9) NULL;");
+                await source.ExecuteAsync("""
+                    UPDATE dbo.LabLookupOptions SET DecimalValue=CASE
+                        WHEN NumberValue=105 AND OrgLocationGUID=@org AND IsDeleted=0 THEN 9007199254740993.00000001
+                        WHEN NumberValue=1 AND OrgLocationGUID=@org AND IsDeleted=0 THEN -0.12500000
+                        WHEN OrgLocationGUID<>@org OR IsDeleted=1 THEN 88.12345678 ELSE NULL END,
+                        WideValue=1, FineValue=1;
+                    """,new{org});
+                var decimalFields=new[]{"DecimalValue","WideValue","FineValue"}.Select(n=>new Field{
+                    TableGUID=lookupTable.GUID,EnName=n,Name="مقدار اعشاری",FieldType="decimal",CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                var decimalGrants=decimalFields.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                db.AddRange(decimalFields);db.AddRange(decimalGrants);await db.SaveChangesAsync();
+                var decimalSource=new ReportParameterTableSource(lookupTable.GUID,decimalFields[0].GUID,"decimal");
+                const string precise="9007199254740993.00000001";
+                Assert.Equal(new[]{"-0.12500000",precise},(await lookup.Options(catalog.GUID,decimalSource)).Options.Select(o=>o.Value));
+                Assert.Equal(precise,Assert.Single((await lookup.Options(catalog.GUID,decimalSource,search:"00000001")).Options).Value);
+                await lookup.RequireValue(catalog.GUID,decimalSource,precise);
+                await lookup.RequireValue(catalog.GUID,decimalSource,"-0.125");
+                foreach(var invalidDecimal in new[]{"88.12345678","9007199254740993.00000002","9007199254740993.00000001000000000001"})
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,decimalSource,invalidDecimal));
+                foreach(var unsupported in decimalFields.Skip(1))
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,decimalSource with{FieldGuid=unsupported.GUID}));
+                var decimalQuery=await store.Create(new(1,catalog.GUID,"گزینه اعشاری","SELECT DecimalValue, WideValue, FineValue FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+                var decimalQuerySource=new ReportParameterQuerySource(decimalQuery.QueryGuid,decimalQuery.RevisionGuid,1,"decimal");
+                Assert.Equal((await lookup.Options(catalog.GUID,decimalSource)).Options.ToArray(),(await queryLookup.Options(catalog.GUID,decimalQuerySource)).Options.ToArray());
+                await queryLookup.VerifyValues(catalog.GUID,decimalQuerySource,new[]{precise,"-0.125"});
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,decimalQuerySource,new[]{"88.12345678"}));
+                foreach(var ordinal in new[]{2,3})
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,decimalQuerySource with{ValueOrdinal=ordinal}));
+                Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(decimalFields[0].GUID,"decimal",precise)})).Options).Value);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(decimalFields[1].GUID,"decimal",null)}));
+                var decimalTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش اعشاری",
+                    "SELECT DecimalValue FROM dbo.LabLookupOptions WHERE DecimalValue = @amount GROUP BY DecimalValue",
+                    new[]{new CustomQueryParameter("@amount","مقدار","decimal",true,"user")}));
+                var decimalDesign=await designs.Create("طرح اعشاری",decimalTargetQuery.QueryGuid,decimalTargetQuery.RevisionGuid,new[]{1},
+                    new Dictionary<string,string?>{{"@amount",precise}});
+                var decimalTarget=Assert.Single(await profiles.Targets("query",decimalDesign.Guid));
+                var decimalParameter=new ReportParameterDefinition(Guid.NewGuid(),"amount","decimal","single",true,
+                    new("مقدار","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{precise}),new[]{decimalTarget.Binding},decimalSource);
+                var decimalProfile=await profiles.Create("پروفایل اعشاری","query",decimalDesign.Guid,new(1,new[]{decimalParameter}),null);
+                Assert.Equal(precise,Assert.Single(Assert.Single((await profiles.Preview(decimalProfile.Guid,null)).Rows)));
+                var decimalQueryParameter=decimalParameter with{ValueSource="query",TableSource=null,QuerySource=decimalQuerySource};
+                var decimalQueryProfile=await profiles.Create("پروفایل کوئری اعشاری","query",decimalDesign.Guid,new(1,new[]{decimalQueryParameter}),null);
+                Assert.Equal("-0.12500000",Assert.Single(Assert.Single((await profiles.Preview(decimalQueryProfile.Guid,
+                    new[]{new ReportParameterInput(decimalParameter.Id,new("value",new[]{"-0.125"}))})).Rows)));
+                decimalGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,decimalSource));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,decimalQuerySource));
                 await app.StopAsync();
             }
         }

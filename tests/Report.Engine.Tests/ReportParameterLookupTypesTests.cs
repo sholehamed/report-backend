@@ -16,7 +16,11 @@ public class ReportParameterLookupTypesTests
     [InlineData("integer",106,false)]
     [InlineData("identifier",231,false)]
     [InlineData("text",231,false)]
-    [InlineData("decimal",106,false)]
+    [InlineData("decimal",106,true)]
+    [InlineData("decimal",108,true)]
+    [InlineData("decimal",62,false)]
+    [InlineData("decimal",60,false)]
+    [InlineData("decimal",56,false)]
     [InlineData("boolean",104,true)]
     [InlineData("boolean",56,false)]
     [InlineData("boolean",231,false)]
@@ -33,6 +37,18 @@ public class ReportParameterLookupTypesTests
     [InlineData(56,4,false)]
     public void DisplayFieldsRequireBoundedText(int sqlType,short bytes,bool expected)
         =>Assert.Equal(expected,ReportParameterLookupTypes.DisplayCompatible(sqlType,bytes));
+
+    [Theory]
+    [InlineData(106,28,8,true)]
+    [InlineData(108,20,0,true)]
+    [InlineData(106,21,0,false)]
+    [InlineData(106,29,8,false)]
+    [InlineData(106,28,9,false)]
+    [InlineData(108,5,6,false)]
+    [InlineData(106,0,0,false)]
+    [InlineData(62,15,0,false)]
+    public void DecimalMetadataMustFitExactTransportDomain(int sqlType,int precision,int scale,bool expected)
+        =>Assert.Equal(expected,ReportParameterLookupTypes.CompatibleMetadata("decimal",sqlType,precision,scale));
 
     [Fact]
     public void SearchIsBoundedAndLiteral()
@@ -53,6 +69,7 @@ public class ReportParameterLookupTypesTests
         Assert.True(ReportParameterLookupTypes.Supported("identifier"));
         Assert.True(ReportParameterLookupTypes.Supported("date"));
         Assert.True(ReportParameterLookupTypes.Supported("boolean"));
+        Assert.True(ReportParameterLookupTypes.Supported("decimal"));
         Assert.False(ReportParameterLookupTypes.Supported("text"));
         Assert.False(ReportParameterLookupTypes.Supported(null));
     }

@@ -112,17 +112,20 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         if(plan.Outputs.Count!=fields.Length||plan.Outputs[0].Name!="field1"||
             !ReportParameterLookupTypes.Compatible(source.Type,plan.Outputs[0].SqlType))throw Denied();
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
+        var valueColumn=described.Columns[0];
+        if(!ReportParameterLookupTypes.CompatibleMetadata(source.Type,valueColumn.SqlType,valueColumn.Precision,valueColumn.Scale))throw Denied();
         if(source.DisplayField!=null&&(plan.Outputs[1].Name!="field2"||
             !ReportParameterLookupTypes.DisplayCompatible(described.Columns[1].SqlType,described.Columns[1].MaxLength)))throw Denied();
         for(var i=0;i<conditions.Count;i++)
         {
             var condition=conditions[i];var column=plan.Outputs[baseFields.Length+i];
+            var metadata=described.Columns[baseFields.Length+i];
             if(column.Name!="field"+(baseFields.Length+i+1)||
-                !ReportParameterLookupTypes.Compatible(condition.Type,column.SqlType))throw Denied();
+                !ReportParameterLookupTypes.CompatibleMetadata(condition.Type,metadata.SqlType,metadata.Precision,metadata.Scale))throw Denied();
             if(condition.Value!=null)
             {
                 var (value,type)=ReportParameterScalar.Parse(condition.Type,true,condition.Value);
-                plan.Parameters.Add("cascade"+i,value,type);
+                plan.Parameters.Add("cascade"+i,value,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:null);
             }
         }
         return plan;
@@ -195,7 +198,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     {
         var (parsed,type)=ReportParameterScalar.Parse(scalarType,true,value);
         var parameters=new DynamicParameters(plan.Parameters);
-        parameters.Add("lookupValue",parsed,type);
+        parameters.Add("lookupValue",parsed,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:null);
         var sql="SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM ("+plan.Sql+
             ") AS [lookup] WHERE "+eligible+" AND [field1] = @lookupValue) THEN 1 ELSE 0 END AS bit)";
         return connection.QuerySingleAsync<bool>(Command(sql,parameters,ct));
@@ -250,7 +253,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         var plan=ScopedCustomQueryCompiler.Compile(source.Draft,source.Registered,physical,source.Allowed,source.Organization,values);
         var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,plan.Outputs,false,ct);
         var ordinal=descriptor.ValueOrdinal;
-        if(ordinal>plan.Outputs.Count||!ReportParameterLookupTypes.Compatible(descriptor.Type,described.Columns[ordinal-1].SqlType))
+        if(ordinal>plan.Outputs.Count||!ReportParameterLookupTypes.CompatibleMetadata(descriptor.Type,described.Columns[ordinal-1].SqlType,described.Columns[ordinal-1].Precision,described.Columns[ordinal-1].Scale))
             throw Denied();
         var output=plan.Outputs[ordinal-1];
         var projection="[queryOptions]."+SqlSourceMetadata.Quote(output.Name)+" AS [field1]";
