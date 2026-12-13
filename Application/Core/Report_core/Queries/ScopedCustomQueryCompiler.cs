@@ -15,8 +15,9 @@ public static class ScopedCustomQueryCompiler
 {
     private static ServiceExeption Denied()=>new("ساختار یا دسترسی کوئری برای اجرای محدود معتبر نیست.");
     public static ScopedQueryPlan Compile(CustomQueryDraft draft,Table registered,SqlSourceInfo physical,
-        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values)
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,int? compositionSlot=null)
     {
+        if(compositionSlot.HasValue&&compositionSlot.Value is not (0 or 1))throw Denied();
         if(draft==null||registered==null||physical==null||allowed==null||values==null||organization==Guid.Empty||
             registered.IsDelete||registered.GUID==Guid.Empty||registered.SqlDatabaseGUID!=draft.CatalogGuid||
             physical.ObjectType!="Table"||physical.Schema!=registered.Schema||physical.Name!=registered.EnName)
@@ -87,7 +88,7 @@ public static class ScopedCustomQueryCompiler
                 if(!declarations.TryGetValue(parameter,out var definition)||!Compatible(col.SystemTypeId,definition.Type))throw Denied();
                 if(!bound.TryGetValue(parameter,out var binding))
                 {
-                    var name="queryParam"+bound.Count;
+                    var name=compositionSlot.HasValue?"source"+compositionSlot.Value+"Param"+bound.Count:"queryParam"+bound.Count;
                     var value=input.GetValueOrDefault(parameter);
                     if(definition.Source=="system")
                     {
