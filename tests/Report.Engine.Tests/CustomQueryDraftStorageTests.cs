@@ -1,4 +1,12 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Data;
+using System.Collections.Concurrent;
+using Application.Common.Interfaces;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Application.Common.Exceptions;
 using Application.Common.Utility.Security;
 using Application.Core.Permission_core;
@@ -111,7 +119,137 @@ public class CustomQueryDraftStorageTests
             await using var verify=new ApplicationDbContext(options,new AuthService(accessor));
             Assert.Equal(3,await verify.CustomQueryRevision.CountAsync());
             Assert.Equal(third.RevisionGuid,(await Store(verify).Read(first.QueryGuid)).RevisionGuid);
+
+            // The very same metadata database is now accessed through actual Kestrel routes.
+            var log=new CapturingLoggerProvider();
+            builder.Logging.ClearProviders();builder.Logging.AddProvider(log);
+            builder.Host.UseDefaultServiceProvider(o=>{o.ValidateOnBuild=false;o.ValidateScopes=true;});
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.AddApplicationServices();
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddScoped<ExternalService>();
+            builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlServer(connection));
+            builder.Services.AddScoped<IApplicationDbContext>(sp=>sp.GetRequiredService<ApplicationDbContext>());
+            builder.Services.AddScoped<IDbConnection>(_=>new SqlConnection(connection));
+            builder.Services.AddScoped<DapperRepository>();
+            config["Report:EnableCustomQueryDrafts"]="false";
+            await using(var app=builder.Build())
+            {
+                new global::Web.Endpoints.Report().Map(app);
+                await app.StartAsync();
+                using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(30)};
+                http.DefaultRequestHeaders.Add("Authorization","Bearer report-local-demo:demo-admin");
+                http.DefaultRequestHeaders.Add("UserRole","101");
+                const string root="/Report/Report/Designer/CustomQueries";
+                var access=await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access");
+                Assert.False(access!.CanAuthor);Assert.False(access.ExecutionAllowed);
+                using(var disabled=await http.PostAsJsonAsync(root,draft))
+                    Assert.Equal(HttpStatusCode.BadRequest,disabled.StatusCode);
+                config["Report:EnableCustomQueryDrafts"]="true";
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanAuthor);
+
+                const string sensitiveMarker="RPT31_DRAFT_BODY_MUST_NOT_BE_LOGGED_72B";
+                var httpDraft=draft with{Title="پیش‌نویس API",Sql=draft.Sql+" -- "+sensitiveMarker};
+                using(var analyzed=await http.PostAsJsonAsync(root+"/Analyze",httpDraft))
+                {
+                    analyzed.EnsureSuccessStatusCode();Assert.True(analyzed.Headers.CacheControl!.NoStore);
+                    var analysis=await analyzed.Content.ReadFromJsonAsync<QueryDraftAnalysis>();
+                    Assert.True(analysis!.StructurallyValid);Assert.False(analysis.ExecutionAllowed);
+                }
+                using(var invalid=await http.PostAsJsonAsync(root,httpDraft with{Sql="DELETE FROM dbo.NeverExecuted -- "+sensitiveMarker}))
+                {
+                    Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
+                    Assert.True(invalid.Headers.CacheControl!.NoStore);
+                    Assert.DoesNotContain(sensitiveMarker,await invalid.Content.ReadAsStringAsync());
+                }
+                using(var unknownCatalog=await http.PostAsJsonAsync(root+"/Analyze",httpDraft with{CatalogGuid=Guid.NewGuid()}))
+                    Assert.Equal(HttpStatusCode.BadRequest,unknownCatalog.StatusCode);
+
+                CustomQueryDraftSnapshot created;
+                using(var create=await http.PostAsJsonAsync(root,httpDraft))
+                {
+                    create.EnsureSuccessStatusCode();
+                    Assert.True(create.Headers.CacheControl!.NoStore);
+                    created=(await create.Content.ReadFromJsonAsync<CustomQueryDraftSnapshot>())!;
+                    Assert.Equal(1,created.Version);Assert.False(created.ExecutionAllowed);
+                    Assert.Equal(httpDraft.Sql,created.Draft.Sql);
+                }
+                using(var listing=await http.GetAsync(root+$"/Catalog/{catalog.GUID}?page=1"))
+                {
+                    listing.EnsureSuccessStatusCode();Assert.True(listing.Headers.CacheControl!.NoStore);
+                    var json=await listing.Content.ReadAsStringAsync();
+                    Assert.DoesNotContain(sensitiveMarker,json);Assert.DoesNotContain("draftJson",json);
+                    var page=System.Text.Json.JsonSerializer.Deserialize<CustomQueryDraftPage>(json,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                    Assert.Equal(2,page!.Items.Count);Assert.False(page.HasMore);
+                    Assert.Contains(page.Items,item=>item.QueryGuid==created.QueryGuid&&item.Title=="پیش‌نویس API");
+                }
+                var saveCommand=new CustomQuerySaveCommand(created.QueryGuid,created.RevisionGuid,httpDraft with{Title="نسخه API دوم"});
+                CustomQueryDraftSnapshot saved;
+                using(var save=await http.PutAsJsonAsync(root,saveCommand))
+                {
+                    save.EnsureSuccessStatusCode();
+                    saved=(await save.Content.ReadFromJsonAsync<CustomQueryDraftSnapshot>())!;
+                    Assert.Equal(2,saved.Version);
+                }
+                using(var stale=await http.PutAsJsonAsync(root,saveCommand))
+                    Assert.Equal(HttpStatusCode.BadRequest,stale.StatusCode);
+                var latestHttp=await http.GetFromJsonAsync<CustomQueryDraftSnapshot>(root+$"/{created.QueryGuid}");
+                var oldHttp=await http.GetFromJsonAsync<CustomQueryDraftSnapshot>(root+$"/{created.QueryGuid}?revisionGuid={created.RevisionGuid}");
+                Assert.Equal(saved.RevisionGuid,latestHttp!.RevisionGuid);
+                Assert.Equal(created.RevisionGuid,oldHttp!.RevisionGuid);Assert.Equal("پیش‌نویس API",oldHttp.Draft.Title);
+                using(var history=await http.GetAsync(root+$"/{created.QueryGuid}/History?page=1"))
+                {
+                    history.EnsureSuccessStatusCode();
+                    var json=await history.Content.ReadAsStringAsync();Assert.DoesNotContain(sensitiveMarker,json);
+                    var page=System.Text.Json.JsonSerializer.Deserialize<CustomQueryDraftPage>(json,new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+                    Assert.Equal(new[]{2,1},page!.Items.Select(x=>x.Version));
+                }
+                using(var invalidPage=await http.GetAsync(root+$"/{created.QueryGuid}/History?page=0"))
+                    Assert.Equal(HttpStatusCode.BadRequest,invalidPage.StatusCode);
+                using(var wrongRevision=await http.GetAsync(root+$"/{created.QueryGuid}?revisionGuid={first.RevisionGuid}"))
+                    Assert.Equal(HttpStatusCode.BadRequest,wrongRevision.StatusCode);
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanAuthor);
+                Assert.Empty((await http.GetFromJsonAsync<CustomQueryDraftPage>(root+$"/Catalog/{catalog.GUID}"))!.Items);
+                using(var denied=await http.GetAsync(root+$"/{created.QueryGuid}"))
+                using(var nonexistent=await http.GetAsync(root+$"/{Guid.NewGuid()}"))
+                {
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                    Assert.Equal(await nonexistent.Content.ReadAsStringAsync(),await denied.Content.ReadAsStringAsync());
+                }
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                Assert.Empty((await http.GetFromJsonAsync<CustomQueryDraftPage>(root+$"/Catalog/{catalog.GUID}"))!.Items);
+                using(var denied=await http.GetAsync(root+$"/{created.QueryGuid}/History"))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","107");
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanAuthor);
+                using(var denied=await http.PostAsJsonAsync(root+"/Analyze",httpDraft))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                Assert.DoesNotContain(log.Messages,m=>m.Contains(sensitiveMarker,StringComparison.Ordinal));
+                await app.StopAsync();
+            }
         }
         finally{await db.Database.EnsureDeletedAsync();}
+    }
+
+    private sealed class CapturingLoggerProvider : ILoggerProvider
+    {
+        public ConcurrentQueue<string> Messages {get;}=new();
+        public ILogger CreateLogger(string categoryName)=>new Capture(Messages);
+        public void Dispose(){}
+        private sealed class Capture(ConcurrentQueue<string> messages):ILogger
+        {
+            public IDisposable? BeginScope<TState>(TState state) where TState:notnull=>null;
+            public bool IsEnabled(LogLevel logLevel)=>true;
+            public void Log<TState>(LogLevel logLevel,EventId eventId,TState state,Exception? exception,Func<TState,Exception?,string> formatter)
+            {
+                messages.Enqueue(formatter(state,exception));
+                if(exception!=null)messages.Enqueue(exception.ToString());
+                if(state is IEnumerable<KeyValuePair<string,object?>> properties)
+                    foreach(var property in properties)messages.Enqueue(property.Value?.ToString()??"");
+            }
+        }
     }
 }
