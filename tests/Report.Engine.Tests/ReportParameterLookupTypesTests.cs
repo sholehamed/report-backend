@@ -13,6 +13,11 @@ public class ReportParameterLookupTypesTests
     [InlineData("identifier",36,true)]
     [InlineData("date",40,true)]
     [InlineData("date",42,false)]
+    [InlineData("datetime",42,true)]
+    [InlineData("datetime",40,false)]
+    [InlineData("datetime",43,false)]
+    [InlineData("datetime",58,false)]
+    [InlineData("datetime",61,false)]
     [InlineData("integer",106,false)]
     [InlineData("identifier",231,false)]
     [InlineData("text",231,false)]
@@ -50,6 +55,14 @@ public class ReportParameterLookupTypesTests
     public void DecimalMetadataMustFitExactTransportDomain(int sqlType,int precision,int scale,bool expected)
         =>Assert.Equal(expected,ReportParameterLookupTypes.CompatibleMetadata("decimal",sqlType,precision,scale));
 
+    [Theory]
+    [InlineData(42,0,true)]
+    [InlineData(42,7,true)]
+    [InlineData(42,8,false)]
+    [InlineData(43,7,false)]
+    public void DateTimeLookupRequiresExactDateTime2(int sqlType,int scale,bool expected)
+        =>Assert.Equal(expected,ReportParameterLookupTypes.CompatibleMetadata("datetime",sqlType,27,scale));
+
     [Fact]
     public void SearchIsBoundedAndLiteral()
     {
@@ -70,6 +83,7 @@ public class ReportParameterLookupTypesTests
         Assert.True(ReportParameterLookupTypes.Supported("date"));
         Assert.True(ReportParameterLookupTypes.Supported("boolean"));
         Assert.True(ReportParameterLookupTypes.Supported("decimal"));
+        Assert.True(ReportParameterLookupTypes.Supported("datetime"));
         Assert.False(ReportParameterLookupTypes.Supported("text"));
         Assert.False(ReportParameterLookupTypes.Supported(null));
     }
