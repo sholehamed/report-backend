@@ -81,9 +81,11 @@ public class CustomQueryMetadataTests
             loginCreated=true;
             await using var source=new SqlConnection(admin.ConnectionString);
             await source.OpenAsync();
-            await source.ExecuteAsync("DROP TABLE dbo.QueryReportDesign;");
+            await source.ExecuteAsync("DROP TABLE dbo.ReportParameterProfile; DROP TABLE dbo.QueryReportDesign;");
             var upgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
             await source.ExecuteAsync(upgrade);await source.ExecuteAsync(upgrade);
+            var parameterUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-33B1-parameter-profile.sql"));
+            await source.ExecuteAsync(parameterUpgrade);await source.ExecuteAsync(parameterUpgrade);
             await source.ExecuteAsync("""
                 CREATE TABLE dbo.LabRows(Id int NOT NULL, Score decimal(12,2) NULL,
                   ComputedScore AS (Score+1), Secret int NULL, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
@@ -348,6 +350,90 @@ public class CustomQueryMetadataTests
                 new CompositionRuntimeValues(changedValues.SqlValues[aId],changedValues.SqlValues[bId]));
             Assert.Empty(changedPreview.Rows);Assert.False(changedPreview.HasMore);
 
+            // Persist shared parameters independently of the underlying immutable designs.
+            var profiles=new ReportParameterProfileService(db,store,designs,composedDesigns,policy,external,config);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("پارامتر مشترک","composition",savedTwo.Guid,parameterDocument,null));
+            config["Report:EnableReportParameterProfiles"]="true";
+            var profileTargets=await profiles.Targets("composition",savedTwo.Guid);
+            Assert.Equal(2,profileTargets.Count);
+            Assert.All(profileTargets,t=>Assert.Equal(first.RevisionGuid,t.Binding.RevisionGuid));
+            Assert.Equal(parameterTargets.Select(t=>t.Binding).ToArray(),profileTargets.Select(t=>t.Binding).ToArray());
+            var invalidProfile=parameterDocument with{Parameters=new[]{threshold with{
+                Bindings=new[]{threshold.Bindings[0] with{RevisionGuid=third.RevisionGuid},threshold.Bindings[1]}}}};
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("نسخه نامعتبر","composition",savedTwo.Guid,invalidProfile,null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Create("طرح نامعتبر","composition",Guid.NewGuid(),parameterDocument,null));
+            var profile=await profiles.Create("پارامتر مشترک","composition",savedTwo.Guid,parameterDocument,
+                new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"99.87654321"}))});
+            Assert.False(profile.MetadataVerified);Assert.Equal(savedTwo.Guid,profile.DesignGuid);
+            var storedProfile=await db.ReportParameterProfile.AsNoTracking().SingleAsync(p=>p.GUID==profile.Guid);
+            Assert.Equal(savedTwo.Guid,storedProfile.ComposedDesignGuid);Assert.Null(storedProfile.QueryDesignGuid);
+            Assert.Equal(role,storedProfile.OwnerRoleGuid);Assert.Equal(org,storedProfile.OrganizationGuid);
+            Assert.DoesNotContain("99.87654321",storedProfile.DocumentJson);
+            Assert.DoesNotContain("\"rows\"",storedProfile.DocumentJson,StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("\"sql\"",storedProfile.DocumentJson.Replace("\"kind\":\"sql\"",""),StringComparison.OrdinalIgnoreCase);
+            var profilePage=await profiles.List("composition",savedTwo.Guid,1);
+            Assert.Equal(profile.Guid,Assert.Single(profilePage.Items).Guid);
+            Assert.Empty((await profiles.List("composition",savedComposition.Guid,1)).Items);
+            Assert.False((await profiles.Open(profile.Guid)).MetadataVerified);
+
+            var singleTargets=await profiles.Targets("query",design.Guid);
+            var single=Assert.Single(singleTargets);
+            Assert.Equal(design.Guid,single.Binding.DatasetGuid);Assert.Equal(first.RevisionGuid,single.Binding.RevisionGuid);
+            var manualThreshold=threshold with{Id=Guid.NewGuid(),Key="scoreOption",ValueSource="manual",
+                Presentation=new("حداقل امتیاز","select",0),
+                Options=new[]{new ReportParameterOption("0.1","همه امتیازها"),new ReportParameterOption("13","بالاتر از ۱۳")},
+                Bindings=new[]{single.Binding}};
+            var singleDocument=new ReportParameterDocument(1,new[]{manualThreshold});
+            var singleProfile=await profiles.Create("انتخاب امتیاز","query",design.Guid,singleDocument,null);
+            Assert.Equal(design.Guid,singleProfile.DesignGuid);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(singleProfile.Guid,
+                new[]{new ReportParameterInput(manualThreshold.Id,new("value",new[]{"999"}))}));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(profile.Guid,
+                new[]{new ReportParameterInput(Guid.NewGuid(),new("value",new[]{"1"}))}));
+
+            await using(var fresh=new ApplicationDbContext(options,new AuthService(accessor)))
+            {
+                var freshPolicy=new ReportFieldPolicy(fresh,external);
+                var freshStore=new CustomQueryDraftStore(fresh,freshPolicy,external,config);
+                var freshVerifier=new CustomQueryMetadataVerifier(config);
+                var freshMetadata=new CustomQueryMetadataService(fresh,freshStore,freshPolicy,external,config,freshVerifier);
+                var freshQueryDesigns=new QueryReportDesignService(fresh,freshMetadata,config);
+                var freshComposition=new CustomQueryCompositionService(fresh,freshStore,freshPolicy,external,config,freshVerifier);
+                var freshComposedDesigns=new ComposedReportDesignService(fresh,freshComposition,freshStore,freshPolicy,external,config);
+                var freshProfiles=new ReportParameterProfileService(fresh,freshStore,freshQueryDesigns,freshComposedDesigns,freshPolicy,external,config);
+                var reopened=await freshProfiles.Open(profile.Guid);
+                Assert.Equal(first.RevisionGuid,reopened.Document.Parameters[0].Bindings[0].RevisionGuid);
+                Assert.Equal("0.1",Assert.Single(reopened.Document.Parameters[0].Default!.Values));
+                var defaultPreview=await freshProfiles.Preview(profile.Guid,null);
+                Assert.True(defaultPreview.MetadataVerified);Assert.Equal(100,defaultPreview.Rows.Count);
+                Assert.All(defaultPreview.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
+                var emptyPreview=await freshProfiles.Preview(profile.Guid,
+                    new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"13"}))});
+                Assert.Empty(emptyPreview.Rows);
+                var singlePreview=await freshProfiles.Preview(singleProfile.Guid,null);
+                Assert.Equal(new[]{1,2},singlePreview.Columns.Select(x=>x.Ordinal));
+                Assert.Equal(new[]{"تعداد","امتیاز"},singlePreview.Columns.Select(x=>x.Label));
+                Assert.All(singlePreview.Rows,r=>Assert.Equal(new string?[]{"1","12.34"},r));
+                Assert.Empty((await freshProfiles.Preview(singleProfile.Guid,
+                    new[]{new ReportParameterInput(manualThreshold.Id,new("value",new[]{"13"}))})).Rows);
+            }
+            config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Open(profile.Guid));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(singleProfile.Guid,null));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+            accessor.HttpContext!.Request.Headers["UserRole"]="102";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Open(profile.Guid));
+            accessor.HttpContext.Request.Headers["UserRole"]="101";
+            config["Report:CustomQueryAuthorRoles:1"]=null;
+            config["Report:EnableReportParameterProfiles"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(profile.Guid,null));
+            // The profile feature is opt-in; previously saved designs continue to preview directly.
+            Assert.Equal(100,(await composedDesigns.Preview(savedTwo.Guid,twoRuntime)).Rows.Count);
+            config["Report:EnableReportParameterProfiles"]="true";
+            Assert.Equal(2,await db.ReportParameterProfile.CountAsync());
+
+
             Assert.Equal(2,await db.ComposedReportDesign.CountAsync());
 
             await source.ExecuteAsync("""
@@ -364,6 +450,8 @@ public class CustomQueryMetadataTests
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
             await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Preview(savedComposition.Guid,runtime));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(profile.Guid,null));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>profiles.Preview(singleProfile.Guid,null));
             await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabRows TO "+principal);
             projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
             await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(join));
