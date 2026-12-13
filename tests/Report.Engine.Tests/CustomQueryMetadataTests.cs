@@ -1,4 +1,10 @@
 using System.Net;
+using System.Net.Http.Json;
+using System.Data;
+using Application.Common.Interfaces;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Application.Common.Exceptions;
 using Application.Common.Utility.Security;
 using Application.Core.Permission_core;
@@ -138,6 +144,80 @@ public class CustomQueryMetadataTests
             grants[1].IsDelete=true;await db.SaveChangesAsync();
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
             Assert.Equal(12.34m,await source.QuerySingleAsync<decimal>("SELECT Score FROM dbo.LabRows"));
+
+            // Preview is separately gated, and all results use the same verified connection path.
+            grants[1].IsDelete=false;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Preview(first.QueryGuid,first.RevisionGuid,values));
+            config["Report:EnableCustomQueryPreview"]="true";
+            var initial=await service.Preview(first.QueryGuid,first.RevisionGuid,values);
+            Assert.True(initial.MetadataVerified);Assert.False(initial.HasMore);
+            Assert.Equal(new string?[]{"1","12.34","1"},Assert.Single(initial.Rows));
+            await source.ExecuteAsync("""
+                INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted) VALUES
+                   (2,NULL,99,@org,0),(1001,99,99,@other,0),(1002,99,99,@org,1);
+                DECLARE @i int=3;
+                WHILE @i<=105
+                BEGIN
+                   INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted) VALUES(@i,12.34,99,@org,0);
+                   SET @i=@i+1;
+                END;
+                """,new{org,other=Guid.NewGuid()});
+            var count=await store.Create(new(1,catalog.GUID,"تعداد","SELECT COUNT(Score) AS Total FROM dbo.LabRows",
+                Array.Empty<CustomQueryParameter>()));
+            var countResult=await service.Preview(count.QueryGuid,count.RevisionGuid,new Dictionary<string,string?>());
+            Assert.Equal("104",Assert.Single(Assert.Single(countResult.Rows)));
+            var all=await store.Create(new(1,catalog.GUID,"ردیف‌ها","SELECT Id, Score FROM dbo.LabRows",
+                Array.Empty<CustomQueryParameter>()));
+            var capped=await service.Preview(all.QueryGuid,all.RevisionGuid,new Dictionary<string,string?>());
+            Assert.Equal(100,capped.Rows.Count);Assert.True(capped.HasMore);Assert.Equal(100,capped.PreviewLimit);
+            Assert.All(capped.Rows,row=>Assert.InRange(int.Parse(row[0]!),1,105));
+            var nullable=await store.Create(new(1,catalog.GUID,"مقدار خالی","SELECT Score FROM dbo.LabRows WHERE Id = @id",
+                new[]{new CustomQueryParameter("@id","شناسه","integer",true,"user")}));
+            var nullResult=await service.Preview(nullable.QueryGuid,nullable.RevisionGuid,new Dictionary<string,string?>{{"@id","2"}});
+            Assert.Null(Assert.Single(Assert.Single(nullResult.Rows)));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Preview(first.QueryGuid,Guid.Empty,values));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Preview(first.QueryGuid,first.RevisionGuid,new Dictionary<string,string?>{{"@min","0.1"},{"@extra","2"}}));
+
+            // Actual HTTP route resolves the saved revision again, never accepts SQL from the caller.
+            builder.Host.UseDefaultServiceProvider(o=>{o.ValidateOnBuild=false;o.ValidateScopes=true;});
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.AddApplicationServices();
+            builder.Services.AddHttpContextAccessor();
+            builder.Services.AddScoped<ExternalService>();
+            builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlServer(admin.ConnectionString));
+            builder.Services.AddScoped<IApplicationDbContext>(sp=>sp.GetRequiredService<ApplicationDbContext>());
+            builder.Services.AddScoped<IDbConnection>(_=>new SqlConnection(admin.ConnectionString));
+            builder.Services.AddScoped<DapperRepository>();
+            builder.Services.AddScoped<ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
+            builder.Services.AddScoped<CustomQueryMetadataService>();
+            await using(var app=builder.Build())
+            {
+                new global::Web.Endpoints.Report().Map(app);
+                await app.StartAsync();
+                using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(35)};
+                http.DefaultRequestHeaders.Add("Authorization","Bearer report-local-demo:demo-admin");
+                http.DefaultRequestHeaders.Add("UserRole","101");
+                const string root="/Report/Report/Designer/CustomQueries";
+                var command=new CustomQueryPreviewCommand(count.QueryGuid,count.RevisionGuid,new Dictionary<string,string?>());
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanPreview);
+                using(var response=await http.PostAsJsonAsync(root+"/Preview",command))
+                {
+                    response.EnsureSuccessStatusCode();Assert.True(response.Headers.CacheControl!.NoStore);
+                    var result=await response.Content.ReadFromJsonAsync<CustomQueryPreviewResult>();
+                    Assert.Equal(count.RevisionGuid,result!.RevisionGuid);
+                    Assert.Equal("104",Assert.Single(Assert.Single(result.Rows)));
+                }
+                config["Report:EnableCustomQueryPreview"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanPreview);
+                using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:EnableCustomQueryPreview"]="true";
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
+                await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
+                using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                await app.StopAsync();
+            }
         }
         finally
         {
