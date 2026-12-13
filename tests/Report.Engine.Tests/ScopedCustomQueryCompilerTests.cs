@@ -1,0 +1,127 @@
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
+using Dapper;
+using Domain.Entities;
+using Microsoft.Data.SqlClient;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public class ScopedCustomQueryCompilerTests
+{
+    private sealed class Fixture
+    {
+        public Guid Org {get;}=Guid.NewGuid();
+        public Table Table {get;}=new(){SqlDatabaseGUID=Guid.NewGuid(),Schema="dbo",EnName="LabRows",Name="آزمایش",KeyName="Id"};
+        public SqlSourceInfo Physical {get;}
+        public Field[] Grants {get;}
+        public Fixture()
+        {
+            Physical=new("Table","dbo","LabRows",new[]{
+                new SourceColumn{ColumnName="Id",SystemTypeId=56},
+                new SourceColumn{ColumnName="Category",SystemTypeId=231},
+                new SourceColumn{ColumnName="Score",SystemTypeId=56},
+                new SourceColumn{ColumnName="Secret",SystemTypeId=56},
+                new SourceColumn{ColumnName="OrgLocationGUID",SystemTypeId=36},
+                new SourceColumn{ColumnName="IsDeleted",SystemTypeId=104}});
+            Grants=new[]{"Id","Category","Score"}.Select(n=>new Field{TableGUID=Table.GUID,EnName=n,Name=n,FieldType="int"}).ToArray();
+        }
+        public CustomQueryDraft Draft(string sql,params CustomQueryParameter[] parameters)
+            =>new(1,Table.SqlDatabaseGUID,"گزارش",sql,parameters);
+        public ScopedQueryPlan Compile(CustomQueryDraft draft,IReadOnlyDictionary<string,string?>? values=null)
+            =>ScopedCustomQueryCompiler.Compile(draft,Table,Physical,Grants,Org,values??new Dictionary<string,string?>());
+    }
+    private static CustomQueryParameter P(string name,string type="integer",bool required=true,string source="user")
+        =>new(name,"پارامتر",type,required,source);
+
+    [Fact]
+    public void RebuildsSqlAndBindsTypedValuesWithoutForwardingInput()
+    {
+        var f=new Fixture();
+        var draft=f.Draft("SELECT Category, COUNT(Score) AS Total FROM dbo.LabRows WHERE Score >= @min AND Category = @category GROUP BY Category; -- raw marker",
+            P("@min"),P("@category","text")) with{OutputLabels=new[]{new CustomQueryOutputLabel(2,"Total","تعداد")}};
+        var payload="x'; SELECT 1; --";
+        var plan=f.Compile(draft,new Dictionary<string,string?>{{"@min","5"},{"@category",payload}});
+        Assert.DoesNotContain("raw marker",plan.Sql);Assert.DoesNotContain(payload,plan.Sql);
+        Assert.Contains("[q].[OrgLocationGUID] = @CurrentOrgLocationGUID",plan.Sql);
+        Assert.Contains("[q].[IsDeleted] = 0",plan.Sql);
+        Assert.Contains("COUNT([q].[Score]) AS [Total]",plan.Sql);
+        Assert.Contains("GROUP BY [q].[Category]",plan.Sql);
+        Assert.Equal(f.Org,plan.Parameters.Get<Guid>("CurrentOrgLocationGUID"));
+        Assert.Equal(5L,plan.Parameters.Get<long>("queryParam0"));
+        Assert.Equal(payload,plan.Parameters.Get<string>("queryParam1"));
+        Assert.Equal("تعداد",plan.Outputs[1].Label);
+    }
+
+    [Theory]
+    [InlineData("SELECT Secret FROM dbo.LabRows")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE Secret = @p")]
+    [InlineData("SELECT COUNT(Secret) AS N FROM dbo.LabRows")]
+    [InlineData("SELECT COUNT(Id) AS N FROM dbo.LabRows GROUP BY Secret")]
+    [InlineData("SELECT * FROM dbo.LabRows")]
+    [InlineData("SELECT Id FROM dbo.LabRows ORDER BY Id")]
+    [InlineData("SELECT Id FROM dbo.LabRows WITH (NOLOCK)")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE Id = 1")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE Id = @p OR Score = @p")]
+    [InlineData("SELECT Id FROM dbo.Other")]
+    [InlineData("SELECT Id FROM dbo.LabRows UNION ALL SELECT Id FROM dbo.LabRows")]
+    [InlineData("SELECT Id FROM dbo.LabRows; DELETE FROM dbo.LabRows")]
+    [InlineData("WITH c AS (SELECT Id FROM dbo.LabRows) SELECT Id FROM c")]
+    public void DeniesUnpermittedFieldsAndUnsupportedShapes(string sql)
+    {
+        var f=new Fixture();
+        var hasParameter=sql.Contains("@p",StringComparison.Ordinal);
+        var draft=f.Draft(sql,hasParameter?new[]{P("@p")}:Array.Empty<CustomQueryParameter>());
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft,hasParameter?new Dictionary<string,string?>{{"@p","1"}}:null));
+    }
+
+    [Fact]
+    public void DeniesMissingScopeAndIncorrectParameters()
+    {
+        var f=new Fixture();var draft=f.Draft("SELECT Id FROM dbo.LabRows WHERE Score = @p",P("@p"));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft,new Dictionary<string,string?>{{"@p","1; SELECT 1"}}));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft,new Dictionary<string,string?>{{"@p","1"},{"@extra","2"}}));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft with{Parameters=new[]{P("@p","text")}},new Dictionary<string,string?>{{"@p","1"}}));
+        var system=f.Draft("SELECT Id FROM dbo.LabRows WHERE Score = @p",P("@p",source:"system"));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(system));
+        f.Table.EnableOrgLocationFilter=false;
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft,new Dictionary<string,string?>{{"@p","1"}}));
+        f.Table.EnableOrgLocationFilter=null;
+        Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,f.Physical with{ObjectType="View"},f.Grants,f.Org,new Dictionary<string,string?>{{"@p","1"}}));
+        Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,f.Physical,f.Grants,Guid.Empty,new Dictionary<string,string?>{{"@p","1"}}));
+    }
+
+    [Fact]
+    public async Task GeneratedAggregateAppliesOrganizationAndDeletionBeforeCounting()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.False(Environment.GetEnvironmentVariable("CI")=="true");
+            return;
+        }
+        var f=new Fixture();
+        var table="Rpt31D_"+Guid.NewGuid().ToString("N");
+        f.Table.EnName=table;
+        var physical=f.Physical with{Name=table};
+        await using var connection=new SqlConnection(cs);
+        await connection.OpenAsync();
+        var quoted=SqlSourceMetadata.Quote(table);
+        try
+        {
+            await connection.ExecuteAsync("CREATE TABLE dbo."+quoted+"(Id int, Category nvarchar(50), Score int NULL, Secret int, OrgLocationGUID uniqueidentifier, IsDeleted bit)");
+            await connection.ExecuteAsync("INSERT dbo."+quoted+" VALUES (1,N'A',5,10,@org,0),(2,N'A',9,20,@org,0),(3,N'A',NULL,30,@org,0),(4,N'A',99,40,@other,0),(5,N'A',99,50,@org,1),(6,N'B',1,60,@org,0)",
+                new{org=f.Org,other=Guid.NewGuid()});
+            var draft=f.Draft("SELECT Category, COUNT(Score) AS Total FROM dbo."+quoted+" WHERE Score >= @min GROUP BY Category",P("@min"));
+            var plan=ScopedCustomQueryCompiler.Compile(draft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>{{"@min","5"}});
+            var row=Assert.Single(await connection.QueryAsync(plan.Sql,plan.Parameters));
+            var values=(IDictionary<string,object>)row;
+            Assert.Equal("A",values["Category"]);Assert.Equal(2,values["Total"]);
+            var countDraft=f.Draft("SELECT COUNT(Score) AS Total FROM dbo."+quoted);
+            var countPlan=ScopedCustomQueryCompiler.Compile(countDraft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>());
+            Assert.Equal(3,await connection.QuerySingleAsync<int>(countPlan.Sql,countPlan.Parameters));
+        }
+        finally{await connection.ExecuteAsync("DROP TABLE IF EXISTS dbo."+quoted);}
+    }
+}
