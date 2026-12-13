@@ -47,7 +47,8 @@ public static class ScopedCustomQueryCompiler
         var hasCount=false;
         do
         {
-            var count=cursor.Take("COUNT")&&cursor.Peek("(");
+            var count=cursor.Peek("COUNT");
+            if(count)cursor.Require("COUNT");
             // COUNT is only accepted as a function in this subset, not an unquoted column name.
             if(count)cursor.Require("(");
             var col=Column(cursor.Identifier());
@@ -187,15 +188,17 @@ public static class ScopedCustomQueryCompiler
         public string Parameter()
         {
             if(End)throw Denied();
-            var text=tokens[index++].Text;
-            if(!CustomQueryDraftAnalyzer.ValidParameterName(text))throw Denied();
+            var token=tokens[index++];var text=token.Text;
+            if(token.TokenType!=TSqlTokenType.Variable||!CustomQueryDraftAnalyzer.ValidParameterName(text))throw Denied();
             return text;
         }
         public string Operator()
         {
-            foreach(var op in new[]{"=","<>","!=","<=",">=","<",">"})
+            foreach(var op in new[]{"<>","!=","<=",">=","="})
                 if(Take(op))return op;
-            // ScriptDom may tokenize a two-character comparison separately.
+            if(Take("<")){if(Take("="))return "<=";if(Take(">"))return "<>";return "<";}
+            if(Take(">")){if(Take("="))return ">=";return ">";}
+            if(Take("!")){Require("=");return "!=";}
             throw Denied();
         }
     }
