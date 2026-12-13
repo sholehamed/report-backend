@@ -37,7 +37,7 @@ public static class ReportParameterLookupTypes
         var trimmed=search.Trim();
         return trimmed.Length==0?null:trimmed;
     }
-    public static bool Supported(string? type)=>type is "integer" or "identifier" or "date" or "boolean" or "decimal" or "datetime";
+    public static bool Supported(string? type)=>type is "integer" or "identifier" or "date" or "boolean" or "decimal" or "datetime" or "text";
     public static bool Compatible(string type,int sqlType)=>type switch
     {
         "integer"=>sqlType is 48 or 52 or 56 or 127,
@@ -46,12 +46,14 @@ public static class ReportParameterLookupTypes
         "boolean"=>sqlType==104,
         "decimal"=>sqlType is 106 or 108,
         "datetime"=>sqlType==42,
+        "text"=>sqlType is 167 or 231,
         _=>false
     };
     // All values of the physical column must fit the exact decimal(28,8) transport domain.
-    public static bool CompatibleMetadata(string type,int sqlType,int precision,int scale)
+    public static bool CompatibleMetadata(string type,int sqlType,int precision,int scale,int maxLength=0)
         =>Compatible(type,sqlType)&&(type!="decimal"||precision is >=1 and <=28&&scale is >=0 and <=8&&scale<=precision&&precision-scale<=20)&&
-            (type!="datetime"||scale is >=0 and <=7);
+            (type!="datetime"||scale is >=0 and <=7)&&
+            (type!="text"||(sqlType==167?maxLength is >0 and <=256:maxLength is >0 and <=512&&maxLength%2==0));
 }
 
 // The catalog GUID is derived by the calling author/profile service from its saved parent,
