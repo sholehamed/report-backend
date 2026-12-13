@@ -1566,6 +1566,59 @@ public class CustomQueryMetadataTests
                 decimalGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,decimalSource));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,decimalQuerySource));
+                // Exact wall-clock timestamps: no timezone conversion or millisecond rounding.
+                await source.ExecuteAsync("ALTER TABLE dbo.LabLookupOptions ADD InstantValue datetime2(7) NULL, LegacyInstant datetime NULL, OffsetInstant datetimeoffset(7) NULL;");
+                await source.ExecuteAsync("""
+                    UPDATE dbo.LabLookupOptions SET InstantValue=CASE
+                        WHEN NumberValue=105 AND OrgLocationGUID=@org AND IsDeleted=0 THEN CONVERT(datetime2(7),'2026-03-21T23:59:59.1234567',126)
+                        WHEN NumberValue=1 AND OrgLocationGUID=@org AND IsDeleted=0 THEN CONVERT(datetime2(7),'2026-03-21T00:00:00',126)
+                        WHEN OrgLocationGUID<>@org OR IsDeleted=1 THEN CONVERT(datetime2(7),'2026-03-22T00:00:00',126) ELSE NULL END,
+                        LegacyInstant='2026-03-21T00:00:00',OffsetInstant='2026-03-21T00:00:00+03:30';
+                    """,new{org});
+                var instantFields=new[]{"InstantValue","LegacyInstant","OffsetInstant"}.Select(n=>new Field{
+                    TableGUID=lookupTable.GUID,EnName=n,Name="زمان",FieldType="datetime",CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                var instantGrants=instantFields.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
+                db.AddRange(instantFields);db.AddRange(instantGrants);await db.SaveChangesAsync();
+                var instantSource=new ReportParameterTableSource(lookupTable.GUID,instantFields[0].GUID,"datetime");
+                const string midnight="2026-03-21T00:00:00.0000000",preciseInstant="2026-03-21T23:59:59.1234567";
+                Assert.Equal(new[]{midnight,preciseInstant},(await lookup.Options(catalog.GUID,instantSource)).Options.Select(o=>o.Value));
+                Assert.Equal(new ReportParameterOption(preciseInstant,preciseInstant),
+                    Assert.Single((await lookup.Options(catalog.GUID,instantSource,search:"1234567")).Options));
+                Assert.Equal(midnight,Assert.Single((await lookup.Options(catalog.GUID,instantSource,search:".0000000")).Options).Value);
+                await lookup.RequireValue(catalog.GUID,instantSource,preciseInstant);
+                await lookup.RequireValue(catalog.GUID,instantSource,"2026-03-21T00:00:00");
+                foreach(var invalidInstant in new[]{"2026-03-22T00:00:00","2026-03-21T23:59:59.1234568","2026-03-21T23:59:59.12345678","2026-03-21T23:59:59Z","2026-03-21T23:59:59+03:30"})
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,instantSource,invalidInstant));
+                foreach(var unsupported in instantFields.Skip(1))
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,instantSource with{FieldGuid=unsupported.GUID}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,instantSource with{Type="date"}));
+                var instantQuery=await store.Create(new(1,catalog.GUID,"گزینه زمان","SELECT InstantValue, LegacyInstant FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+                var instantQuerySource=new ReportParameterQuerySource(instantQuery.QueryGuid,instantQuery.RevisionGuid,1,"datetime");
+                Assert.Equal((await lookup.Options(catalog.GUID,instantSource)).Options.ToArray(),(await queryLookup.Options(catalog.GUID,instantQuerySource)).Options.ToArray());
+                await queryLookup.VerifyValues(catalog.GUID,instantQuerySource,new[]{preciseInstant,midnight});
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,instantQuerySource,new[]{"2026-03-21T23:59:59.1234568"}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,instantQuerySource with{ValueOrdinal=2}));
+                Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(instantFields[0].GUID,"datetime",preciseInstant)})).Options).Value);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource,
+                    conditions:new[]{new ParameterCascadeCondition(instantFields[1].GUID,"datetime",null)}));
+                var instantTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش زمان",
+                    "SELECT InstantValue FROM dbo.LabLookupOptions WHERE InstantValue = @instant GROUP BY InstantValue",
+                    new[]{new CustomQueryParameter("@instant","زمان","datetime",true,"user")}));
+                var instantDesign=await designs.Create("طرح زمان",instantTargetQuery.QueryGuid,instantTargetQuery.RevisionGuid,new[]{1},
+                    new Dictionary<string,string?>{{"@instant",preciseInstant}});
+                var instantTarget=Assert.Single(await profiles.Targets("query",instantDesign.Guid));
+                var instantParameter=new ReportParameterDefinition(Guid.NewGuid(),"instant","datetime","single",true,
+                    new("زمان","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{preciseInstant}),new[]{instantTarget.Binding},instantSource);
+                var instantProfile=await profiles.Create("پروفایل زمان","query",instantDesign.Guid,new(1,new[]{instantParameter}),null);
+                Assert.Equal(preciseInstant,Assert.Single(Assert.Single((await profiles.Preview(instantProfile.Guid,null)).Rows)));
+                var instantQueryParameter=instantParameter with{ValueSource="query",TableSource=null,QuerySource=instantQuerySource};
+                var instantQueryProfile=await profiles.Create("پروفایل کوئری زمان","query",instantDesign.Guid,new(1,new[]{instantQueryParameter}),null);
+                Assert.Equal(midnight,Assert.Single(Assert.Single((await profiles.Preview(instantQueryProfile.Guid,
+                    new[]{new ReportParameterInput(instantParameter.Id,new("value",new[]{midnight}))})).Rows)));
+                instantGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,instantSource));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,instantQuerySource));
                 await app.StopAsync();
             }
         }
