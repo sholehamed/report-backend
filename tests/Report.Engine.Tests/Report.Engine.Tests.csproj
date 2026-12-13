@@ -12,5 +12,6 @@
     <None Include="../../docs/sql/RPT-04-permission.sql" Link="RPT-04-permission.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-31B-custom-query-storage.sql" Link="RPT-31B-custom-query-storage.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-32A-query-report-design.sql" Link="RPT-32A-query-report-design.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/sql/RPT-32C3-composed-report-design.sql" Link="RPT-32C3-composed-report-design.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
