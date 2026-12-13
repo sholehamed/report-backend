@@ -10,6 +10,14 @@ public sealed record ReportParameterProfileDto(Guid Guid,string Name,string Desi
 {
     public bool MetadataVerified=>false;
 }
+public sealed record ReportParameterTargetCatalog(string DesignKind,Guid DesignGuid,IReadOnlyList<ReportParameterTarget> Targets)
+{
+    public bool MetadataVerified=>false;
+}
+public sealed record ReportParameterProfileValidation(bool Valid)
+{
+    public bool MetadataVerified=>true;
+}
 public sealed record ReportParameterProfileItem(Guid Guid,string Name);
 public sealed record ReportParameterProfilePage(int Page,bool HasMore,IReadOnlyList<ReportParameterProfileItem> Items);
 public sealed record ReportParameterProfilePreview(Guid ProfileGuid,IReadOnlyList<CustomQueryVerifiedColumn> Columns,
@@ -69,7 +77,8 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
             if(source.Kind!="query"||source.TableGuid!=null||source.QueryGuid==null||source.QueryGuid==Guid.Empty||
                 source.RevisionGuid==null||source.RevisionGuid==Guid.Empty)throw Denied();
             var snapshot=await store.Read(source.QueryGuid.Value,source.RevisionGuid.Value,ct);
-            targets.AddRange(ReportParameterContract.SqlTargets(source.InstanceGuid,snapshot.RevisionGuid,snapshot.Draft));
+            var side=source.InstanceGuid==definition.Left.InstanceGuid?"منبع اول":"منبع دوم";
+            targets.AddRange(ReportParameterContract.SqlTargets(source.InstanceGuid,snapshot.RevisionGuid,snapshot.Draft,side+" · "+snapshot.Draft.Title));
         }
         return new(kind,id,definition.Left.InstanceGuid,definition.Right.InstanceGuid,targets);
     }
@@ -80,6 +89,9 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         _=await RequireScope();
         return (await ResolveParent(kind,designGuid,ct)).Targets;
     }
+
+    public async Task<ReportParameterTargetCatalog> DescribeTargets(string kind,Guid designGuid,CancellationToken ct=default)
+        =>new(kind,designGuid,await Targets(kind,designGuid,ct));
 
     private static ReportParameterDocument Decode(string json)
     {
@@ -113,17 +125,33 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
     private static ReportParameterProfileDto Dto(ReportParameterProfile row,Parent parent,ReportParameterDocument document)
         =>new(row.GUID,row.Name,parent.Kind,parent.Id,document);
 
-    public async Task<ReportParameterProfileDto> Create(string name,string kind,Guid designGuid,ReportParameterDocument document,
-        IReadOnlyList<ReportParameterInput>? sampleInputs,CancellationToken ct=default)
+    private async Task<(Parent Parent,ReportParameterDocument Document,string Json)> Prepare(
+        string kind,Guid designGuid,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? sampleInputs,Scope scope,CancellationToken ct)
     {
-        var scope=await RequireScope();
-        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>256||document==null)throw Denied();
+        if(document==null||document.Parameters==null||document.Parameters.Count is <1 or >100)throw Denied();
         var parent=await ResolveParent(kind,designGuid,ct);
         // Freeze the typed definition before validating. Sample inputs are never serialized.
         var json=JsonSerializer.Serialize(document,Json);
         var frozen=Decode(json);
         var bound=Bind(parent,frozen,sampleInputs,scope.Org);
         await VerifyParent(parent,bound,ct);
+        return (parent,frozen,json);
+    }
+
+    public async Task<ReportParameterProfileValidation> Validate(string kind,Guid designGuid,ReportParameterDocument document,
+        IReadOnlyList<ReportParameterInput>? sampleInputs,CancellationToken ct=default)
+    {
+        var scope=await RequireScope();
+        _=await Prepare(kind,designGuid,document,sampleInputs,scope,ct);
+        return new(true);
+    }
+
+    public async Task<ReportParameterProfileDto> Create(string name,string kind,Guid designGuid,ReportParameterDocument document,
+        IReadOnlyList<ReportParameterInput>? sampleInputs,CancellationToken ct=default)
+    {
+        var scope=await RequireScope();
+        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>256)throw Denied();
+        var (parent,frozen,json)=await Prepare(kind,designGuid,document,sampleInputs,scope,ct);
         var row=new ReportParameterProfile{Name=name.Trim(),OwnerRoleGuid=scope.Role,OrganizationGuid=scope.Org,
             QueryDesignGuid=kind=="query"?designGuid:null,ComposedDesignGuid=kind=="composition"?designGuid:null,
             DocumentJson=json,Created=DateTime.UtcNow};
