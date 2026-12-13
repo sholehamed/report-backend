@@ -21,6 +21,10 @@ public sealed record ParameterProfileDependentOptionsQuery(string DesignKind,Gui
 public sealed record ParameterProfileQueryOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterQuerySource Source,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 public sealed record ParameterProfileQuerySourceColumnsQuery(string DesignKind,Guid DesignGuid,Guid QueryGuid,Guid RevisionGuid):IRequest<CustomQueryVerifiedMetadata>,ISensitiveRequest;
 
+public sealed record ParameterProfileQuerySourceInputsQuery(string DesignKind,Guid DesignGuid,Guid QueryGuid,Guid RevisionGuid):IRequest<QueryLookupInputCatalog>,ISensitiveRequest;
+public sealed record ParameterProfileBoundQuerySourceColumnsQuery(string DesignKind,Guid DesignGuid,Guid QueryGuid,Guid RevisionGuid,
+    IReadOnlyList<QueryLookupInput> SampleInputs):IRequest<CustomQueryVerifiedMetadata>,ISensitiveRequest;
+
 public sealed class ReportParameterProfileHandler(ReportParameterProfileService profiles,IConfiguration configuration):
     IRequestHandler<ParameterProfileTargetsQuery,ReportParameterTargetCatalog>,
     IRequestHandler<ParameterProfileValidateCommand,ReportParameterProfileValidation>,
@@ -32,7 +36,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<ParameterProfileDependentOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<ParameterProfileQueryOptionsQuery,ReportParameterLookupPage>,
-    IRequestHandler<ParameterProfileQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>
+    IRequestHandler<ParameterProfileQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>,
+    IRequestHandler<ParameterProfileQuerySourceInputsQuery,QueryLookupInputCatalog>,
+    IRequestHandler<ParameterProfileBoundQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>
 {
     public static bool Enabled(IConfiguration configuration)
         =>configuration.GetValue<bool>("Report:EnableReportParameterProfiles")&&
@@ -48,6 +54,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
 
     public static bool QueryOptionsEnabled(IConfiguration configuration)
         =>Enabled(configuration)&&ReportParameterQueryLookupShape.Enabled(configuration);
+
+    public static bool QueryInputBindingsEnabled(IConfiguration configuration)
+        =>Enabled(configuration)&&ReportParameterQueryInputBinding.Enabled(configuration);
 
     private void RequireEnabled()
     {
@@ -93,6 +102,14 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     public Task<CustomQueryVerifiedMetadata> Handle(ParameterProfileQuerySourceColumnsQuery request,CancellationToken ct)
     {
         RequireEnabled();return profiles.QuerySourceColumns(request.DesignKind,request.DesignGuid,request.QueryGuid,request.RevisionGuid,ct);
+    }
+    public Task<QueryLookupInputCatalog> Handle(ParameterProfileQuerySourceInputsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.QuerySourceInputs(request.DesignKind,request.DesignGuid,request.QueryGuid,request.RevisionGuid,ct);
+    }
+    public Task<CustomQueryVerifiedMetadata> Handle(ParameterProfileBoundQuerySourceColumnsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.BoundQuerySourceColumns(request.DesignKind,request.DesignGuid,request.QueryGuid,request.RevisionGuid,request.SampleInputs,ct);
     }
     public Task<ReportParameterProfilePreview> Handle(ParameterProfilePreviewQuery request,CancellationToken ct)
     {
