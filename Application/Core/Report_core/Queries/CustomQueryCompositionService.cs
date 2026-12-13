@@ -20,8 +20,14 @@ public sealed record CompositionPreviewResult(IReadOnlyList<CustomQueryVerifiedC
     public int PreviewLimit=>100;
 }
 
+public sealed record CompositionSourceDescription(Guid InstanceGuid,IReadOnlyList<CustomQueryVerifiedColumn> Columns)
+{
+    public bool MetadataVerified=>true;
+}
 public interface ICustomQueryCompositionVerifier
 {
+    Task<IReadOnlyList<CustomQueryVerifiedColumn>> DescribeSource(string catalogName,ResolvedCompositionSource source,
+        Guid organization,CancellationToken ct);
     Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
         IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview=true,
@@ -67,6 +73,26 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
         if(allowed.Count==0||source.FieldGuids.Any(id=>id==Guid.Empty||!allowed.Any(f=>f.GUID==id)))throw Denied();
         return new(source.InstanceGuid,registered,allowed,draft,source.FieldGuids.ToArray(),
             new Dictionary<string,string?>(source.Values));
+    }
+
+    public async Task<CompositionSourceDescription> Inspect(CompositionSourceRef source,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||!await store.CanAuthor())throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var role=policy.Role;var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||org==Guid.Empty)throw Denied();
+            var resolved=await Resolve(source,role.Value,budget.Token);
+            var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==resolved.Registered.SqlDatabaseGUID,budget.Token);
+            if(catalog==null||catalog.IsDelete||string.IsNullOrWhiteSpace(catalog.EnName))throw Denied();
+            var columns=await verifier.DescribeSource(catalog.EnName,resolved,org,budget.Token);
+            return new(resolved.InstanceGuid,columns);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
     public Task<CompositionPreviewResult> Preview(CompositionPreviewRequest request,CancellationToken ct=default,
