@@ -136,20 +136,10 @@ public static class ReportParameterContract
         IReadOnlyList<ReportParameterTarget> targets,Guid childId,IReadOnlyList<ReportParameterInput>? supplied,Guid organization)
     {
         if(childId==Guid.Empty||supplied==null||supplied.Count>100||targets==null||targets.Count>200)throw Denied();
-        var ordered=ReportParameterCascade.Order(document);
-        var child=ordered.SingleOrDefault(p=>p.Id==childId)??throw Denied();
-        if(child.Dependencies==null||child.Dependencies.Count==0||child.ValueSource!="table")throw Denied();
-        if(ordered.Count(p=>p.ValueSource=="table")>16)throw Denied();
-        var byId=ordered.ToDictionary(p=>p.Id);
-        var included=new HashSet<Guid>();
-        void Include(ReportParameterDefinition p)
-        {
-            if(!included.Add(p.Id))return;
-            foreach(var edge in p.Dependencies??Array.Empty<ReportParameterDependency>())Include(byId[edge.ParentParameterId]);
-        }
-        Include(child);
+        var selected=ReportParameterCascade.OptionContext(document,childId);
+        var child=selected[^1];
+        var included=selected.Select(p=>p.Id).ToHashSet();
         if(supplied.Any(v=>v==null||v.ParameterId==childId||!included.Contains(v.ParameterId)))throw Denied();
-        var selected=ordered.Where(p=>included.Contains(p.Id)).ToArray();
         var requested=new HashSet<ReportParameterBinding>();
         foreach(var p in selected)
         {
