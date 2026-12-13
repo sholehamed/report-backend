@@ -139,7 +139,7 @@ public static class ScopedCustomQueryCompiler
     private static void Bind(DynamicParameters args,string name,CustomQueryParameter definition,string? value)
     {
         var (parsed,type)=ReportParameterScalar.Parse(definition.Type,definition.Required,value);
-        args.Add(name,parsed,type,size:type==DbType.String?4000:null,precision:type==DbType.Decimal?(byte)28:null,scale:type==DbType.Decimal?(byte)8:null);
+        args.Add(name,parsed,type,size:type==DbType.String?4000:null,precision:type==DbType.Decimal?(byte)28:null,scale:type==DbType.Decimal?(byte)8:type==DbType.DateTime2?(byte)7:null);
     }
 
     // Grammar consumes every non-comment token. Unknown syntax is not silently discarded.
