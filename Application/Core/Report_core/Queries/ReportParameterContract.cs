@@ -13,7 +13,9 @@ public sealed record ReportParameterDefinition(Guid Id,string Key,string Type,st
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     ReportParameterTableSource? TableSource=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyList<ReportParameterDependency>? Dependencies=null);
+    IReadOnlyList<ReportParameterDependency>? Dependencies=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ReportParameterQuerySource? QuerySource=null);
 public sealed record ReportParameterDocument(int ContractVersion,IReadOnlyList<ReportParameterDefinition> Parameters);
 public sealed record ReportParameterInput(Guid ParameterId,ReportParameterValue Value);
 
@@ -24,7 +26,7 @@ public sealed record ReportParameterBindings(
     IReadOnlyDictionary<Guid,Dictionary<string,string?>> SqlValues,
     IReadOnlyDictionary<Guid,List<RuntimeValue>> FilterValues);
 
-internal sealed record ParameterLookupRequirement(ReportParameterTableSource Source,IReadOnlyList<string> Values,IReadOnlyList<ParameterCascadeCondition> Conditions);
+internal sealed record ParameterLookupRequirement(ReportParameterTableSource? Source,IReadOnlyList<string> Values,IReadOnlyList<ParameterCascadeCondition> Conditions,ReportParameterQuerySource? QuerySource=null);
 
 public static class ReportParameterContract
 {
@@ -80,7 +82,7 @@ public static class ReportParameterContract
             "range"=>p.Type is "integer" or "decimal" or "date"&&p.Cardinality=="range",
             "select"=>p.Cardinality=="single",
             "multi"=>p.Cardinality=="multi",_=>false};
-        var selection=p.ValueSource is "manual" or "table";
+        var selection=p.ValueSource is "manual" or "table" or "query";
         if(!compatible||selection&&v.Control is not ("select" or "multi")||
             !selection&&v.Control is "select" or "multi")throw Denied();
         if(p.ValueSource=="organization"&&(p.Type!="identifier"||p.Cardinality!="single"||!p.Required||
@@ -195,7 +197,7 @@ public static class ReportParameterContract
         {
             if(p==null||!Id(p.Id)||!ids.Add(p.Id)||!Text(p.Key,64)||!CustomQueryDraftAnalyzer.ValidParameterName("@"+p.Key)||
                 !keys.Add(p.Key)||!ReportParameterScalar.IsSupported(p.Type)||p.Cardinality is not ("single" or "range" or "multi")||
-                p.ValueSource is not ("free" or "manual" or "organization" or "table")||p.Options==null||p.Options.Count>100||
+                p.ValueSource is not ("free" or "manual" or "organization" or "table" or "query")||p.Options==null||p.Options.Count>100||
                 p.Bindings==null||p.Bindings.Count is <1 or >32)throw Denied();
             if(p.ValueSource=="table")
             {
@@ -205,6 +207,13 @@ public static class ReportParameterContract
                     !ReportParameterLookupTypes.Supported(p.Type)||p.Cardinality!="single"||p.Presentation?.Control!="select")throw Denied();
             }
             else if(p.TableSource!=null)throw Denied();
+            if(p.ValueSource=="query")
+            {
+                if(lookups==null||lookups.Count>=16||!ReportParameterQueryLookupShape.Valid(p.QuerySource)||
+                    p.QuerySource!.Type!=p.Type||p.Cardinality!="single"||p.Presentation?.Control!="select"||
+                    p.Dependencies?.Count>0)throw Denied();
+            }
+            else if(p.QuerySource!=null)throw Denied();
             ValidatePresentation(p);
             if((p.ValueSource=="manual")!=(p.Options.Count>0))throw Denied();
             var distinctOptions=new HashSet<object>();
@@ -234,7 +243,7 @@ public static class ReportParameterContract
             if(value==null&&(p.Required||resolved.Any(t=>t.Required))&&!allowMissingForOptions)throw Denied();
             if(value!=null)ValidateValue(p,value,resolved);
             effective.Add(p.Id,(p.Type,value?.Mode=="value"&&p.Cardinality=="single"?value.Values[0]:null));
-            if(p.ValueSource=="table")
+            if(p.ValueSource is "table" or "query")
             {
                 if(resolved.Any(t=>t.Binding.Kind!="sql"))throw Denied();
                 var requiredValues=new[]{p.Default,value}.Where(v=>v?.Mode=="value")
@@ -245,7 +254,7 @@ public static class ReportParameterContract
                     return new ParameterCascadeCondition(edge.MatchFieldGuid,parent.Type,parent.Value);
                 }).ToArray();
                 if(requiredValues.Length>0&&conditions.Any(x=>x.Value==null))throw Denied();
-                lookups!.Add(new(p.TableSource!,requiredValues,conditions));
+                lookups!.Add(new(p.TableSource,requiredValues,conditions,p.QuerySource));
             }
             foreach(var target in resolved)
             {
