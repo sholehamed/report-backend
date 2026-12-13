@@ -45,7 +45,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     // Internal composed path: both inputs are resolved by the application and verified on this session.
     public async Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
-        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct)
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview=true,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null)
     {
         if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
             !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
@@ -61,7 +62,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                 :new ScopedTableDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.FieldGuids);
             var plan=ScopedDatasetComposition.Compile(Bind(left,a),Bind(right,b),joinKind,keys,projection,organization);
             var outputs=plan.Outputs.Select(o=>new ScopedQueryOutput(o.Ordinal,"c"+o.Ordinal,o.Label,o.SqlType)).ToArray();
-            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,true,ct);
+            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
@@ -136,7 +137,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     }
 
     private static async Task<CustomQueryPreviewData> DescribeAndRead(SqlConnection connection,string statement,
-        DynamicParameters parameters,string declarations,IReadOnlyList<ScopedQueryOutput> outputs,bool preview,CancellationToken ct)
+        DynamicParameters parameters,string declarations,IReadOnlyList<ScopedQueryOutput> outputs,bool preview,CancellationToken ct,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null)
     {
         CommandDefinition Cmd(string sql,object? args=null)=>Command(sql,args,ct);
             // SQL Server describes the generated SELECT without executing its result rows.
@@ -160,6 +162,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                 result.Add(new(expected.Ordinal,label,expected.SqlType,column.SqlTypeName,column.MaxLength.Value,
                     column.Precision.Value,column.Scale.Value,column.Nullable.Value));
             }
+            if(expectedSchema!=null&&!expectedSchema.SequenceEqual(result))throw Denied();
             if(!preview)return new(result,Array.Empty<IReadOnlyList<string?>>(),false);
             if(result.Count>64||result.Any(c=>c.MaxLength<0||c.MaxLength>8000))throw Denied();
             // The input SQL is never sent. Bound the generated result, not the underlying aggregate.
