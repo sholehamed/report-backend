@@ -1,0 +1,202 @@
+using System.Data;
+using System.Globalization;
+using Application.Common.Exceptions;
+using Dapper;
+using Microsoft.SqlServer.TransactSql.ScriptDom;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record ScopedQueryOutput(int Ordinal,string Name,string Label,int SqlType);
+public sealed record ScopedQueryPlan(string Sql,DynamicParameters Parameters,IReadOnlyList<ScopedQueryOutput> Outputs);
+
+// Internal compiler; callers must resolve catalog, source, field grants and organization on the server.
+// Never forwards the author's SQL or executes a connection.
+public static class ScopedCustomQueryCompiler
+{
+    private static ServiceExeption Denied()=>new("ساختار یا دسترسی کوئری برای اجرای محدود معتبر نیست.");
+    public static ScopedQueryPlan Compile(CustomQueryDraft draft,Table registered,SqlSourceInfo physical,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values)
+    {
+        if(draft==null||registered==null||physical==null||allowed==null||values==null||organization==Guid.Empty||
+            registered.IsDelete||registered.GUID==Guid.Empty||registered.SqlDatabaseGUID!=draft.CatalogGuid||
+            physical.ObjectType!="Table"||physical.Schema!=registered.Schema||physical.Name!=registered.EnName)
+            throw Denied();
+        var analysis=CustomQueryDraftAnalyzer.Analyze(draft);
+        if(!analysis.StructurallyValid||analysis.OutputInspection?.Complete!=true)throw Denied();
+        // Strict initial policy: both predicates must be available; disabled or absent is denied.
+        var filters=SqlSourceMetadata.ResolveFilters(physical,registered);
+        if(filters.Organization==null||filters.Deleted==null)throw Denied();
+
+        var parser=new TSql160Parser(true);
+        var tokens=parser.GetTokenStream(new StringReader(draft.Sql),out var errors);
+        if(errors.Count!=0)throw Denied();
+        var cursor=new Cursor(tokens.Where(t=>t.TokenType is not (TSqlTokenType.WhiteSpace or TSqlTokenType.SingleLineComment or TSqlTokenType.MultilineComment or TSqlTokenType.EndOfFile)).ToArray());
+        var grants=allowed.Where(f=>!f.IsDelete&&f.TableGUID==registered.GUID).ToArray();
+        SourceColumn Column(string name)
+        {
+            if(grants.Count(f=>f.EnName==name)!=1)throw Denied();
+            var matches=physical.Columns.Where(c=>c.ColumnName==name).ToArray();
+            if(matches.Length!=1||ReportFilterSql.Type(matches[0].SystemTypeId)=="other")throw Denied();
+            return matches[0];
+        }
+        static string Col(SourceColumn c)=>"[q]."+SqlSourceMetadata.Quote(c.ColumnName);
+        cursor.Require("SELECT");
+        var outputs=new List<ScopedQueryOutput>();
+        var projected=new List<string>();
+        var nonAggregated=new HashSet<string>(StringComparer.Ordinal);
+        var hasCount=false;
+        do
+        {
+            var count=cursor.Take("COUNT")&&cursor.Peek("(");
+            // COUNT is only accepted as a function in this subset, not an unquoted column name.
+            if(count)cursor.Require("(");
+            var col=Column(cursor.Identifier());
+            if(count){cursor.Require(")");cursor.Require("AS");hasCount=true;}
+            var name=count?cursor.Identifier():cursor.Take("AS")?cursor.Identifier():col.ColumnName;
+            if(!count)nonAggregated.Add(col.ColumnName);
+            var ordinal=outputs.Count+1;
+            var expected=analysis.OutputInspection.Columns.ElementAtOrDefault(ordinal-1);
+            if(expected==null||expected.Name!=name)throw Denied();
+            var label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==ordinal)?.Label??name;
+            outputs.Add(new(ordinal,name,label,count?56:col.SystemTypeId));
+            projected.Add((count?"COUNT("+Col(col)+")":Col(col))+" AS "+SqlSourceMetadata.Quote(name));
+        }while(cursor.Take(","));
+        if(outputs.Count!=analysis.OutputInspection.Columns.Count)throw Denied();
+        cursor.Require("FROM");
+        if(cursor.Identifier()!=registered.Schema)throw Denied();
+        cursor.Require(".");
+        if(cursor.Identifier()!=registered.EnName)throw Denied();
+
+        var args=new DynamicParameters();
+        args.Add("CurrentOrgLocationGUID",organization,DbType.Guid);
+        var conditions=filters.Predicates("q").ToList();
+        var declarations=draft.Parameters.ToDictionary(p=>p.Name,StringComparer.OrdinalIgnoreCase);
+        var input=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase);
+        foreach(var v in values)
+            if(v.Key==null||!input.TryAdd(v.Key,v.Value)||!declarations.TryGetValue(v.Key,out var d)||d.Source!="user")throw Denied();
+        var bound=new Dictionary<string,(string Name,string Type)>(StringComparer.OrdinalIgnoreCase);
+        if(cursor.Take("WHERE"))
+        {
+            do
+            {
+                var col=Column(cursor.Identifier());
+                var op=cursor.Operator();
+                var parameter=cursor.Parameter();
+                if(!declarations.TryGetValue(parameter,out var definition)||!Compatible(col.SystemTypeId,definition.Type))throw Denied();
+                if(!bound.TryGetValue(parameter,out var binding))
+                {
+                    var name="queryParam"+bound.Count;
+                    var value=input.GetValueOrDefault(parameter);
+                    if(definition.Source=="system")
+                    {
+                        if(!parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase)||definition.Type!="identifier")throw Denied();
+                        value=organization.ToString("D");
+                    }
+                    else if(parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase))throw Denied();
+                    Bind(args,name,definition,value);
+                    binding=(name,definition.Type);bound.Add(parameter,binding);
+                }
+                conditions.Add(Col(col)+" "+op+" @"+binding.Name);
+            }while(cursor.Take("AND"));
+        }
+        if(bound.Count!=declarations.Count)throw Denied();
+        var grouping=new List<SourceColumn>();
+        if(cursor.Take("GROUP"))
+        {
+            cursor.Require("BY");
+            do{grouping.Add(Column(cursor.Identifier()));}while(cursor.Take(","));
+            if(grouping.Select(c=>c.ColumnName).Distinct(StringComparer.Ordinal).Count()!=grouping.Count)throw Denied();
+        }
+        cursor.Take(";");
+        if(!cursor.End)throw Denied();
+        if(hasCount||grouping.Count>0)
+            if(!nonAggregated.IsSubsetOf(grouping.Select(c=>c.ColumnName)))throw Denied();
+        var sql="SELECT "+string.Join(", ",projected)+" FROM "+SqlSourceMetadata.Quote(physical.Schema)+"."+SqlSourceMetadata.Quote(physical.Name)+
+            " AS [q] WHERE "+string.Join(" AND ",conditions.Select(c=>"("+c+")"));
+        if(grouping.Count>0)sql+=" GROUP BY "+string.Join(", ",grouping.Select(Col));
+        return new(sql,args,outputs);
+    }
+
+    private static bool Compatible(int sqlType,string type)=>type switch
+    {
+        "integer"=>sqlType is 48 or 52 or 56 or 127,
+        "decimal"=>sqlType is 48 or 52 or 56 or 127 or 106 or 108 or 60 or 122,
+        "text"=>sqlType is 167 or 175 or 231 or 239,
+        "boolean"=>sqlType==104,"identifier"=>sqlType==36,
+        "date"=>sqlType==40,"datetime"=>sqlType is 42 or 58 or 61,_=>false
+    };
+    private static void Bind(DynamicParameters args,string name,CustomQueryParameter definition,string? value)
+    {
+        if(value==null&&definition.Required)throw Denied();
+        var culture=CultureInfo.InvariantCulture;
+        var numeric=NumberStyles.AllowLeadingSign|NumberStyles.AllowDecimalPoint;
+        object? parsed=null;
+        DbType type;
+        switch(definition.Type)
+        {
+            case "text":
+                type=DbType.String;if(value?.Length>4000)throw Denied();parsed=value;break;
+            case "integer":
+                type=DbType.Int64;
+                if(value!=null){if(!long.TryParse(value,NumberStyles.AllowLeadingSign,culture,out var i))throw Denied();parsed=i;}break;
+            case "decimal":
+                type=DbType.Decimal;
+                if(value!=null)
+                {
+                    if(!decimal.TryParse(value,numeric,culture,out var n)||Math.Abs(n)>=100000000000000000000m||decimal.Round(n,8)!=n)throw Denied();
+                    parsed=n;
+                }break;
+            case "boolean":
+                type=DbType.Boolean;
+                if(value!=null){if(value is not ("0" or "1" or "true" or "false"))throw Denied();parsed=value is "1" or "true";}break;
+            case "identifier":
+                type=DbType.Guid;
+                if(value!=null){if(!Guid.TryParseExact(value,"D",out var g))throw Denied();parsed=g;}break;
+            case "date":
+                type=DbType.Date;
+                if(value!=null){if(!DateTime.TryParseExact(value,"yyyy-MM-dd",culture,DateTimeStyles.None,out var date))throw Denied();parsed=date;}break;
+            case "datetime":
+                type=DbType.DateTime2;
+                if(value!=null){if(!DateTime.TryParseExact(value,new[]{"yyyy-MM-dd'T'HH:mm:ss","yyyy-MM-dd'T'HH:mm:ss.FFFFFFF"},culture,DateTimeStyles.None,out var dateTime))throw Denied();parsed=dateTime;}break;
+            default:throw Denied();
+        }
+        args.Add(name,parsed,type,size:type==DbType.String?4000:null,precision:type==DbType.Decimal?(byte)28:null,scale:type==DbType.Decimal?(byte)8:null);
+    }
+
+    // Grammar consumes every non-comment token. Unknown syntax is not silently discarded.
+    private sealed class Cursor(TSqlParserToken[] tokens)
+    {
+        private int index;
+        public bool End=>index==tokens.Length;
+        public bool Peek(string text)=>!End&&string.Equals(tokens[index].Text,text,StringComparison.OrdinalIgnoreCase);
+        public bool Take(string text){if(!Peek(text))return false;index++;return true;}
+        public void Require(string text){if(!Take(text))throw Denied();}
+        public string Identifier()
+        {
+            if(End)throw Denied();
+            var token=tokens[index++];
+            var text=token.Text;
+            if(token.TokenType==TSqlTokenType.Identifier&&text.Length is >0 and <=128)return text;
+            if(text.Length>=2&&text[0]=='['&&text[^1]==']')
+            {
+                var decoded=text[1..^1].Replace("]]","]");
+                if(decoded.Length is >0 and <=128)return decoded;
+            }
+            throw Denied();
+        }
+        public string Parameter()
+        {
+            if(End)throw Denied();
+            var text=tokens[index++].Text;
+            if(!CustomQueryDraftAnalyzer.ValidParameterName(text))throw Denied();
+            return text;
+        }
+        public string Operator()
+        {
+            foreach(var op in new[]{"=","<>","!=","<=",">=","<",">"})
+                if(Take(op))return op;
+            // ScriptDom may tokenize a two-character comparison separately.
+            throw Denied();
+        }
+    }
+}
