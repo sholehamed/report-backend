@@ -1,3 +1,4 @@
+using System.Globalization;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
 using Dapper;
@@ -15,6 +16,17 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     public async Task<IReadOnlyList<CustomQueryVerifiedColumn>> Verify(CustomQueryDraft draft,string catalogName,Table registered,
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct)
+        =>(await Run(draft,catalogName,registered,allowed,organization,values,false,ct)).Columns;
+
+    public Task<CustomQueryPreviewData> Preview(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        return Run(draft,catalogName,registered,allowed,organization,values,true,ct);
+    }
+
+    private async Task<CustomQueryPreviewData> Run(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,bool preview,CancellationToken ct)
     {
         if(!configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||draft.CatalogGuid!=registered.SqlDatabaseGUID||
             string.IsNullOrWhiteSpace(catalogName))throw Denied();
@@ -94,11 +106,46 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                 result.Add(new(expected.Ordinal,label,expected.SqlType,column.SqlTypeName,column.MaxLength.Value,
                     column.Precision.Value,column.Scale.Value,column.Nullable.Value));
             }
-            return result;
+            if(!preview)return new(result,Array.Empty<IReadOnlyList<string?>>(),false);
+            if(result.Count>64||result.Any(c=>c.MaxLength<0||c.MaxLength>8000))throw Denied();
+            // The input SQL is never sent. Bound the generated result, not the underlying aggregate.
+            var sql="SELECT TOP (101) * FROM ("+plan.Sql+") AS [preview]";
+            await using var reader=await connection.ExecuteReaderAsync(Cmd(sql,plan.Parameters));
+            if(reader.FieldCount!=result.Count)throw Denied();
+            for(var i=0;i<reader.FieldCount;i++)
+                if(reader.GetName(i)!=plan.Outputs[i].Name)throw Denied();
+            var data=new List<IReadOnlyList<string?>>();
+            var totalChars=0;
+            var hasMore=false;
+            while(await reader.ReadAsync(ct))
+            {
+                if(data.Count==100){hasMore=true;break;}
+                var row=new string?[result.Count];
+                for(var i=0;i<row.Length;i++)
+                {
+                    if(await reader.IsDBNullAsync(i,ct))continue;
+                    row[i]=Cell(reader.GetValue(i));
+                    totalChars+=row[i]!.Length;
+                    if(row[i]!.Length>8000||totalChars>250000)throw Denied();
+                }
+                data.Add(row);
+            }
+            if(await reader.NextResultAsync(ct))throw Denied();
+            return new(result,data,hasMore);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
     }
+
+    private static string Cell(object value)=>value switch
+    {
+        string s=>s,
+        DateTime dt=>dt.ToString("O",CultureInfo.InvariantCulture),
+        Guid g=>g.ToString("D"),
+        bool b=>b?"true":"false",
+        byte or short or int or long or decimal or float or double=>((IFormattable)value).ToString(null,CultureInfo.InvariantCulture),
+        _=>throw Denied()
+    };
 
     private sealed class SessionIdentity
     {
