@@ -329,6 +329,25 @@ public class CustomQueryMetadataTests
             var differentValues=await composedDesigns.Preview(savedTwo.Guid,
                 twoRuntime with{Right=new Dictionary<string,string?>{{"@min","0.1"}}});
             Assert.All(differentValues.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
+
+            // One report-level parameter supplies both pinned query instances through the actual restricted preview.
+            var parameterTargets=ReportParameterContract.SqlTargets(aId,first.RevisionGuid,first.Draft)
+                .Concat(ReportParameterContract.SqlTargets(bId,first.RevisionGuid,first.Draft)).ToArray();
+            var threshold=new ReportParameterDefinition(Guid.NewGuid(),"minimumScore","decimal","single",true,
+                new("حداقل امتیاز","number",0),"free",Array.Empty<ReportParameterOption>(),
+                new("value",new[]{"0.1"}),parameterTargets.Select(t=>t.Binding).ToArray());
+            var parameterDocument=new ReportParameterDocument(1,new[]{threshold});
+            var sharedValues=ReportParameterContract.Bind(parameterDocument,parameterTargets,null,org);
+            var sharedPreview=await composedDesigns.Preview(savedTwo.Guid,
+                new CompositionRuntimeValues(sharedValues.SqlValues[aId],sharedValues.SqlValues[bId]));
+            Assert.Equal(100,sharedPreview.Rows.Count);
+            Assert.All(sharedPreview.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
+            var changedValues=ReportParameterContract.Bind(parameterDocument,parameterTargets,
+                new[]{new ReportParameterInput(threshold.Id,new("value",new[]{"13"}))},org);
+            var changedPreview=await composedDesigns.Preview(savedTwo.Guid,
+                new CompositionRuntimeValues(changedValues.SqlValues[aId],changedValues.SqlValues[bId]));
+            Assert.Empty(changedPreview.Rows);Assert.False(changedPreview.HasMore);
+
             Assert.Equal(2,await db.ComposedReportDesign.CountAsync());
 
             await source.ExecuteAsync("""
