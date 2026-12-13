@@ -130,8 +130,47 @@ public static class ReportParameterContract
         return (bindings,lookups);
     }
 
+    // Partial binding is only for option discovery, never for report execution.
+    // Bind exactly the requested child and its ancestors against their server-owned targets.
+    internal static IReadOnlyList<ParameterLookupRequirement> BindOptionContext(ReportParameterDocument document,
+        IReadOnlyList<ReportParameterTarget> targets,Guid childId,IReadOnlyList<ReportParameterInput>? supplied,Guid organization)
+    {
+        if(childId==Guid.Empty||supplied==null||supplied.Count>100||targets==null||targets.Count>200)throw Denied();
+        var ordered=ReportParameterCascade.Order(document);
+        var child=ordered.SingleOrDefault(p=>p.Id==childId)??throw Denied();
+        if(child.Dependencies==null||child.Dependencies.Count==0||child.ValueSource!="table")throw Denied();
+        if(ordered.Count(p=>p.ValueSource=="table")>16)throw Denied();
+        var byId=ordered.ToDictionary(p=>p.Id);
+        var included=new HashSet<Guid>();
+        void Include(ReportParameterDefinition p)
+        {
+            if(!included.Add(p.Id))return;
+            foreach(var edge in p.Dependencies??Array.Empty<ReportParameterDependency>())Include(byId[edge.ParentParameterId]);
+        }
+        Include(child);
+        if(supplied.Any(v=>v==null||v.ParameterId==childId||!included.Contains(v.ParameterId)))throw Denied();
+        var selected=ordered.Where(p=>included.Contains(p.Id)).ToArray();
+        var requested=new HashSet<ReportParameterBinding>();
+        foreach(var p in selected)
+        {
+            if(p.Bindings==null||p.Bindings.Count is <1 or >32)throw Denied();
+            foreach(var binding in p.Bindings)
+            {
+                var normalized=Normalize(binding);
+                if(normalized.Kind!="sql"||!requested.Add(normalized))throw Denied();
+            }
+        }
+        var subset=targets.Where(t=>t!=null&&requested.Contains(Normalize(t.Binding))).ToArray();
+        if(subset.Length!=requested.Count)throw Denied();
+        var lookups=new List<ParameterLookupRequirement>();
+        _=BindCore(new(1,selected),subset,supplied,organization,lookups,allowMissingForOptions:true);
+        // Topological order guarantees the requested child is the final lookup.
+        if(lookups.Count==0||lookups[^1].Source!=child.TableSource||lookups[^1].Values.Count!=0)throw Denied();
+        return lookups;
+    }
+
     private static ReportParameterBindings BindCore(ReportParameterDocument document,IReadOnlyList<ReportParameterTarget> targets,
-        IReadOnlyList<ReportParameterInput>? supplied,Guid organization,List<ParameterLookupRequirement>? lookups)
+        IReadOnlyList<ReportParameterInput>? supplied,Guid organization,List<ParameterLookupRequirement>? lookups,bool allowMissingForOptions=false)
     {
         if(document==null||document.ContractVersion!=1||document.Parameters==null||document.Parameters.Count>100||
             targets==null||targets.Count>200)throw Denied();
@@ -202,7 +241,7 @@ public static class ReportParameterContract
                 value=new("value",new[]{organization.ToString("D")});
             }
             else if(!hasValue)value=p.Default;
-            if(value==null&&(p.Required||resolved.Any(t=>t.Required)))throw Denied();
+            if(value==null&&(p.Required||resolved.Any(t=>t.Required))&&!allowMissingForOptions)throw Denied();
             if(value!=null)ValidateValue(p,value,resolved);
             effective.Add(p.Id,(p.Type,value?.Mode=="value"&&p.Cardinality=="single"?value.Values[0]:null));
             if(p.ValueSource=="table")
