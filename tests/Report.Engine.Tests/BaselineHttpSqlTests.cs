@@ -1,4 +1,6 @@
 using System.Data;
+using System.IO.Compression;
+using System.Xml.Linq;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -32,6 +34,16 @@ public class BaselineHttpSqlTests
             Assert.False(Environment.GetEnvironmentVariable("CI")=="true");
             return;
         }
+        var readyFile=Environment.GetEnvironmentVariable("REPORT_BROWSER_READY_FILE");
+        var doneFile=Environment.GetEnvironmentVariable("REPORT_BROWSER_DONE_FILE");
+        var live=!string.IsNullOrWhiteSpace(readyFile)||!string.IsNullOrWhiteSpace(doneFile);
+        if(live)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(readyFile));
+            Assert.False(string.IsNullOrWhiteSpace(doneFile));
+            Assert.NotEqual(Path.GetFullPath(readyFile!),Path.GetFullPath(doneFile!));
+            Assert.False(File.Exists(readyFile)||File.Exists(doneFile));
+        }
         // Never use the application's default DB. Each invocation owns a unique database.
         var dbName="Rpt29_"+Guid.NewGuid().ToString("N");
         var connection=new SqlConnectionStringBuilder(cs){InitialCatalog=dbName,Pooling=false}.ConnectionString;
@@ -47,9 +59,12 @@ public class BaselineHttpSqlTests
         var output=new ReportField{ReportGUID=report.GUID,FieldGUID=field.GUID,IsActive=true,Gorder=1};
         var filterField=new ReportField{ReportGUID=report.GUID,FieldGUID=status.GUID,IsActive=false,Gorder=2};
         var filterId=Guid.NewGuid();
+        var lookupId=Guid.NewGuid();var chartId=Guid.NewGuid();
+        report.ChartsJson=ChartDocument.Write(new(){new(chartId,"شناسه","kpi",null,new(){output.GUID},false,true)});
         report.FilterDesignJson=ReportFilterSql.Write(new FilterDocument(
             new(Guid.NewGuid(),"group","and",null,null,null,new()),
-            new(){new(filterId,filterField.GUID,"وضعیت","select","eq",new(){new("0","فعال"),new("1","غیرفعال")})}));
+            new(){new(filterId,filterField.GUID,"وضعیت","select","eq",new(){new("0","فعال"),new("1","غیرفعال")}),
+                new(lookupId,filterField.GUID,"گزینه‌های وضعیت","select","eq",new(),filterField.GUID)}));
         var role=DemoIdentityRoles.Roles.Single(r=>r.Code==101).Guid;
         var grants=new[]{field,status}.Select(f=>new Permission{FieldGuid=f.GUID,RoleGuid=role,
             OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
@@ -69,7 +84,7 @@ public class BaselineHttpSqlTests
                     """);
                 await con.ExecuteAsync("""
                     INSERT dbo.Rpt29Rows VALUES(11,0,@org,0),(12,1,@org,0),
-                        (91,0,@other,0),(92,0,@org,1);
+                        (91,0,@other,0),(92,0,@org,1),(93,8,@other,0),(94,9,@org,1);
                     """,new{org,other});
                 await con.ExecuteAsync("CREATE VIEW dbo.Rpt29View AS SELECT Id, Status, OrgLocationGUID, IsDeleted FROM dbo.Rpt29Rows");
             }
@@ -87,6 +102,7 @@ public class BaselineHttpSqlTests
             builder.Services.AddScoped<IApplicationDbContext>(sp=>sp.GetRequiredService<ApplicationDbContext>());
             builder.Services.AddScoped<IDbConnection>(_=>new SqlConnection(connection));
             builder.Services.AddScoped<DapperRepository>();
+            if(live)builder.Services.AddCors(o=>o.AddPolicy("Rpt29Browser",p=>p.WithOrigins("http://localhost:9876","http://127.0.0.1:9876").AllowAnyHeader().AllowAnyMethod().WithExposedHeaders("Content-Disposition")));
             await using(var app=builder.Build())
             {
                 // Test-only mapping of expected service exceptions; no production startup/auth override.
@@ -94,6 +110,7 @@ public class BaselineHttpSqlTests
                     try{await next(context);}
                     catch(ServiceExeption){context.Response.StatusCode=400;}
                 });
+                if(live)app.UseCors("Rpt29Browser");
                 new global::Web.Endpoints.Table().Map(app);
                 new global::Web.Endpoints.Report().Map(app);
                 await app.StartAsync();
@@ -124,6 +141,24 @@ public class BaselineHttpSqlTests
                 Assert.Equal(11,Assert.Single(data.EnumerateArray()).GetProperty(alias).GetInt32());
                 Assert.Equal(alias,Assert.Single(body.RootElement.GetProperty("columns").EnumerateArray()).GetProperty("name").GetString());
 
+                var lookup=await http.GetFromJsonAsync<LookupPage>($"{root}/Filters/{report.GUID}/{lookupId}/Options");
+                Assert.Equal(new[]{"0","1"},lookup!.Options.Select(o=>o.Value).OrderBy(v=>v).ToArray());
+                Assert.Equal(new[]{"0","1"},lookup.Options.Select(o=>o.Label).OrderBy(v=>v).ToArray());
+                using var chartResponse=await http.PostAsJsonAsync($"{root}/Charts/{report.GUID}",new{chartGuid=chartId,filters});
+                chartResponse.EnsureSuccessStatusCode();
+                var chart=Assert.Single((await chartResponse.Content.ReadFromJsonAsync<List<ChartData>>())!);
+                Assert.Null(chart.Error);
+                Assert.Equal(11d,Assert.Single(Assert.Single(chart.Series).Values)!.Value);
+                using var xlsx=await http.PostAsJsonAsync($"{root}/Export/{report.GUID}/xlsx",new{filters});
+                xlsx.EnsureSuccessStatusCode();
+                using(var zip=new ZipArchive(new MemoryStream(await xlsx.Content.ReadAsByteArrayAsync()),ZipArchiveMode.Read))
+                {
+                    using var sheet=zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+                    var xml=XDocument.Load(sheet);
+                    XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                    Assert.Equal(new[]{"11"},xml.Descendants(ns+"v").Select(v=>v.Value).ToArray());
+                }
+
                 using var csv=await http.PostAsJsonAsync($"{root}/Export/{report.GUID}/csv",new{filters});
                 csv.EnsureSuccessStatusCode();
                 var csvText=await csv.Content.ReadAsStringAsync();
@@ -141,6 +176,17 @@ public class BaselineHttpSqlTests
                 Assert.Empty(restricted!);
                 using var denied=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters});
                 Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                using var deniedLookup=await http.GetAsync($"{root}/Filters/{report.GUID}/{lookupId}/Options");
+                Assert.Equal(HttpStatusCode.BadRequest,deniedLookup.StatusCode);
+                if(live)
+                {
+                    var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),reportId=report.GUID,filterId,lookupId,chartId});
+                    await File.WriteAllTextAsync(readyFile!+".tmp",json);
+                    File.Move(readyFile!+".tmp",readyFile!);
+                    using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                    while(!File.Exists(doneFile!))await Task.Delay(200,timeout.Token);
+                    Assert.Equal("success",(await File.ReadAllTextAsync(doneFile!)).Trim());
+                }
                 await app.StopAsync();
             }
         }
