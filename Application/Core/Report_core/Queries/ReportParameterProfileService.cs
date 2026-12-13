@@ -132,7 +132,38 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         return await lookup.Options(parent.CatalogGuid,source,page,ct,search);
     }
 
-    public async Task<ReportParameterLookupPage> SavedOptions(Guid profileGuid,Guid parameterId,int page,CancellationToken ct=default,string? search=null)
+    private async Task<ReportParameterLookupPage> DependentPage(Parent parent,ReportParameterDocument document,Guid parameterId,
+        IReadOnlyList<ReportParameterInput>? inputs,int page,string? search,Guid org,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableParameterCascades")||
+            !configuration.GetValue<bool>("Report:EnableParameterTableLookups")||
+            page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        search=ReportParameterLookupTypes.NormalizeSearch(search);
+        var requirements=ReportParameterContract.BindOptionContext(document,parent.Targets,parameterId,inputs,org);
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            foreach(var requirement in requirements.Take(requirements.Count-1))
+                await lookup.VerifyValues(parent.CatalogGuid,requirement.Source,requirement.Values,budget.Token,requirement.Conditions);
+            var child=requirements[^1];
+            return await lookup.Options(parent.CatalogGuid,child.Source,page,budget.Token,search,child.Conditions);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    public async Task<ReportParameterLookupPage> DependentOptions(string kind,Guid designGuid,ReportParameterDocument document,
+        Guid parameterId,IReadOnlyList<ReportParameterInput>? inputs,int page,CancellationToken ct=default,string? search=null)
+    {
+        var scope=await RequireScope();
+        var parent=await ResolveParent(kind,designGuid,ct);
+        // Draft context is not stored. Apply the same document-size limit as Create.
+        var frozen=Decode(JsonSerializer.Serialize(document,Json));
+        return await DependentPage(parent,frozen,parameterId,inputs,page,search,scope.Org,ct);
+    }
+
+    public async Task<ReportParameterLookupPage> SavedOptions(Guid profileGuid,Guid parameterId,int page,CancellationToken ct=default,string? search=null,
+        IReadOnlyList<ReportParameterInput>? inputs=null)
     {
         var r=await Resolve(profileGuid,ct);
         var matches=r.Profile.Document.Parameters.Where(p=>p!=null&&p.Id==parameterId).ToArray();
@@ -140,8 +171,10 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         var p=matches[0];
         if(p.ValueSource!="table"||p.TableSource==null||p.TableSource.Type!=p.Type||
             p.Cardinality!="single"||p.Presentation?.Control!="select"||p.Options==null||p.Options.Count!=0)throw Denied();
-        // A dependent child must never fall back to an unfiltered saved options page.
-        if(p.Dependencies?.Count>0)throw Denied();
+        // No fallback to unfiltered rows, even for an old client that omits the context.
+        if(p.Dependencies?.Count>0)
+            return await DependentPage(r.Parent,r.Profile.Document,parameterId,inputs,page,search,r.Scope.Org,ct);
+        if(inputs?.Count>0)throw Denied();
         return await lookup.Options(r.Parent.CatalogGuid,p.TableSource,page,ct,search);
     }
     private static IReadOnlyDictionary<string,string?> Values(ReportParameterBindings bound,Guid dataset)
