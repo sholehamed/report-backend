@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using System.Data;
 using Application.Common.Interfaces;
 using Microsoft.AspNetCore.Hosting;
@@ -31,6 +32,17 @@ public class CustomQueryMetadataTests
         {
             Assert.False(Environment.GetEnvironmentVariable("CI")=="true");
             return;
+        }
+
+        var readyFile=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_READY_FILE");
+        var doneFile=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_DONE_FILE");
+        var live=!string.IsNullOrWhiteSpace(readyFile)||!string.IsNullOrWhiteSpace(doneFile);
+        if(live)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(readyFile));
+            Assert.False(string.IsNullOrWhiteSpace(doneFile));
+            Assert.NotEqual(Path.GetFullPath(readyFile!),Path.GetFullPath(doneFile!));
+            Assert.False(File.Exists(readyFile)||File.Exists(doneFile)||File.Exists(readyFile+".tmp"));
         }
 
         // All database objects and credentials below are disposable test fixtures.
@@ -1118,8 +1130,10 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<ReportParameterTableLookup>();
             builder.Services.AddScoped<IReportParameterQueryLookupVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<ReportParameterQueryLookup>();
+            if(live)builder.Services.AddCors(o=>o.AddPolicy("Rpt34BindingBrowser",p=>p.WithOrigins("http://localhost:9876","http://127.0.0.1:9876").AllowAnyHeader().AllowAnyMethod()));
             await using(var app=builder.Build())
             {
+                if(live)app.UseCors("Rpt34BindingBrowser");
                 new global::Web.Endpoints.Report().Map(app);
                 await app.StartAsync();
                 using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(35)};
@@ -1310,6 +1324,18 @@ public class CustomQueryMetadataTests
                     Assert.Equal(HttpStatusCode.BadRequest,badBound.StatusCode);
                 using(var badBoundOptions=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(boundProfile.Guid,boundArea.Id,1)))
                     Assert.Equal(HttpStatusCode.BadRequest,badBoundOptions.StatusCode);
+                if(live)
+                {
+                    // Hold the real HTTP fixture at the enabled, scoped binding state until Chrome finishes.
+                    var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
+                        designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
+                        revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id});
+                    await File.WriteAllTextAsync(readyFile!+".tmp",json);
+                    File.Move(readyFile!+".tmp",readyFile!);
+                    using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+                    while(!File.Exists(doneFile!))await Task.Delay(200,timeout.Token);
+                    Assert.Equal("success",(await File.ReadAllTextAsync(doneFile!)).Trim());
+                }
                 config["Report:EnableParameterQueryInputBindings"]="false";
                 config["Report:EnableParameterQueryLookups"]="false";
                 var cascadeSample=await ProfilePost<ReportParameterProfilePreview>("/Preview",new ParameterProfilePreviewQuery(cascadeProfile.Guid,CascadeInputs("5","105")));
