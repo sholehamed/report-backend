@@ -125,7 +125,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             if(condition.Value!=null)
             {
                 var (value,type)=ReportParameterScalar.Parse(condition.Type,true,condition.Value);
-                plan.Parameters.Add("cascade"+i,value,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:null);
+                plan.Parameters.Add("cascade"+i,value,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
             }
         }
         return plan;
@@ -145,6 +145,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     private static string LabelExpression(string type,bool display)
         =>display?"MIN("+DisplayExpression+")":
             type=="date"?"CONVERT(nvarchar(10),[field1],23)":
+            type=="datetime"?"CONVERT(nvarchar(19),[field1],126)+N\'.\'+RIGHT(N\'0000000\'+CONVERT(nvarchar(7),DATEPART(nanosecond,[field1])/100),7)":
             type=="identifier"?"LOWER(CONVERT(nvarchar(36),[field1]))":
             type=="boolean"?"CASE WHEN [field1] = 1 THEN N'true' ELSE N'false' END":"CONVERT(nvarchar(32),[field1])";
 
@@ -184,7 +185,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             if(options.Count==ReportParameterLookupTypes.PageSize){more=true;break;}
             if(await reader.IsDBNullAsync(0,ct)||await reader.IsDBNullAsync(1,ct))throw Denied();
             var raw=reader.GetValue(0);
-            var value=type=="date"&&raw is DateTime day?day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture):Cell(raw);
+            var value=type=="date"&&raw is DateTime day?day.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture):
+                type=="datetime"&&raw is DateTime instant?instant.ToString("yyyy-MM-dd\'T\'HH:mm:ss.fffffff",CultureInfo.InvariantCulture):Cell(raw);
             _=ReportParameterScalar.Parse(type,true,value);
             var label=reader.GetString(1);
             if(label.Length is <1 or >256)throw Denied();
@@ -198,7 +200,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     {
         var (parsed,type)=ReportParameterScalar.Parse(scalarType,true,value);
         var parameters=new DynamicParameters(plan.Parameters);
-        parameters.Add("lookupValue",parsed,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:null);
+        parameters.Add("lookupValue",parsed,type,precision:type==System.Data.DbType.Decimal?(byte)28:null,scale:type==System.Data.DbType.Decimal?(byte)8:type==System.Data.DbType.DateTime2?(byte)7:null);
         var sql="SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM ("+plan.Sql+
             ") AS [lookup] WHERE "+eligible+" AND [field1] = @lookupValue) THEN 1 ELSE 0 END AS bit)";
         return connection.QuerySingleAsync<bool>(Command(sql,parameters,ct));
