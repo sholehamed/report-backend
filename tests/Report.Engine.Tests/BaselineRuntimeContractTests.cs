@@ -24,6 +24,9 @@ public class BaselineRuntimeContractTests
         await con.ExecuteAsync("""
             CREATE TABLE #BaselineReport(Id int, Status int, CreatedAt datetime2,
                 OrgLocationGUID uniqueidentifier, IsDeleted bit);
+            """);
+        // Create the local temp table in the connection scope, not the parameterized batch scope.
+        await con.ExecuteAsync("""
             INSERT #BaselineReport VALUES
                 (1,0,'2026-12-01T00:00:00',@org,0),
                 (2,0,'2026-12-02T23:59:59.9999999',@org,0),
