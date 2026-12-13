@@ -142,7 +142,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     private static string LabelExpression(string type,bool display)
         =>display?"MIN("+DisplayExpression+")":
             type=="date"?"CONVERT(nvarchar(10),[field1],23)":
-            type=="identifier"?"LOWER(CONVERT(nvarchar(36),[field1]))":"CONVERT(nvarchar(32),[field1])";
+            type=="identifier"?"LOWER(CONVERT(nvarchar(36),[field1]))":
+            type=="boolean"?"CASE WHEN [field1] = 1 THEN N'true' ELSE N'false' END":"CONVERT(nvarchar(32),[field1])";
 
     public async Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct,string? search=null)
     {

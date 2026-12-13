@@ -1464,6 +1464,57 @@ public class CustomQueryMetadataTests
                     Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using(var denied=await http.PostAsJsonAsync(designRoot+"/Preview",previewDesign))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using(var denied=await http.PostAsJsonAsync(root+"/Preview",command))Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                // Boolean option values use exact SQL bit, typed membership, and canonical searchable strings.
+                config["Report:EnableParameterTableLookups"]="true";
+                config["Report:EnableParameterQueryLookups"]="true";
+                config["Report:EnableParameterCascades"]="true";
+                await source.ExecuteAsync("""
+                    ALTER TABLE dbo.LabLookupOptions ADD FlagValue bit NULL;
+                    """);
+                await source.ExecuteAsync("""
+                    UPDATE dbo.LabLookupOptions SET FlagValue=CASE WHEN NumberValue IS NULL THEN NULL
+                        WHEN OrgLocationGUID=@org AND IsDeleted=0 THEN 0 ELSE 1 END;
+                    """,new{org});
+                var flagField=new Field{TableGUID=lookupTable.GUID,EnName="FlagValue",Name="وضعیت",FieldType="bit",CreatedByIP="",LastModifiedByIP=""};
+                var flagGrant=new Permission{FieldGuid=flagField.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""};
+                db.Add(flagField);db.Add(flagGrant);await db.SaveChangesAsync();
+                var flagSource=new ReportParameterTableSource(lookupTable.GUID,flagField.GUID,"boolean");
+                Assert.Equal(new ReportParameterOption("false","false"),Assert.Single((await lookup.Options(catalog.GUID,flagSource)).Options));
+                await lookup.RequireValue(catalog.GUID,flagSource,"0");
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,flagSource,"true"));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource with{Type="boolean"}));
+                var flagQuery=await store.Create(new(1,catalog.GUID,"گزینه وضعیت","SELECT FlagValue FROM dbo.LabLookupOptions",Array.Empty<CustomQueryParameter>()));
+                var flagQuerySource=new ReportParameterQuerySource(flagQuery.QueryGuid,flagQuery.RevisionGuid,1,"boolean");
+                Assert.Equal(new ReportParameterOption("false","false"),Assert.Single((await queryLookup.Options(catalog.GUID,flagQuerySource)).Options));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.VerifyValues(catalog.GUID,flagQuerySource,new[]{"true"}));
+                await source.ExecuteAsync("UPDATE dbo.LabLookupOptions SET FlagValue=1 WHERE NumberValue=105 AND OrgLocationGUID=@org AND IsDeleted=0",new{org});
+                Assert.Equal(new[]{"false","true"},(await lookup.Options(catalog.GUID,flagSource)).Options.Select(o=>o.Value));
+                Assert.Equal(new ReportParameterOption("true","true"),Assert.Single((await lookup.Options(catalog.GUID,flagSource,search:"true")).Options));
+                Assert.Equal(new ReportParameterOption("false","false"),Assert.Single((await queryLookup.Options(catalog.GUID,flagQuerySource,search:"false")).Options));
+                await lookup.RequireValue(catalog.GUID,flagSource,"1");
+                await queryLookup.VerifyValues(catalog.GUID,flagQuerySource,new[]{"true","false"});
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,flagSource,"2"));
+                var flagCondition=new[]{new ParameterCascadeCondition(flagField.GUID,"boolean","true")};
+                Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,numberSource,conditions:flagCondition)).Options).Value);
+                var flagTargetQuery=await store.Create(new(1,catalog.GUID,"گزارش وضعیت",
+                    "SELECT FlagValue FROM dbo.LabLookupOptions WHERE FlagValue = @flag GROUP BY FlagValue",
+                    new[]{new CustomQueryParameter("@flag","وضعیت","boolean",true,"user")}));
+                var flagDesign=await designs.Create("طرح وضعیت",flagTargetQuery.QueryGuid,flagTargetQuery.RevisionGuid,new[]{1},
+                    new Dictionary<string,string?>{{"@flag","true"}});
+                var flagTarget=Assert.Single(await profiles.Targets("query",flagDesign.Guid));
+                var flagParameter=new ReportParameterDefinition(Guid.NewGuid(),"flag","boolean","single",true,
+                    new("وضعیت","select",0),"table",Array.Empty<ReportParameterOption>(),new("value",new[]{"true"}),new[]{flagTarget.Binding},flagSource);
+                var flagProfile=await profiles.Create("پروفایل وضعیت","query",flagDesign.Guid,new(1,new[]{flagParameter}),null);
+                Assert.Equal("true",Assert.Single(Assert.Single((await profiles.Preview(flagProfile.Guid,null)).Rows)));
+                Assert.Equal("false",Assert.Single(Assert.Single((await profiles.Preview(flagProfile.Guid,
+                    new[]{new ReportParameterInput(flagParameter.Id,new("value",new[]{"false"}))})).Rows)));
+                var flagQueryParameter=flagParameter with{ValueSource="query",TableSource=null,QuerySource=flagQuerySource};
+                var flagQueryProfile=await profiles.Create("پروفایل وضعیت کوئری","query",flagDesign.Guid,new(1,new[]{flagQueryParameter}),null);
+                Assert.Equal("true",Assert.Single(Assert.Single((await profiles.Preview(flagQueryProfile.Guid,null)).Rows)));
+                Assert.Equal(new[]{"false","true"},(await profiles.SavedOptions(flagQueryProfile.Guid,flagParameter.Id,1)).Options.Select(o=>o.Value));
+                flagGrant.IsDelete=true;await db.SaveChangesAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,flagSource));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>queryLookup.Options(catalog.GUID,flagQuerySource));
                 await app.StopAsync();
             }
         }

@@ -37,12 +37,13 @@ public static class ReportParameterLookupTypes
         var trimmed=search.Trim();
         return trimmed.Length==0?null:trimmed;
     }
-    public static bool Supported(string? type)=>type is "integer" or "identifier" or "date";
+    public static bool Supported(string? type)=>type is "integer" or "identifier" or "date" or "boolean";
     public static bool Compatible(string type,int sqlType)=>type switch
     {
         "integer"=>sqlType is 48 or 52 or 56 or 127,
         "identifier"=>sqlType==36,
         "date"=>sqlType==40,
+        "boolean"=>sqlType==104,
         _=>false
     };
 }
