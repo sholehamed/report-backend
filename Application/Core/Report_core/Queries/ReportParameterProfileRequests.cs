@@ -18,6 +18,9 @@ public sealed record ParameterProfileSavedOptionsQuery(Guid ProfileGuid,Guid Par
 public sealed record ParameterProfileDependentOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterDocument Document,Guid ParameterId,
     IReadOnlyList<ReportParameterInput>? Inputs,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
 
+public sealed record ParameterProfileQueryOptionsQuery(string DesignKind,Guid DesignGuid,ReportParameterQuerySource Source,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record ParameterProfileQuerySourceColumnsQuery(string DesignKind,Guid DesignGuid,Guid QueryGuid,Guid RevisionGuid):IRequest<CustomQueryVerifiedMetadata>,ISensitiveRequest;
+
 public sealed class ReportParameterProfileHandler(ReportParameterProfileService profiles,IConfiguration configuration):
     IRequestHandler<ParameterProfileTargetsQuery,ReportParameterTargetCatalog>,
     IRequestHandler<ParameterProfileValidateCommand,ReportParameterProfileValidation>,
@@ -27,7 +30,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     IRequestHandler<ParameterProfilePreviewQuery,ReportParameterProfilePreview>,
     IRequestHandler<ParameterProfileOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<ParameterProfileSavedOptionsQuery,ReportParameterLookupPage>,
-    IRequestHandler<ParameterProfileDependentOptionsQuery,ReportParameterLookupPage>
+    IRequestHandler<ParameterProfileDependentOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<ParameterProfileQueryOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<ParameterProfileQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>
 {
     public static bool Enabled(IConfiguration configuration)
         =>configuration.GetValue<bool>("Report:EnableReportParameterProfiles")&&
@@ -40,6 +45,9 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
 
     public static bool CascadesEnabled(IConfiguration configuration)
         =>TableOptionsEnabled(configuration)&&configuration.GetValue<bool>("Report:EnableParameterCascades");
+
+    public static bool QueryOptionsEnabled(IConfiguration configuration)
+        =>Enabled(configuration)&&ReportParameterQueryLookupShape.Enabled(configuration);
 
     private void RequireEnabled()
     {
@@ -77,6 +85,14 @@ public sealed class ReportParameterProfileHandler(ReportParameterProfileService 
     public Task<ReportParameterLookupPage> Handle(ParameterProfileDependentOptionsQuery request,CancellationToken ct)
     {
         RequireEnabled();return profiles.DependentOptions(request.DesignKind,request.DesignGuid,request.Document,request.ParameterId,request.Inputs,request.Page,ct,request.Search);
+    }
+    public Task<ReportParameterLookupPage> Handle(ParameterProfileQueryOptionsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.QueryOptions(request.DesignKind,request.DesignGuid,request.Source,request.Page,ct,request.Search);
+    }
+    public Task<CustomQueryVerifiedMetadata> Handle(ParameterProfileQuerySourceColumnsQuery request,CancellationToken ct)
+    {
+        RequireEnabled();return profiles.QuerySourceColumns(request.DesignKind,request.DesignGuid,request.QueryGuid,request.RevisionGuid,ct);
     }
     public Task<ReportParameterProfilePreview> Handle(ParameterProfilePreviewQuery request,CancellationToken ct)
     {
