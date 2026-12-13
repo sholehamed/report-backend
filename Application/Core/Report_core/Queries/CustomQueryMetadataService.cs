@@ -63,11 +63,15 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
         return new(snapshot,catalog.EnName,registered,allowed,org);
     }
 
+    internal Task<IReadOnlyList<CustomQueryVerifiedColumn>> VerifyResolved(Resolved resolved,
+        IReadOnlyDictionary<string,string?> values,CancellationToken ct)
+        =>verifier.Verify(resolved.Snapshot.Draft,resolved.Catalog,resolved.Registered,resolved.Allowed,resolved.Organization,values,ct);
+
     public async Task<CustomQueryVerifiedMetadata> Verify(Guid queryGuid,Guid revisionGuid,
         IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
     {
         var r=await Resolve(queryGuid,revisionGuid,values,ct);
-        var columns=await verifier.Verify(r.Snapshot.Draft,r.Catalog,r.Registered,r.Allowed,r.Organization,values,ct);
+        var columns=await VerifyResolved(r,values,ct);
         return new(queryGuid,revisionGuid,columns);
     }
 
