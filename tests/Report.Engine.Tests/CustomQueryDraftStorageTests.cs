@@ -65,13 +65,17 @@ public class CustomQueryDraftStorageTests
             foreach(var author in new[]{role,secondRole})
                 db.Add(new Permission{FieldGuid=field.GUID,RoleGuid=author,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""});
             await db.SaveChangesAsync();
-            // Recreate ONLY the two new tables using the additive upgrade script, leaving existing data intact.
+            // EnsureCreated includes newer dependent tables. Rewind only the custom-query
+            // schema in this disposable database, then replay upgrades in dependency order.
+            // Legacy report metadata and its seeded data remain intact.
             await using(var con=new SqlConnection(connection))
             {
                 await con.OpenAsync();
-                await con.ExecuteAsync("DROP TABLE dbo.CustomQueryRevision; DROP TABLE dbo.CustomQuerySource;");
+                await con.ExecuteAsync("DROP TABLE dbo.QueryReportDesign; DROP TABLE dbo.CustomQueryRevision; DROP TABLE dbo.CustomQuerySource;");
                 var script=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-31B-custom-query-storage.sql"));
                 await con.ExecuteAsync(script);await con.ExecuteAsync(script);
+                var designUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
+                await con.ExecuteAsync(designUpgrade);await con.ExecuteAsync(designUpgrade);
             }
             var store=Store(db);
             var p=new CustomQueryParameter("@id","شناسه","integer",true,"user");
