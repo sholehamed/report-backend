@@ -15,6 +15,7 @@ public interface IApplicationDbContext
     public DbSet<TableRelation> TableRelation { get; set; }
     public DbSet<CustomQuerySource> CustomQuerySource { get; set; }
     public DbSet<CustomQueryRevision> CustomQueryRevision { get; set; }
+    public DbSet<QueryReportDesign> QueryReportDesign { get; set; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
 }
