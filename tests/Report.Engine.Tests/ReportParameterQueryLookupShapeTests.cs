@@ -23,6 +23,7 @@ public class ReportParameterQueryLookupShapeTests
         Assert.False(ReportParameterQueryLookupShape.Valid(source with{DisplayOrdinal=0}));
         Assert.False(ReportParameterQueryLookupShape.Valid(source with{DisplayOrdinal=257}));
         Assert.False(ReportParameterQueryLookupShape.Valid(source with{DisplayOrdinal=1}));
-        Assert.False(ReportParameterQueryLookupShape.Valid(source with{Type="text"}));
+        Assert.True(ReportParameterQueryLookupShape.Valid(source with{Type="text"}));
+        Assert.False(ReportParameterQueryLookupShape.Valid(source with{Type="unsupported"}));
     }
 }
