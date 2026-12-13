@@ -74,11 +74,16 @@ public class CustomQueryMetadataTests
         {
             await db.Database.EnsureCreatedAsync();
             db.AddRange(catalog,category,table);db.AddRange(fields);db.AddRange(grants);
+            var legacyReport=new Domain.Entities.Report{Name="گزارش قبلی",TargetTableGUID=table.GUID};
+            db.Report.Add(legacyReport);
             await db.SaveChangesAsync();
             await masterConnection.ExecuteAsync("CREATE LOGIN "+principal+" WITH PASSWORD = '"+password+"', CHECK_POLICY=OFF, CHECK_EXPIRATION=OFF");
             loginCreated=true;
             await using var source=new SqlConnection(admin.ConnectionString);
             await source.OpenAsync();
+            await source.ExecuteAsync("DROP TABLE dbo.QueryReportDesign;");
+            var upgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
+            await source.ExecuteAsync(upgrade);await source.ExecuteAsync(upgrade);
             await source.ExecuteAsync("""
                 CREATE TABLE dbo.LabRows(Id int NOT NULL, Score decimal(12,2) NULL,
                   ComputedScore AS (Score+1), Secret int NULL, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
@@ -106,6 +111,38 @@ public class CustomQueryMetadataTests
             config[key]=admin.ConnectionString;
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
             config[key]=reader.ConnectionString;
+
+            var designs=new QueryReportDesignService(db,service,config);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Create("طرح",first.QueryGuid,first.RevisionGuid,new[]{3,1},values));
+            config["Report:EnableQueryReportDesigns"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Create("طرح",first.QueryGuid,first.RevisionGuid,new[]{2,2},values));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Create("طرح",first.QueryGuid,Guid.NewGuid(),new[]{1},values));
+            var design=await designs.Create("طرح گزارش کوئری",first.QueryGuid,first.RevisionGuid,new[]{3,2},values);
+            Assert.Equal(first.RevisionGuid,design.RevisionGuid);
+            Assert.Equal("query",design.SourceKind);Assert.False(design.RuntimeAvailable);
+            Assert.Equal(new[]{3,2},design.SelectedOrdinals);
+            Assert.Equal("امتیاز",design.Columns[1].Label);
+            var third=await store.Save(first.QueryGuid,second.RevisionGuid,draft with{
+                OutputLabels=new[]{new CustomQueryOutputLabel(2,"Score","عنوان جدیدتر")}});
+            Assert.NotEqual(third.RevisionGuid,design.RevisionGuid);
+            await using(var fresh=new ApplicationDbContext(options,new AuthService(accessor)))
+            {
+                var freshPolicy=new ReportFieldPolicy(fresh,external);
+                var freshStore=new CustomQueryDraftStore(fresh,freshPolicy,external,config);
+                var freshMetadata=new CustomQueryMetadataService(fresh,freshStore,freshPolicy,external,config,new CustomQueryMetadataVerifier(config));
+                var loaded=await new QueryReportDesignService(fresh,freshMetadata,config).Read(design.Guid,values);
+                Assert.Equal(first.RevisionGuid,loaded.RevisionGuid);
+                Assert.Equal("امتیاز",loaded.Columns[1].Label);
+                Assert.Equal(new[]{3,2},loaded.SelectedOrdinals);
+                Assert.Equal(table.GUID,(await fresh.Report.AsNoTracking().SingleAsync(r=>r.GUID==legacyReport.GUID)).TargetTableGUID);
+            }
+            await source.ExecuteAsync("ALTER TABLE dbo.LabRows ALTER COLUMN Id bigint NOT NULL");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Read(design.Guid,values));
+            await source.ExecuteAsync("ALTER TABLE dbo.LabRows ALTER COLUMN Id int NOT NULL");
+            config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Read(design.Guid,values));
+            config["Report:DemoOrganizationGuid"]=org.ToString();
+            Assert.Single(await db.QueryReportDesign.AsNoTracking().ToListAsync());
 
             var old=await service.Verify(first.QueryGuid,first.RevisionGuid,values);
             Assert.True(old.MetadataVerified);Assert.False(old.ExecutionAllowed);
@@ -152,6 +189,17 @@ public class CustomQueryMetadataTests
             var initial=await service.Preview(first.QueryGuid,first.RevisionGuid,values);
             Assert.True(initial.MetadataVerified);Assert.False(initial.HasMore);
             Assert.Equal(new string?[]{"1","12.34","1"},Assert.Single(initial.Rows));
+            var designedPreview=await designs.Preview(design.Guid,values);
+            Assert.Equal(new string?[]{"1","12.34"},Assert.Single(designedPreview.Rows));
+            Assert.Equal(first.RevisionGuid,designedPreview.Design.RevisionGuid);
+            Assert.Equal(new[]{3,2},designedPreview.Design.SelectedOrdinals);
+            config["Report:EnableQueryReportDesigns"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Preview(design.Guid,values));
+            config["Report:EnableQueryReportDesigns"]="true";
+            grants[1].IsDelete=true;await db.SaveChangesAsync();
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Read(design.Guid,values));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.Preview(design.Guid,values));
+            grants[1].IsDelete=false;await db.SaveChangesAsync();
             await source.ExecuteAsync("""
                 INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted) VALUES
                    (2,NULL,99,@org,0),(1001,99,99,@other,0),(1002,99,99,@org,1);
