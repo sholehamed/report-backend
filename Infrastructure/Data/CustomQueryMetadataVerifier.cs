@@ -206,6 +206,40 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             type=="boolean"?"CASE WHEN [field1] = 1 THEN N'true' ELSE N'false' END":
             type=="text"?TextKey("[field1]"):"CONVERT(nvarchar(32),[field1])";
 
+    public async Task<IReadOnlyList<LookupForeignKeyReference>> ForeignKeys(ResolvedParameterTableSource source,CancellationToken ct)
+    {
+        RequireLookup();
+        if(!configuration.GetValue<bool>("Report:EnableParameterFkSuggestions")||source.Type is not ("integer" or "identifier"))throw Denied();
+        try
+        {
+            await using var connection=await Open(source.Registered.SqlDatabaseGUID,source.CatalogName,ct);
+            // Do not infer foreign keys from a view or from a manually registered relation.
+            _=await ReadPhysical(connection,source.Registered,ct);
+            _=await LookupPlan(connection,source,ct);
+            var references=await connection.QueryAsync<LookupForeignKeyReference>(Command("""
+                SELECT DISTINCT TOP (20) ds.name AS [Schema], dt.name AS [Table], dc.name AS [Column]
+                FROM sys.foreign_keys fk
+                JOIN sys.foreign_key_columns fkc ON fkc.constraint_object_id=fk.object_id
+                JOIN sys.tables st ON st.object_id=fkc.parent_object_id
+                JOIN sys.schemas ss ON ss.schema_id=st.schema_id
+                JOIN sys.columns sc ON sc.object_id=st.object_id AND sc.column_id=fkc.parent_column_id
+                JOIN sys.tables dt ON dt.object_id=fkc.referenced_object_id
+                JOIN sys.schemas ds ON ds.schema_id=dt.schema_id
+                JOIN sys.columns dc ON dc.object_id=dt.object_id AND dc.column_id=fkc.referenced_column_id
+                WHERE ss.name COLLATE Latin1_General_100_BIN2=@schema
+                  AND st.name COLLATE Latin1_General_100_BIN2=@name
+                  AND sc.name COLLATE Latin1_General_100_BIN2=@column
+                  AND fk.is_disabled=0 AND fk.is_not_trusted=0
+                  AND fk.is_not_for_replication=0
+                  AND (SELECT COUNT(*) FROM sys.foreign_key_columns f WHERE f.constraint_object_id=fk.object_id)=1
+                ORDER BY [Schema],[Table],[Column];
+                """,new{schema=source.Registered.Schema,name=source.Registered.EnName,column=source.Field.EnName},ct));
+            return references.ToArray();
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
     public async Task<ReportParameterLookupPage> Options(ResolvedParameterTableSource source,int page,CancellationToken ct,string? search=null)
     {
         RequireLookup();
