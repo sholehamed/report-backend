@@ -33,6 +33,10 @@ public class Report : EndpointGroupBase
             .MapGet(CustomQueryList,"Designer/CustomQueries/Catalog/{catalogGuid:guid}")
             .MapPost(CustomQueryAnalyze,"Designer/CustomQueries/Analyze")
             .MapPost(CustomQueryPreview,"Designer/CustomQueries/Preview")
+            .MapPost(QueryDesignList,"Designer/QueryReports/List")
+            .MapPost(QueryDesignCreate,"Designer/QueryReports")
+            .MapPost(QueryDesignRead,"Designer/QueryReports/Read")
+            .MapPost(QueryDesignPreview,"Designer/QueryReports/Preview")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -84,6 +88,15 @@ public class Report : EndpointGroupBase
         =>DraftResponse(context,()=>sender.Send(new CustomQueryAnalyzeCommand(draft),ct));
     public Task<IResult> CustomQueryPreview(ISender sender,HttpContext context,CustomQueryPreviewCommand command,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> QueryDesignList(ISender sender,HttpContext context,QueryReportDesignListQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> QueryDesignCreate(ISender sender,HttpContext context,QueryReportDesignCreateCommand command,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(command,ct));
+    public Task<IResult> QueryDesignRead(ISender sender,HttpContext context,QueryReportDesignReadQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+    public Task<IResult> QueryDesignPreview(ISender sender,HttpContext context,QueryReportDesignPreviewQuery query,CancellationToken ct)
+        =>DraftResponse(context,()=>sender.Send(query,ct));
+
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
     public Task<IResult> CustomQueryRead(ISender sender,HttpContext context,Guid queryGuid,Guid? revisionGuid,CancellationToken ct)

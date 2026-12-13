@@ -25,6 +25,18 @@ public sealed class QueryReportDesignService(IApplicationDbContext db,CustomQuer
         if(!configuration.GetValue<bool>("Report:EnableQueryReportDesigns"))throw Denied();
     }
 
+    // List is metadata-only; reading or previewing a design revalidates the live schema.
+    public async Task<QueryReportDesignPage> List(Guid queryGuid,Guid revisionGuid,int page,CustomQueryDraftStore store,CancellationToken ct=default)
+    {
+        RequireEnabled();
+        if(queryGuid==Guid.Empty||revisionGuid==Guid.Empty||page<1||page>100000)throw Denied();
+        _=await store.Read(queryGuid,revisionGuid,ct);
+        var items=await db.QueryReportDesign.AsNoTracking().Where(d=>d.RevisionGuid==revisionGuid)
+            .OrderBy(d=>d.GUID).Skip((page-1)*50).Take(51)
+            .Select(d=>new QueryReportDesignItem(d.GUID,d.Name)).ToListAsync(ct);
+        return new(page,items.Count>50,items.Take(50).ToArray());
+    }
+
     private static bool ValidSelection(IReadOnlyList<int>? selected,IReadOnlyList<CustomQueryVerifiedColumn> columns)
         =>selected!=null&&selected.Count is >=1 and <=64&&selected.Distinct().Count()==selected.Count&&
             selected.All(n=>columns.Any(c=>c.Ordinal==n));
