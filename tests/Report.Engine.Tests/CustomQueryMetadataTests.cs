@@ -1279,6 +1279,7 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<IndependentDatasetPreflight>();
             builder.Services.AddScoped<IndependentReportDesignStore>();
             builder.Services.AddScoped<IndependentReportLayoutStore>();
+            builder.Services.AddScoped<IndependentReportLayoutRuntime>();
             builder.Services.AddScoped<IndependentReportPreviewService>();
             builder.Services.AddScoped<IndependentReportOptionsService>();
             builder.Services.AddSingleton(TimeProvider.System);
@@ -2542,6 +2543,7 @@ public class CustomQueryMetadataTests
 
                 // RPT-36D.1: independent layout persistence, without modifying saved data sources.
                 var layoutStore=new IndependentReportLayoutStore(db,independentStore,policy,external,config);
+                var layoutRuntime=new IndependentReportLayoutRuntime(layoutStore,independentPreview,policy,external,config);
                 var layoutDocument=new IndependentLayoutDocument(1,wideFooters.Select((req,i)=>{
                     if(i==0)
                     {
@@ -2551,11 +2553,15 @@ public class CustomQueryMetadataTests
                     return new IndependentTableDesign(req.Table,req.Footer);
                 }).ToArray());
                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,layoutDocument,null));
                 config["Report:EnableIndependentTableLayouts"]="true";
                 try
                 {
                     Assert.Null(await layoutStore.Open(wideSaved.Guid,null));
+                    var unconfiguredPreview=await layoutRuntime.Preview(wideSaved.Guid,null);
+                    Assert.Null(unconfiguredPreview.RevisionGuid);Assert.Empty(unconfiguredPreview.Tables);
+                    Assert.Equal(wideSaved.Guid,unconfiguredPreview.Preview.Guid);
                     await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,Guid.NewGuid(),layoutDocument,null));
                     await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,
                         layoutDocument with{Tables=new[]{layoutDocument.Tables[0],layoutDocument.Tables[0]}},null));
@@ -2565,6 +2571,36 @@ public class CustomQueryMetadataTests
                     Assert.Equal(wideSaved.Guid,savedLayout.ReportGuid);Assert.NotEqual(Guid.Empty,savedLayout.RevisionGuid);
                     Assert.Equal(layoutDocument.Tables.Select(t=>t.Table.TableGuid),savedLayout.Document.Tables.Select(t=>t.Table.TableGuid));
                     Assert.Equal(layoutDocument.Tables[0].Grouping!.GroupingGuid,savedLayout.Document.Tables[0].Grouping!.GroupingGuid);
+                    // RPT-36D.4: full footer and group totals share the same source read as the capped sample.
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));
+                    config["Report:EnableTableFooterDatasetTotals"]="true";
+                    try
+                    {
+                        var rendered=await layoutRuntime.Preview(wideSaved.Guid,null);
+                        Assert.Equal(savedLayout.RevisionGuid,rendered.RevisionGuid);
+                        Assert.Equal(wideSaved.Guid,rendered.ReportGuid);
+                        Assert.Equal(savedLayout.Document.Tables.Select(t=>t.Table.TableGuid),rendered.Tables.Select(t=>t.Header.Layout.TableGuid));
+                        Assert.All(rendered.Preview.Datasets,d=>{Assert.Equal(100,d.Rows.Count);Assert.True(d.HasMore);});
+                        var group=Assert.Single(rendered.Tables[0].Groups);
+                        Assert.Equal("12.34",Assert.Single(group.Key));
+                        Assert.Equal(104,group.RowCount);
+                        Assert.Equal(new string?[]{"1283.36",null,"104"},group.Cells.Select(cell=>cell.Value));
+                        Assert.Empty(rendered.Tables[0].Cells);
+                        Assert.Empty(rendered.Tables[1].Groups);
+                        Assert.Equal(new[]{"104","1283.36","104"},rendered.Tables[1].Cells.Select(cell=>cell.Value));
+                        var changed=await layoutRuntime.Preview(wideSaved.Guid,
+                            new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))});
+                        Assert.Equal(new[]{"1283.36","1283.36","104"},Assert.Single(changed.Tables[0].Groups).Cells.Select(cell=>cell.Value));
+                        var empty=await layoutRuntime.Preview(wideSaved.Guid,
+                            new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                        Assert.All(empty.Preview.Datasets,d=>{Assert.Empty(d.Rows);Assert.False(d.HasMore);});
+                        Assert.Empty(empty.Tables[0].Groups);
+                        Assert.Equal(new string?[]{null,null,"0"},empty.Tables[1].Cells.Select(cell=>cell.Value));
+                        grants[1].IsDelete=true;await db.SaveChangesAsync();
+                        try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));}
+                        finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                    }
+                    finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
                     await using(var freshLayoutDb=new ApplicationDbContext(options,new AuthService(accessor)))
                     {
                         var freshLayout=await freshLayoutDb.IndependentReportLayout.AsNoTracking().SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
@@ -2626,6 +2662,20 @@ public class CustomQueryMetadataTests
                         new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>()),null);
                     Assert.Empty((await layoutStore.Open(wideSaved.Guid,null))!.Document.Tables);
                     Assert.Equal(clearedLayout.RevisionGuid,(await layoutStore.Open(wideSaved.Guid,null))!.RevisionGuid);
+                    var emptyLayoutPreview=await layoutRuntime.Preview(wideSaved.Guid,null);
+                    Assert.Equal(clearedLayout.RevisionGuid,emptyLayoutPreview.RevisionGuid);Assert.Empty(emptyLayoutPreview.Tables);
+                    // Visible-row totals do not require the complete-data gate and must match exactly the returned rows.
+                    var visibleDocument=new IndependentLayoutDocument(1,new[]{
+                        layoutDocument.Tables[0] with{Footer=null,Grouping=null},
+                        layoutDocument.Tables[1] with{Footer=layoutDocument.Tables[1].Footer! with{Scope="visibleRows"}}
+                    });
+                    var visibleLayout=await layoutStore.Save(wideSaved.Guid,clearedLayout.RevisionGuid,visibleDocument,null);
+                    var visiblePreview=await layoutRuntime.Preview(wideSaved.Guid,null);
+                    Assert.Equal(visibleLayout.RevisionGuid,visiblePreview.RevisionGuid);
+                    Assert.Empty(visiblePreview.Tables[0].Cells);Assert.Empty(visiblePreview.Tables[0].Groups);
+                    Assert.Equal(new[]{"100","1234","100"},visiblePreview.Tables[1].Cells.Select(cell=>cell.Value));
+                    Assert.All(visiblePreview.Preview.Datasets,d=>{Assert.Equal(100,d.Rows.Count);Assert.True(d.HasMore);});
+                    await layoutStore.Save(wideSaved.Guid,visibleLayout.RevisionGuid,new(1,Array.Empty<IndependentTableDesign>()),null);
                     Assert.Equal(1,await db.IndependentReportLayout.CountAsync(r=>r.ReportDesignGuid==wideSaved.Guid));
                     Assert.Equal(widePreview.Datasets.SelectMany(d=>d.Rows).SelectMany(row=>row),
                         (await independentPreview.Preview(wideSaved.Guid,null)).Datasets.SelectMany(d=>d.Rows).SelectMany(row=>row));
@@ -3044,18 +3094,23 @@ public class CustomQueryMetadataTests
 
                 // RPT-36D.2: real HTTP layout authoring with fresh request scopes.
                 var httpLayoutOpen=new IndependentLayoutOpenQuery(httpSaved.Guid);
+                var httpLayoutPreview=new IndependentLayoutPreviewQuery(httpSaved.Guid);
                 var httpLayoutDocument=new IndependentLayoutDocument(1,httpSaved.Schemas.Select(FooterRequestFor)
                     .Select(req=>new IndependentTableDesign(req.Table,req.Footer)).ToArray());
                 var httpLayoutCreate=new IndependentLayoutSaveCommand(httpSaved.Guid,null,httpLayoutDocument);
                 Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
                 await IndependentDenied("Layout/Open",httpLayoutOpen);
                 await IndependentDenied("Layout/Save",httpLayoutCreate);
+                await IndependentDenied("Layout/Preview",httpLayoutPreview);
                 config["Report:EnableIndependentTableLayouts"]="true";
                 try
                 {
                     Assert.True((await IndependentAccess()).CanUseIndependentTableLayouts);
                     var noLayout=await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen);
                     Assert.Equal(httpSaved.Guid,noLayout.ReportGuid);Assert.Null(noLayout.RevisionGuid);Assert.Null(noLayout.Document);
+                    var httpUnconfigured=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",httpLayoutPreview);
+                    Assert.Null(httpUnconfigured.RevisionGuid);Assert.Empty(httpUnconfigured.Tables);
+                    await IndependentDenied("Layout/Preview",new{reportGuid=httpSaved.Guid,rows=new[]{new[]{"untrusted"}}});
                     await IndependentDenied("Layout/Save",new{reportGuid=httpSaved.Guid,document=httpLayoutDocument});
                     await IndependentDenied("Layout/Save",new{reportGuid=httpSaved.Guid,expectedRevisionGuid=(Guid?)null,
                         document=httpLayoutDocument,rows=new[]{new[]{"untrusted"}}});
@@ -3067,6 +3122,18 @@ public class CustomQueryMetadataTests
                     Assert.Equal(httpSaved.Guid,createdLayout.ReportGuid);Assert.NotNull(createdLayout.RevisionGuid);
                     Assert.NotEqual(Guid.Empty,createdLayout.RevisionGuid!.Value);
                     Assert.Equal(httpLayoutDocument.Tables.Select(t=>t.Table.TableGuid),createdLayout.Document!.Tables.Select(t=>t.Table.TableGuid));
+                    await IndependentDenied("Layout/Preview",httpLayoutPreview);
+                    config["Report:EnableTableFooterDatasetTotals"]="true";
+                    try
+                    {
+                        var httpRendered=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",httpLayoutPreview);
+                        Assert.Equal(createdLayout.RevisionGuid,httpRendered.RevisionGuid);
+                        Assert.Equal(httpSaved.Guid,httpRendered.ReportGuid);
+                        Assert.Equal(httpLayoutDocument.Tables.Select(t=>t.Table.TableGuid),httpRendered.Tables.Select(t=>t.Header.Layout.TableGuid));
+                        Assert.All(httpRendered.Tables,t=>Assert.Equal(new[]{"1","1","1"},t.Cells.Select(cell=>cell.Value)));
+                        Assert.All(httpRendered.Preview.Datasets,d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                    }
+                    finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
                     var readLayout=await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen);
                     Assert.Equal(createdLayout.RevisionGuid,readLayout.RevisionGuid);
                     Assert.Equal(JsonSerializer.Serialize(createdLayout.Document),JsonSerializer.Serialize(readLayout.Document));
@@ -3074,6 +3141,8 @@ public class CustomQueryMetadataTests
                     var replacedLayout=await IndependentPost<IndependentLayoutState>("Layout/Save",httpLayoutCreate with{
                         ExpectedRevisionGuid=createdLayout.RevisionGuid,Document=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>())});
                     Assert.NotEqual(createdLayout.RevisionGuid,replacedLayout.RevisionGuid);Assert.Empty(replacedLayout.Document!.Tables);
+                    var httpCleared=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",httpLayoutPreview);
+                    Assert.Equal(replacedLayout.RevisionGuid,httpCleared.RevisionGuid);Assert.Empty(httpCleared.Tables);
                     await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=createdLayout.RevisionGuid});
                     Assert.Equal(replacedLayout.RevisionGuid,(await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen)).RevisionGuid);
                     Assert.Equal(1,await db.IndependentReportLayout.CountAsync(r=>r.ReportDesignGuid==httpSaved.Guid));
@@ -3081,6 +3150,7 @@ public class CustomQueryMetadataTests
                     try
                     {
                         await IndependentDenied("Layout/Open",httpLayoutOpen);
+                        await IndependentDenied("Layout/Preview",httpLayoutPreview);
                         await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=replacedLayout.RevisionGuid});
                     }
                     finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
@@ -3089,6 +3159,7 @@ public class CustomQueryMetadataTests
                     try
                     {
                         await IndependentDenied("Layout/Open",httpLayoutOpen);
+                        await IndependentDenied("Layout/Preview",httpLayoutPreview);
                         await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=replacedLayout.RevisionGuid});
                     }
                     finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");config["Report:CustomQueryAuthorRoles:1"]=null;}
