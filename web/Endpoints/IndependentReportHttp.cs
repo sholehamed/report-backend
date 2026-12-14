@@ -5,6 +5,8 @@ using Application.Common.Exceptions;
 namespace Web.Endpoints;
 
 // Only these new routes use this boundary; legacy designer endpoints are unchanged.
+public sealed record IndependentReportHttpError(string Message);
+
 public static class IndependentReportHttp
 {
     public const int MaxBodyBytes=1_000_000;
@@ -14,9 +16,9 @@ public static class IndependentReportHttp
         UnmappedMemberHandling=JsonUnmappedMemberHandling.Disallow
     };
 
-    private static IResult Invalid()=>Results.BadRequest(new{message="درخواست گزارش مستقل معتبر نیست یا در دسترس نیست."});
-    private static IResult TooLarge()=>Results.Json(new{message="حجم درخواست گزارش بیش از حد مجاز است."},statusCode:413);
-    private static IResult Failed()=>Results.Json(new{message="عملیات گزارش مستقل ناموفق بود."},statusCode:500);
+    private static IResult Invalid()=>Results.BadRequest(new IndependentReportHttpError("درخواست گزارش مستقل معتبر نیست یا در دسترس نیست."));
+    private static IResult TooLarge()=>Results.Json(new IndependentReportHttpError("حجم درخواست گزارش بیش از حد مجاز است."),statusCode:413);
+    private static IResult Failed()=>Results.Json(new IndependentReportHttpError("عملیات گزارش مستقل ناموفق بود."),statusCode:500);
 
     public static async Task<IResult> Run<TRequest,TResponse>(HttpContext context,
         Func<TRequest,CancellationToken,Task<TResponse>> work,CancellationToken ct)
@@ -31,7 +33,7 @@ public static class IndependentReportHttp
             token.ThrowIfCancellationRequested();
             if(context.Request.ContentLength is >MaxBodyBytes)return TooLarge();
             if(!context.Request.HasJsonContentType())
-                return Results.Json(new{message="قالب درخواست باید JSON باشد."},statusCode:415);
+                return Results.Json(new IndependentReportHttpError("قالب درخواست باید JSON باشد."),statusCode:415);
             using var body=new MemoryStream();
             var buffer=new byte[8192];
             while(true)
