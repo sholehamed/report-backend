@@ -9,15 +9,19 @@ namespace Infrastructure.Services;
 public sealed class BundledPrintFontRegistry : IIndependentPrintFontRegistry
 {
     private readonly Lazy<PrintFontAsset?> asset;
+    private readonly BuiltInPrintFontArchive? archive;
 
     public BundledPrintFontRegistry(IConfiguration configuration)
     {
+        var archiveRoot=configuration["ReportExport:Pdf:FontArchiveRoot"];
+        if(!string.IsNullOrWhiteSpace(archiveRoot))archive=new BuiltInPrintFontArchive(archiveRoot);
         asset=new Lazy<PrintFontAsset?>(()=>{
             var root=configuration["ReportExport:Pdf:BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources");
             if(!File.Exists(Path.Combine(root,ReportPdfBundle.ManifestName)))return null;
             var bundle=ReportPdfBundle.Load(root);
-            return IndependentPrintFontRegistryContract.CreateBuiltIn(
+            var current=IndependentPrintFontRegistryContract.CreateBuiltIn(
                 IndependentPrintFontRegistryContract.DefaultFamily,"وزیرمتن",bundle.Font);
+            return archive?.Retain(current,bundle.FontLicenseText)??current;
         });
     }
 
@@ -39,8 +43,14 @@ public sealed class BundledPrintFontRegistry : IIndependentPrintFontRegistry
     public PrintFontAsset Resolve(PrintFontReference reference)
     {
         if(reference==null)throw Denied();
-        var font=Default();
-        IndependentPrintFontRegistryContract.RequireMatch(reference,font);
-        return font;
+        IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
+        if(reference.FamilyId!=IndependentPrintFontRegistryContract.DefaultFamily)throw Denied();
+        var font=Get();
+        if(font?.Descriptor.Reference==reference)return font;
+        if(archive==null)throw Denied();
+        try{return archive.Resolve(reference);}
+        catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        {throw Denied();}
     }
 }
