@@ -45,7 +45,9 @@ public class IndependentReportApiDescriptionTests
             ("List",typeof(IndependentReportListQuery),typeof(IndependentReportDesignPage)),
             ("Definition",typeof(IndependentReportDefinitionQuery),typeof(IndependentReportSavedDefinition)),
             ("Options",typeof(IndependentReportOptionsQuery),typeof(ReportParameterLookupPage)),
-            ("Preview",typeof(IndependentReportPreviewQuery),typeof(IndependentReportPreview))
+            ("Preview",typeof(IndependentReportPreviewQuery),typeof(IndependentReportPreview)),
+            ("Layout/Open",typeof(IndependentLayoutOpenQuery),typeof(IndependentLayoutState)),
+            ("Layout/Save",typeof(IndependentLayoutSaveCommand),typeof(IndependentLayoutState))
         };
         var all=app.Services.GetRequiredService<IApiDescriptionGroupCollectionProvider>()
             .ApiDescriptionGroups.Items.SelectMany(g=>g.Items).ToArray();
