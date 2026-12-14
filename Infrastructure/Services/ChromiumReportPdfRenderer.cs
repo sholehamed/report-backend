@@ -1,0 +1,141 @@
+using System.Text;
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Playwright;
+
+namespace Infrastructure.Services;
+
+// A singleton owns one browser. Each render uses a fresh non-persistent context.
+// No queue or HTTP exposure in this increment; busy slots are rejected explicitly.
+public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IAsyncDisposable
+{
+    private readonly IConfiguration configuration;
+    private readonly SemaphoreSlim slots;
+    private readonly SemaphoreSlim launchGate=new(1,1);
+    private readonly int timeoutSeconds;
+    private readonly long maxPdfBytes;
+    private readonly string? executable;
+    private readonly bool sandbox;
+    private IPlaywright? playwright;
+    private IBrowser? browser;
+    private bool disposed;
+
+    public ChromiumReportPdfRenderer(IConfiguration configuration)
+    {
+        this.configuration=configuration;
+        var section=configuration.GetSection("ReportExport:Pdf");
+        var concurrency=section.GetValue("MaxConcurrentRenders",2);
+        timeoutSeconds=section.GetValue("RenderTimeoutSeconds",180);
+        maxPdfBytes=section.GetValue("MaxPdfBytes",128_000_000L);
+        executable=section["ExecutablePath"];
+        sandbox=section.GetValue("ChromiumSandbox",true);
+        if(concurrency is <1 or >16||timeoutSeconds is <1 or >3600||maxPdfBytes is <1024 or >1_000_000_000)
+            throw new InvalidOperationException("Invalid ReportExport:Pdf resource settings.");
+        slots=new(concurrency,concurrency);
+    }
+
+    private static ServiceExeption Unavailable()=>new("موتور تولید PDF در دسترس نیست یا از بودجه پردازش عبور کرده است.");
+    private static ServiceExeption Busy()=>new("ظرفیت تولید PDF تکمیل است. درخواست را مجدداً ارسال کنید.");
+
+    public async Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(disposed,this);
+        if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled")||
+            string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw Unavailable();
+        if(!await slots.WaitAsync(0,ct))throw Busy();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
+        var token=budget.Token;
+        IBrowserContext? context=null;
+        Task<byte[]>? printing=null;
+        Task? loading=null;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            using var html=new StringWriter();
+            IndependentReportPrintHtml.Write(document,html,token);
+            var active=await GetBrowser(token);
+            // Do not abandon context creation on cancellation: always acquire ownership
+            // and close it in finally, even when cancellation arrives during creation.
+            context=await active.NewContextAsync(new(){
+                JavaScriptEnabled=false,Offline=true,AcceptDownloads=false,
+                ServiceWorkers=ServiceWorkerPolicy.Block
+            });
+            token.ThrowIfCancellationRequested();
+            await context.RouteAsync("**/*",route=>route.AbortAsync());
+            var page=await context.NewPageAsync();
+            token.ThrowIfCancellationRequested();
+            page.SetDefaultTimeout(timeoutSeconds*1000);
+            loading=page.SetContentAsync(html.ToString(),new(){
+                WaitUntil=WaitUntilState.Load,Timeout=timeoutSeconds*1000
+            });
+            await loading.WaitAsync(token);
+            printing=page.PdfAsync(new(){
+                PreferCSSPageSize=true,PrintBackground=true,DisplayHeaderFooter=false
+            });
+            var bytes=await printing.WaitAsync(token);
+            token.ThrowIfCancellationRequested();
+            if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled")||
+                bytes.LongLength>maxPdfBytes||bytes.Length<5||!bytes.AsSpan(0,5).SequenceEqual("%PDF-"u8))
+                throw Unavailable();
+            return bytes;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Unavailable();}
+        catch(PlaywrightException){ct.ThrowIfCancellationRequested();throw Unavailable();}
+        finally
+        {
+            try
+            {
+                if(context!=null)
+                {
+                    try{await context.CloseAsync();}catch(PlaywrightException){/* Browser disconnected. */}
+                }
+                // Closing the context terminates in-flight protocol operations. Observe
+                // their completion before releasing the slot; do not leave orphan renders.
+                if(loading!=null)try{await loading;}catch(PlaywrightException){}catch(OperationCanceledException){}
+                if(printing!=null)try{await printing;}catch(PlaywrightException){}catch(OperationCanceledException){}
+            }
+            finally{slots.Release();}
+        }
+    }
+
+    private async Task<IBrowser> GetBrowser(CancellationToken ct)
+    {
+        await launchGate.WaitAsync(ct);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed,this);
+            if(browser?.IsConnected==true)return browser;
+            if(browser!=null)
+            {
+                try{await browser.CloseAsync();}catch(PlaywrightException){}
+                browser=null;
+            }
+            playwright??=await Playwright.CreateAsync();
+            ct.ThrowIfCancellationRequested();
+            browser=await playwright.Chromium.LaunchAsync(new(){
+                Headless=true,ExecutablePath=executable,ChromiumSandbox=sandbox,
+                Timeout=Math.Min(timeoutSeconds*1000,30_000)
+            });
+            ct.ThrowIfCancellationRequested();
+            return browser;
+        }
+        finally{launchGate.Release();}
+    }
+
+    // DI disposes the singleton after host shutdown/draining active requests.
+    public async ValueTask DisposeAsync()
+    {
+        await launchGate.WaitAsync();
+        try
+        {
+            if(disposed)return;
+            disposed=true;
+            try{if(browser!=null)await browser.CloseAsync();}
+            finally{playwright?.Dispose();browser=null;playwright=null;}
+        }
+        finally{launchGate.Release();}
+    }
+}

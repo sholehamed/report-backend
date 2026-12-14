@@ -1,0 +1,35 @@
+name: RPT-36E live text PDF
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Provision PDF acceptance utilities and Persian font fallback
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils fonts-noto-core
+      - name: Verify provisioned Chrome, Poppler and Persian font support
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -x "$chrome"
+          "$chrome" --version
+          command -v pdftotext
+          fc-match ':lang=fa'
+          echo "REPORT_PDF_CHROMIUM=$chrome" >> "$GITHUB_ENV"
+          echo "REPORT_PDF_REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+          # Hosted runner sandbox restrictions; production defaults to sandbox enabled.
+          echo "REPORT_PDF_SANDBOX=false" >> "$GITHUB_ENV"
+      - name: Run real native PDF acceptance
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj --configuration Release --filter FullyQualifiedName~ChromiumReportPdfRendererTests
