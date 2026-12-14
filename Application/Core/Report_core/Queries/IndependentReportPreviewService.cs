@@ -20,6 +20,11 @@ public sealed record IndependentReportPreview(Guid Guid,string Name,IReadOnlyLis
     public int TotalPreviewLimit=>800;
 }
 
+// Proposed semantic table/footer definitions only; the server establishes the actual data scope.
+public sealed record IndependentFooterRequest(ReportTableLayout Table,ReportTableFooter Footer);
+public sealed record IndependentFooterTotal(Guid TableGuid,Guid DatasetGuid,IReadOnlyList<TableFooterValue> Cells);
+public sealed record IndependentFooterTotals(Guid Guid,IReadOnlyList<IndependentFooterTotal> Tables);
+
 // Internal author-only preview. Input is a saved report ID and logical parameter values, never SQL or a route map.
 public sealed class IndependentReportPreviewService(IndependentReportDesignStore store,
     IndependentDatasetSourceResolver resolver,QueryReportDesignService queryDesigns,
@@ -120,4 +125,133 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
+    // Authoring-only aggregate orchestration. No endpoint, full rows or route maps are returned.
+    public async Task<IndependentFooterTotals> EvaluateDatasetFooters(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        IReadOnlyList<IndependentFooterRequest> requested,CancellationToken ct=default)
+    {
+        void RequireTotals()
+        {
+            if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+                !configuration.GetValue<bool>("Report:EnableIndependentDatasetDesigns")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        }
+        RequireTotals();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if(id==Guid.Empty||supplied?.Count>100||requested==null||
+                requested.Count is <1 or >IndependentDatasetContract.MaxDatasets)throw Denied();
+            var inputJson=JsonSerializer.Serialize(supplied,Json);
+            var requestJson=JsonSerializer.Serialize(requested,Json);
+            if((long)Encoding.UTF8.GetByteCount(inputJson)+Encoding.UTF8.GetByteCount(requestJson)>1_000_000)throw Denied();
+            var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(inputJson,Json);
+            var requests=JsonSerializer.Deserialize<IndependentFooterRequest[]>(requestJson,Json)??throw Denied();
+            if(requests.Length is <1 or >IndependentDatasetContract.MaxDatasets||
+                requests.Any(r=>r==null||r.Table==null||r.Footer==null||r.Footer.Scope!="dataset"||r.Footer.GroupGuid.HasValue)||
+                requests.Select(r=>r.Table.TableGuid).Distinct().Count()!=requests.Length||
+                requests.Select(r=>r.Table.DatasetGuid).Distinct().Count()!=requests.Length)throw Denied();
+
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            async Task CheckScope()
+            {
+                RequireTotals();token.ThrowIfCancellationRequested();
+                if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+            }
+
+            // Preflight every source and validate every proposed table before complete reads.
+            var saved=await store.Open(id,inputs,token);
+            var source=await resolver.Reopen(saved.Identity,token);
+            await CheckScope();
+            var bound=await ReportParameterLookupBinding.Bind(source.Identity.CatalogGuid,source.TargetCatalog.Targets,
+                saved.Parameters,inputs,org,configuration,lookup,queryLookup,token,
+                configuration.GetValue<bool>("Report:EnableIndependentDatasetLookups"));
+            IReadOnlyDictionary<string,string?> Values(Guid target)
+                =>bound.SqlValues.TryGetValue(target,out var values)?values:new Dictionary<string,string?>();
+            var plans=new List<(IndependentDatasetReference Dataset,IndependentDatasetSchema Schema,ReportTableLayout Table,ReportTableFooter Footer)>();
+            foreach(var request in requests)
+            {
+                token.ThrowIfCancellationRequested();
+                var dataset=source.Identity.Manifest.Datasets.SingleOrDefault(d=>d.DatasetGuid==request.Table.DatasetGuid)??throw Denied();
+                var schema=saved.Schemas.SingleOrDefault(s=>s.DatasetGuid==dataset.DatasetGuid)??throw Denied();
+                var table=ReportTableLayoutContract.Compile(request.Table,schema).Layout;
+                // Validate and freeze the footer using an empty complete snapshot. No result from
+                // this structural validation is returned or used as an actual total.
+                var footer=ReportTableFooterContract.Evaluate(table,schema,request.Footer,
+                    new TableFooterSnapshot(dataset.DatasetGuid,"dataset",null,true,Array.Empty<IReadOnlyList<string?>>())).Footer;
+                plans.Add((dataset,schema,table,footer));
+            }
+
+            var results=new List<IndependentFooterTotal>(plans.Count);
+            var totalRows=0;
+            foreach(var (dataset,schema,table,footer) in plans)
+            {
+                await CheckScope();
+                var local=source.TargetCatalog.Routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
+                IReadOnlyList<CustomQueryVerifiedColumn> columns;
+                IReadOnlyList<IReadOnlyList<string?>> rows;
+                if(dataset.SourceKind=="query")
+                {
+                    if(local.Length!=1||local[0].TargetInstanceGuid!=dataset.DatasetGuid)throw Denied();
+                    var result=await queryDesigns.ReadComplete(dataset.DesignGuid,Values(local[0].TargetInstanceGuid),token);
+                    if(result.Design.Guid!=dataset.DesignGuid||result.Design.RevisionGuid!=local[0].RevisionGuid)throw Denied();
+                    columns=result.Design.SelectedOrdinals.Select((n,i)=>result.Design.Columns[n-1] with{Ordinal=i+1}).ToArray();
+                    rows=result.Rows;
+                }
+                else if(dataset.SourceKind=="composition")
+                {
+                    var opened=await composedDesigns.Open(dataset.DesignGuid,token);
+                    var definition=opened.Definition;
+                    var used=new HashSet<Guid>();
+                    IReadOnlyDictionary<string,string?> Side(CompositionSourceDefinition side)
+                    {
+                        if(side.Kind=="table")
+                        {
+                            if(local.Any(r=>r.SourceInstanceGuid==side.InstanceGuid))throw Denied();
+                            return new Dictionary<string,string?>();
+                        }
+                        var matches=local.Where(r=>r.SourceInstanceGuid==side.InstanceGuid&&r.RevisionGuid==side.RevisionGuid).ToArray();
+                        if(side.Kind!="query"||matches.Length!=1||!used.Add(matches[0].TargetInstanceGuid))throw Denied();
+                        return Values(matches[0].TargetInstanceGuid);
+                    }
+                    var values=new CompositionRuntimeValues(Side(definition.Left),Side(definition.Right));
+                    if(used.Count!=local.Length)throw Denied();
+                    var result=await composedDesigns.ReadComplete(dataset.DesignGuid,values,token);
+                    if(result.Design.Guid!=dataset.DesignGuid||
+                        JsonSerializer.Serialize(result.Design.Definition,Json)!=JsonSerializer.Serialize(definition,Json))throw Denied();
+                    columns=result.Design.Columns;rows=result.Rows;
+                }
+                else throw Denied();
+                if(!schema.Columns.SequenceEqual(columns)||rows.Count>ReportTableFooterContract.MaxRows||
+                    rows.Any(row=>row==null||row.Count!=columns.Count))throw Denied();
+                totalRows+=rows.Count;
+                if(totalRows>20_000)throw Denied();
+                await CheckScope();
+                var evaluated=ReportTableFooterContract.Evaluate(table,schema,footer,
+                    new TableFooterSnapshot(dataset.DatasetGuid,"dataset",null,true,rows));
+                token.ThrowIfCancellationRequested();
+                results.Add(new(table.TableGuid,dataset.DatasetGuid,evaluated.Cells));
+            }
+
+            // Revalidate the whole immutable report and logical inputs, even unrequested sources.
+            // There is no transactional snapshot across independent datasets.
+            var reopened=await store.Open(id,inputs,token);
+            if(reopened.Guid!=saved.Guid||
+                JsonSerializer.Serialize(reopened.Identity,Json)!=JsonSerializer.Serialize(saved.Identity,Json)||
+                JsonSerializer.Serialize(reopened.Parameters,Json)!=JsonSerializer.Serialize(saved.Parameters,Json)||
+                JsonSerializer.Serialize(reopened.Schemas,Json)!=JsonSerializer.Serialize(saved.Schemas,Json))throw Denied();
+            var refreshed=await resolver.Reopen(saved.Identity,token);
+            if(!refreshed.TargetCatalog.Targets.SequenceEqual(source.TargetCatalog.Targets))throw Denied();
+            await CheckScope();
+            return new(saved.Guid,results.AsReadOnly());
+        }
+        catch(JsonException){throw Denied();}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }
