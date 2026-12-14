@@ -2706,6 +2706,43 @@ public class CustomQueryMetadataTests
                 Assert.All(httpNoMatch.Datasets,d=>Assert.Empty(d.Rows));
 
                 var httpCascade=await IndependentPost<IndependentReportDraftDto>("Draft/Capture",new IndependentDraftCaptureCommand(independentCascade.Identity.Manifest));
+                // RPT-35F.10B: independent draft metadata never needs a legacy design ID.
+                var independentColumnsRequest=new IndependentDraftQuerySourceColumnsQuery(httpCascade.DraftGuid,optionQuery.QueryGuid,optionQuery.RevisionGuid);
+                var independentInputsRequest=new IndependentDraftQuerySourceInputsQuery(httpCascade.DraftGuid,areaLookupQuery.QueryGuid,areaLookupQuery.RevisionGuid);
+                var independentBoundRequest=new IndependentDraftBoundQuerySourceColumnsQuery(httpCascade.DraftGuid,areaLookupQuery.QueryGuid,areaLookupQuery.RevisionGuid,
+                    new[]{new QueryLookupInput("@parent","integer","1")});
+                var independentColumns=await IndependentPost<CustomQueryVerifiedMetadata>("Draft/QuerySourceColumns",independentColumnsRequest);
+                Assert.Equal(verifiedColumns.Columns.ToArray(),independentColumns.Columns.ToArray());
+                Assert.Equal(optionQuery.QueryGuid,independentColumns.QueryGuid);
+                Assert.Equal(optionQuery.RevisionGuid,independentColumns.RevisionGuid);
+                Assert.True(independentColumns.MetadataVerified);Assert.False(independentColumns.ExecutionAllowed);
+                var independentInputCatalog=await IndependentPost<QueryLookupInputCatalog>("Draft/QuerySourceInputs",independentInputsRequest);
+                Assert.Equal(declarations.Inputs.ToArray(),independentInputCatalog.Inputs.ToArray());
+                Assert.False(independentInputCatalog.MetadataVerified);Assert.False(independentInputCatalog.ExecutionAllowed);
+                var independentBoundColumns=await IndependentPost<CustomQueryVerifiedMetadata>("Draft/BoundQuerySourceColumns",independentBoundRequest);
+                Assert.True(independentBoundColumns.MetadataVerified);Assert.False(independentBoundColumns.ExecutionAllowed);
+                Assert.NotEmpty(independentBoundColumns.Columns);
+                await IndependentDenied("Draft/QuerySourceColumns",independentColumnsRequest with{RevisionGuid=Guid.NewGuid()});
+                await IndependentDenied("Draft/QuerySourceColumns",new IndependentDraftQuerySourceColumnsQuery(httpCascade.DraftGuid,areaLookupQuery.QueryGuid,areaLookupQuery.RevisionGuid));
+                await IndependentDenied("Draft/QuerySourceInputs",independentInputsRequest with{DraftGuid=Guid.NewGuid()});
+                await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest with{SampleInputs=new[]{new QueryLookupInput("@parent","text","1")}});
+                await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest with{SampleInputs=Array.Empty<QueryLookupInput>()});
+                await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest with{SampleInputs=Enumerable.Repeat(new QueryLookupInput("@parent","integer","1"),9).ToArray()});
+                await IndependentDenied("Draft/QuerySourceColumns",new{independentColumnsRequest.DraftGuid,independentColumnsRequest.QueryGuid,independentColumnsRequest.RevisionGuid,CatalogGuid=catalog.GUID});
+                foreach(var metadataFlag in new[]{"EnableIndependentDatasetLookups","EnableReportParameterProfiles","EnableParameterQueryLookups","EnableParameterQueryInputBindings"})
+                {
+                    config["Report:"+metadataFlag]="false";
+                    try
+                    {
+                        await IndependentDenied("Draft/QuerySourceInputs",independentInputsRequest);
+                        await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest);
+                        if(metadataFlag!="EnableParameterQueryInputBindings")
+                            await IndependentDenied("Draft/QuerySourceColumns",independentColumnsRequest);
+                        else
+                            Assert.True((await IndependentPost<CustomQueryVerifiedMetadata>("Draft/QuerySourceColumns",independentColumnsRequest)).MetadataVerified);
+                    }
+                    finally{config["Report:"+metadataFlag]="true";}
+                }
                 var httpCascadeDoc=new ReportParameterDocument(1,boundDocument.Parameters.Select(p=>p with{
                     Bindings=httpCascade.Targets.Select(t=>t.Target).Where(t=>string.Equals(t.Binding.SqlParameter,
                         p.Bindings.Single().SqlParameter,StringComparison.OrdinalIgnoreCase)).Select(t=>t.Binding).ToArray()}).ToArray());
@@ -2736,6 +2773,9 @@ public class CustomQueryMetadataTests
 
                 async Task DenyIndependentScope()
                 {
+                    await IndependentDenied("Draft/QuerySourceInputs",independentInputsRequest);
+                    await IndependentDenied("Draft/QuerySourceColumns",independentColumnsRequest);
+                    await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest);
                     await IndependentDenied("Draft/Read",new IndependentDraftReadQuery(httpDraft.DraftGuid));
                     await IndependentDenied("Draft/Discard",new IndependentDraftDiscardCommand(httpDraft.DraftGuid));
                     await IndependentDenied("Create",new IndependentReportCreateCommand(httpDraft.DraftGuid,"غیرمجاز",httpDocument));
@@ -2769,6 +2809,9 @@ public class CustomQueryMetadataTests
                 finally{config["Report:EnableIndependentDatasetDesigns"]="true";}
                 Assert.True(await IndependentPost<bool>("Draft/Discard",new IndependentDraftDiscardCommand(httpDraft.DraftGuid)));
                 Assert.True(await IndependentPost<bool>("Draft/Discard",new IndependentDraftDiscardCommand(httpCascade.DraftGuid)));
+                await IndependentDenied("Draft/QuerySourceInputs",independentInputsRequest);
+                await IndependentDenied("Draft/QuerySourceColumns",independentColumnsRequest);
+                await IndependentDenied("Draft/BoundQuerySourceColumns",independentBoundRequest);
                 await IndependentDenied("Draft/Read",new IndependentDraftReadQuery(httpDraft.DraftGuid));
                 Assert.All((await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpSaved.Guid))).Datasets,
                     d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));

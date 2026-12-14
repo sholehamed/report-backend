@@ -7,6 +7,10 @@ public sealed record IndependentDraftValidateCommand(Guid DraftGuid,ReportParame
     IReadOnlyList<ReportParameterInput>? SampleInputs=null):IRequest<IndependentReportDraftValidation>,ISensitiveRequest;
 public sealed record IndependentDraftOptionsQuery(Guid DraftGuid,ReportParameterDocument Document,Guid ParameterId,
     IReadOnlyList<ReportParameterInput>? Inputs=null,int Page=1,string? Search=null):IRequest<ReportParameterLookupPage>,ISensitiveRequest;
+public sealed record IndependentDraftQuerySourceInputsQuery(Guid DraftGuid,Guid QueryGuid,Guid RevisionGuid):IRequest<QueryLookupInputCatalog>,ISensitiveRequest;
+public sealed record IndependentDraftQuerySourceColumnsQuery(Guid DraftGuid,Guid QueryGuid,Guid RevisionGuid):IRequest<CustomQueryVerifiedMetadata>,ISensitiveRequest;
+public sealed record IndependentDraftBoundQuerySourceColumnsQuery(Guid DraftGuid,Guid QueryGuid,Guid RevisionGuid,
+    IReadOnlyList<QueryLookupInput> SampleInputs):IRequest<CustomQueryVerifiedMetadata>,ISensitiveRequest;
 public sealed record IndependentReportCreateCommand(Guid DraftGuid,string Name,ReportParameterDocument Document,
     IReadOnlyList<ReportParameterInput>? SampleInputs=null):IRequest<IndependentReportDraftSaved>,ISensitiveRequest;
 public sealed record IndependentReportListQuery(int Page=1):IRequest<IndependentReportDesignPage>,ISensitiveRequest;
@@ -23,6 +27,9 @@ public sealed class IndependentReportHandler(IndependentReportDraftService draft
     IRequestHandler<IndependentDraftDiscardCommand,bool>,
     IRequestHandler<IndependentDraftValidateCommand,IndependentReportDraftValidation>,
     IRequestHandler<IndependentDraftOptionsQuery,ReportParameterLookupPage>,
+    IRequestHandler<IndependentDraftQuerySourceInputsQuery,QueryLookupInputCatalog>,
+    IRequestHandler<IndependentDraftQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>,
+    IRequestHandler<IndependentDraftBoundQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>,
     IRequestHandler<IndependentReportCreateCommand,IndependentReportDraftSaved>,
     IRequestHandler<IndependentReportListQuery,IndependentReportDesignPage>,
     IRequestHandler<IndependentReportDefinitionQuery,IndependentReportSavedDefinition>,
@@ -39,6 +46,12 @@ public sealed class IndependentReportHandler(IndependentReportDraftService draft
         =>drafts.Validate(r.DraftGuid,r.Document,r.SampleInputs,ct);
     public Task<ReportParameterLookupPage> Handle(IndependentDraftOptionsQuery r,CancellationToken ct)
         =>drafts.Options(r.DraftGuid,r.Document,r.ParameterId,r.Page,r.Inputs,r.Search,ct);
+    public Task<QueryLookupInputCatalog> Handle(IndependentDraftQuerySourceInputsQuery r,CancellationToken ct)
+        =>drafts.QuerySourceInputs(r.DraftGuid,r.QueryGuid,r.RevisionGuid,ct);
+    public Task<CustomQueryVerifiedMetadata> Handle(IndependentDraftQuerySourceColumnsQuery r,CancellationToken ct)
+        =>drafts.QuerySourceColumns(r.DraftGuid,r.QueryGuid,r.RevisionGuid,ct);
+    public Task<CustomQueryVerifiedMetadata> Handle(IndependentDraftBoundQuerySourceColumnsQuery r,CancellationToken ct)
+        =>drafts.BoundQuerySourceColumns(r.DraftGuid,r.QueryGuid,r.RevisionGuid,r.SampleInputs,ct);
     public Task<IndependentReportDraftSaved> Handle(IndependentReportCreateCommand r,CancellationToken ct)
         =>drafts.Create(r.DraftGuid,r.Name,r.Document,r.SampleInputs,ct);
     public Task<IndependentReportDesignPage> Handle(IndependentReportListQuery r,CancellationToken ct)

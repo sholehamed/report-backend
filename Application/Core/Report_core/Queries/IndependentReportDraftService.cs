@@ -167,6 +167,41 @@ public sealed class IndependentReportDraftService(IndependentReportDraftRegistry
             return new IndependentReportDraftSaved(saved.Guid,saved.Name,saved.Schemas);
         },ct);
 
+    private void RequireQueryLookup(bool bound)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableIndependentDatasetLookups")||
+            !configuration.GetValue<bool>("Report:EnableReportParameterProfiles")||
+            !ReportParameterQueryLookupShape.Enabled(configuration)||
+            bound&&!ReportParameterQueryInputBinding.Enabled(configuration))throw Denied();
+    }
+
+    private Task<T> QueryMetadata<T>(Guid id,bool bound,Func<Guid,CancellationToken,Task<T>> inspect,CancellationToken ct)
+        =>Run(async(scope,token)=>
+        {
+            RequireQueryLookup(bound);
+            var resolved=await Resolve(id,scope,token);
+            var result=await inspect(resolved.Source.Identity.CatalogGuid,token);
+            var refreshed=await Resolve(id,scope,token);
+            RequireQueryLookup(bound);
+            if(!refreshed.Source.TargetCatalog.Targets.SequenceEqual(resolved.Source.TargetCatalog.Targets))throw Denied();
+            token.ThrowIfCancellationRequested();
+            return result;
+        },ct);
+
+    public Task<QueryLookupInputCatalog> QuerySourceInputs(Guid id,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+        =>QueryMetadata(id,true,(catalog,token)=>queryLookup.Inputs(catalog,queryGuid,revisionGuid,token),ct);
+
+    public Task<CustomQueryVerifiedMetadata> QuerySourceColumns(Guid id,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
+        =>QueryMetadata(id,false,(catalog,token)=>queryLookup.Columns(catalog,queryGuid,revisionGuid,token),ct);
+
+    public Task<CustomQueryVerifiedMetadata> BoundQuerySourceColumns(Guid id,Guid queryGuid,Guid revisionGuid,
+        IReadOnlyList<QueryLookupInput> sampleInputs,CancellationToken ct=default)
+        =>QueryMetadata(id,true,(catalog,token)=>
+        {
+            if(sampleInputs==null||sampleInputs.Count>8)throw Denied();
+            return queryLookup.BoundColumns(catalog,queryGuid,revisionGuid,Freeze(sampleInputs.ToArray()),token);
+        },ct);
+
     public Task<ReportParameterLookupPage> Options(Guid id,ReportParameterDocument document,Guid parameterId,int page,
         IReadOnlyList<ReportParameterInput>? supplied=null,string? search=null,CancellationToken ct=default)
         =>Run(async(scope,token)=>

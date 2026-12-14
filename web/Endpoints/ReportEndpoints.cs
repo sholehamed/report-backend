@@ -96,6 +96,9 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentDraftDiscardCommand,bool>(group,"Draft/Discard",IndependentDraftDiscard);
         MapIndependent<IndependentDraftValidateCommand,IndependentReportDraftValidation>(group,"Draft/Validate",IndependentDraftValidate);
         MapIndependent<IndependentDraftOptionsQuery,ReportParameterLookupPage>(group,"Draft/Options",IndependentDraftOptions);
+        MapIndependent<IndependentDraftQuerySourceInputsQuery,QueryLookupInputCatalog>(group,"Draft/QuerySourceInputs",IndependentDraftQuerySourceInputs);
+        MapIndependent<IndependentDraftQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>(group,"Draft/QuerySourceColumns",IndependentDraftQuerySourceColumns);
+        MapIndependent<IndependentDraftBoundQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>(group,"Draft/BoundQuerySourceColumns",IndependentDraftBoundQuerySourceColumns);
         MapIndependent<IndependentReportCreateCommand,IndependentReportDraftSaved>(group,"Create",IndependentReportCreate);
         MapIndependent<IndependentReportListQuery,IndependentReportDesignPage>(group,"List",IndependentReportList);
         MapIndependent<IndependentReportDefinitionQuery,IndependentReportSavedDefinition>(group,"Definition",IndependentReportDefinition);
@@ -198,6 +201,12 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentDraftValidateCommand,IndependentReportDraftValidation>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentDraftOptions(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentDraftOptionsQuery,ReportParameterLookupPage>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftQuerySourceInputs(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftQuerySourceInputsQuery,QueryLookupInputCatalog>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftQuerySourceColumns(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftBoundQuerySourceColumns(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftBoundQuerySourceColumnsQuery,CustomQueryVerifiedMetadata>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentReportCreate(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentReportCreateCommand,IndependentReportDraftSaved>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentReportList(ISender sender,HttpContext context,CancellationToken ct)
