@@ -94,4 +94,34 @@ public class IndependentReportHttpTests
                 throw new InvalidOperationException("must not invoke work"),default));
         Assert.Equal("no-store",ctx.Response.Headers.CacheControl.ToString());
     }
+    [Theory]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"document\":{\"contractVersion\":1,\"tables\":[]}}")]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"document\":{\"contractVersion\":1,\"tables\":[],\"rows\":[]}}")]
+    public async Task LayoutSaveRequiresExplicitRevisionAndRejectsNestedUnknownMembers(string body)
+    {
+        var ctx=Context(body);
+        var called=false;
+        var result=await IndependentReportHttp.Run<IndependentLayoutSaveCommand,int>(ctx,(r,ct)=>
+        {
+            called=true;return Task.FromResult(0);
+        },default);
+        Assert.False(called);Check(ctx,result,400);
+    }
+
+    [Fact]
+    public async Task LayoutSaveAcceptsExplicitNullRevisionForInitialCreate()
+    {
+        var ctx=Context("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"document\":{\"contractVersion\":1,\"tables\":[]}}");
+        var result=await IndependentReportHttp.Run<IndependentLayoutSaveCommand,IndependentLayoutState>(ctx,(r,ct)=>
+        {
+            Assert.Null(r.ExpectedRevisionGuid);
+            Assert.Equal(1,r.Document.ContractVersion);
+            Assert.Empty(r.Document.Tables);
+            return Task.FromResult(new IndependentLayoutState(r.ReportGuid,Guid.NewGuid(),r.Document));
+        },default);
+        Check(ctx,result,200);
+        var saved=Assert.IsType<IndependentLayoutState>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value);
+        Assert.NotNull(saved.RevisionGuid);Assert.Empty(saved.Document!.Tables);
+    }
+
 }
