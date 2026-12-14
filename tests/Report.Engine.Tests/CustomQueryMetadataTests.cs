@@ -2546,6 +2546,41 @@ public class CustomQueryMetadataTests
                     Assert.Equal(new[]{wideJoin.DatasetGuid,wideQuery.DatasetGuid},totals.Tables.Select(t=>t.DatasetGuid));
                     Assert.Equal(new string?[]{"1283.36",null,"104"},totals.Tables[0].Cells.Select(cell=>cell.Value));
                     Assert.Equal(new[]{"104","1283.36","104"},totals.Tables[1].Cells.Select(cell=>cell.Value));
+
+                    // RPT-36B.5: derive membership from complete authorized data, never from preview rows.
+                    var groupedFooters=wideFooters.Select(req=>{
+                        var grouping=new TableGrouping(1,Guid.NewGuid(),new[]{req.Table.Columns[^1].ColumnGuid});
+                        return req with{Grouping=grouping,Footer=req.Footer with{Scope="group",GroupGuid=grouping.GroupingGuid}};
+                    }).ToArray();
+                    var groupTotals=await independentPreview.EvaluateGroupFooters(wideSaved.Guid,null,groupedFooters);
+                    Assert.Equal(wideSaved.Guid,groupTotals.Guid);
+                    Assert.Equal(groupedFooters.Select(req=>req.Grouping!.GroupingGuid),groupTotals.Tables.Select(t=>t.GroupingGuid));
+                    Assert.Equal(new[]{wideJoin.DatasetGuid,wideQuery.DatasetGuid},groupTotals.Tables.Select(t=>t.DatasetGuid));
+                    var nullGroup=Assert.Single(groupTotals.Tables[0].Groups);
+                    Assert.Null(Assert.Single(nullGroup.Key));Assert.Equal(104,nullGroup.RowCount);
+                    Assert.Equal(new string?[]{"1283.36",null,"104"},nullGroup.Cells.Select(cell=>cell.Value));
+                    var queryGroup=Assert.Single(groupTotals.Tables[1].Groups);
+                    Assert.Equal("12.34",Assert.Single(queryGroup.Key));Assert.Equal(104,queryGroup.RowCount);
+                    Assert.Equal(new[]{"104","1283.36","104"},queryGroup.Cells.Select(cell=>cell.Value));
+                    var groupBoth=await independentPreview.EvaluateGroupFooters(wideSaved.Guid,
+                        new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))},groupedFooters);
+                    var bothGroup=Assert.Single(groupBoth.Tables[0].Groups);
+                    Assert.Equal("12.34",Assert.Single(bothGroup.Key));
+                    Assert.Equal(new[]{"1283.36","1283.36","104"},bothGroup.Cells.Select(cell=>cell.Value));
+                    var noGroups=await independentPreview.EvaluateGroupFooters(wideSaved.Guid,
+                        new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))},groupedFooters);
+                    Assert.All(noGroups.Tables,t=>Assert.Empty(t.Groups));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,groupedFooters));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateGroupFooters(wideSaved.Guid,null,wideFooters));
+                    var badGrouping=groupedFooters[0] with{Grouping=groupedFooters[0].Grouping! with{KeyColumnGuids=new[]{Guid.NewGuid()}}};
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateGroupFooters(wideSaved.Guid,null,new[]{groupedFooters[1],badGrouping}));
+                    config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateGroupFooters(wideSaved.Guid,null,groupedFooters));}
+                    finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    config["Report:EnableTableFooterDatasetTotals"]="false";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateGroupFooters(wideSaved.Guid,null,groupedFooters));}
+                    finally{config["Report:EnableTableFooterDatasetTotals"]="true";}
+
                     var changedRightTotals=await independentPreview.EvaluateDatasetFooters(wideSaved.Guid,
                         new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))},wideFooters);
                     Assert.Equal(new[]{"1283.36","1283.36","104"},changedRightTotals.Tables[0].Cells.Select(cell=>cell.Value));
