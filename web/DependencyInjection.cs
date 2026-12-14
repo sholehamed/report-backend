@@ -27,6 +27,7 @@ public static class DependencyInjection
             options.SuppressModelStateInvalidFilter = true);
 
         builder.Services.AddEndpointsApiExplorer();
+        builder.Services.AddTransient<Microsoft.AspNetCore.Mvc.ApiExplorer.IApiDescriptionProvider, Web.Endpoints.IndependentReportApiDescription>();
 
         builder.Services.AddOpenApiDocument((configure, sp) =>
         {

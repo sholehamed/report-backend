@@ -13,7 +13,8 @@ public class Report : EndpointGroupBase
 {
     public override void Map(WebApplication app)
     {
-        app.MapGroup(this)
+        var group=app.MapGroup(this);
+        group
             //.RequireAuthorization()
             .MapGet(ReportFindAll, "FindAll")
             .MapPost(GetReportWithPagination, "BindPaging")
@@ -59,16 +60,6 @@ public class Report : EndpointGroupBase
             .MapPost(ParameterProfileQuerySourceColumns,"Designer/ParameterProfiles/QuerySourceColumns")
             .MapPost(ParameterProfileQuerySourceInputs,"Designer/ParameterProfiles/QuerySourceInputs")
             .MapPost(ParameterProfileBoundQuerySourceColumns,"Designer/ParameterProfiles/BoundQuerySourceColumns")
-            .MapPost(IndependentDraftCapture,"Designer/IndependentReports/Draft/Capture")
-            .MapPost(IndependentDraftRead,"Designer/IndependentReports/Draft/Read")
-            .MapPost(IndependentDraftDiscard,"Designer/IndependentReports/Draft/Discard")
-            .MapPost(IndependentDraftValidate,"Designer/IndependentReports/Draft/Validate")
-            .MapPost(IndependentDraftOptions,"Designer/IndependentReports/Draft/Options")
-            .MapPost(IndependentReportCreate,"Designer/IndependentReports/Create")
-            .MapPost(IndependentReportList,"Designer/IndependentReports/List")
-            .MapPost(IndependentReportDefinition,"Designer/IndependentReports/Definition")
-            .MapPost(IndependentReportOptions,"Designer/IndependentReports/Options")
-            .MapPost(IndependentReportPreview,"Designer/IndependentReports/Preview")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -100,6 +91,28 @@ public class Report : EndpointGroupBase
             .MapPost(GetQueryResult, "GetQueryResult/{reportId}")
             .MapDelete(DeleteReport, "{Guid}")
             ;
+        MapIndependent<IndependentDraftCaptureCommand,IndependentReportDraftDto>(group,"Draft/Capture",IndependentDraftCapture);
+        MapIndependent<IndependentDraftReadQuery,IndependentReportDraftDto>(group,"Draft/Read",IndependentDraftRead);
+        MapIndependent<IndependentDraftDiscardCommand,bool>(group,"Draft/Discard",IndependentDraftDiscard);
+        MapIndependent<IndependentDraftValidateCommand,IndependentReportDraftValidation>(group,"Draft/Validate",IndependentDraftValidate);
+        MapIndependent<IndependentDraftOptionsQuery,ReportParameterLookupPage>(group,"Draft/Options",IndependentDraftOptions);
+        MapIndependent<IndependentReportCreateCommand,IndependentReportDraftSaved>(group,"Create",IndependentReportCreate);
+        MapIndependent<IndependentReportListQuery,IndependentReportDesignPage>(group,"List",IndependentReportList);
+        MapIndependent<IndependentReportDefinitionQuery,IndependentReportSavedDefinition>(group,"Definition",IndependentReportDefinition);
+        MapIndependent<IndependentReportOptionsQuery,ReportParameterLookupPage>(group,"Options",IndependentReportOptions);
+        MapIndependent<IndependentReportPreviewQuery,IndependentReportPreview>(group,"Preview",IndependentReportPreview);
+    }
+
+    private static void MapIndependent<TRequest,TResponse>(IEndpointRouteBuilder group,string suffix,Delegate handler)
+    {
+        group.MapPost("Designer/IndependentReports/"+suffix,handler)
+            .WithName(handler.Method.Name)
+            .WithMetadata(new IndependentReportRequestMetadata(typeof(TRequest)))
+            .Produces<TResponse>(200,"application/json")
+            .Produces<IndependentReportHttpError>(400,"application/json")
+            .Produces<IndependentReportHttpError>(413,"application/json")
+            .Produces<IndependentReportHttpError>(415,"application/json")
+            .Produces<IndependentReportHttpError>(500,"application/json");
     }
 
     // Never let raw parser/DB exceptions or SQL-bearing request objects escape these routes.
