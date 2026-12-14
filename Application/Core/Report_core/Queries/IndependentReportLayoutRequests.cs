@@ -7,12 +7,17 @@ public sealed record IndependentLayoutOpenQuery(Guid ReportGuid,
 public sealed record IndependentLayoutSaveCommand(Guid ReportGuid,
     [property:JsonRequired] Guid? ExpectedRevisionGuid,
     IndependentLayoutDocument Document,IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
+public sealed record IndependentLayoutPreviewQuery(Guid ReportGuid,
+    IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutPreview>,ISensitiveRequest;
 public sealed record IndependentLayoutState(Guid ReportGuid,Guid? RevisionGuid,IndependentLayoutDocument? Document);
 
-public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore store):
+public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore store,IndependentReportLayoutRuntime runtime):
     IRequestHandler<IndependentLayoutOpenQuery,IndependentLayoutState>,
-    IRequestHandler<IndependentLayoutSaveCommand,IndependentLayoutState>
+    IRequestHandler<IndependentLayoutSaveCommand,IndependentLayoutState>,
+    IRequestHandler<IndependentLayoutPreviewQuery,IndependentLayoutPreview>
 {
+    public Task<IndependentLayoutPreview> Handle(IndependentLayoutPreviewQuery r,CancellationToken ct)
+        =>runtime.Preview(r.ReportGuid,r.Inputs,ct);
     public async Task<IndependentLayoutState> Handle(IndependentLayoutOpenQuery r,CancellationToken ct)
     {
         var saved=await store.Open(r.ReportGuid,r.Inputs,ct);

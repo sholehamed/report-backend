@@ -76,7 +76,8 @@ public class IndependentReportNswagTests
             ("Options",new[]{"reportGuid","parameterId","inputs","page","search"},Array.Empty<string>()),
             ("Preview",new[]{"reportGuid","inputs"},Array.Empty<string>()),
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
-            ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"})
+            ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
+            ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables"})
         };
         Assert.Equal(expected.Length,paths.EnumerateObject().Count(p=>p.Name.StartsWith(prefix,StringComparison.Ordinal)));
         foreach(var item in expected)
