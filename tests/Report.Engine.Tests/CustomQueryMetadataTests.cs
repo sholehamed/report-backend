@@ -2271,8 +2271,81 @@ public class CustomQueryMetadataTests
                 Assert.Equal(savedIndependent.Guid,(await independentStore.Open(savedIndependent.Guid,independentInputs)).Guid);
                 Assert.Equal(reportCount+1,await db.IndependentReportDesign.CountAsync());
                 Assert.Equal(referenceCount+3,await db.IndependentReportDataset.CountAsync());
+                // RPT-35D.1: execute independently from a saved scoped container and typed inputs.
+                var independentPreview=new IndependentReportPreviewService(independentStore,independentResolver,designs,composedDesigns,policy,external);
+                var chosenOne=new[]{new ReportParameterInput(independentParam.Id,new("value",new[]{"1"}))};
+                var previewIndependent=await independentPreview.Preview(savedIndependent.Guid,chosenOne);
+                Assert.Equal(savedIndependent.Guid,previewIndependent.Guid);
+                Assert.True(previewIndependent.MetadataVerified);
+                Assert.Equal(800,previewIndependent.TotalPreviewLimit);
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),previewIndependent.Datasets.Select(d=>d.DatasetGuid));
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.Label),previewIndependent.Datasets.Select(d=>d.Label));
+                Assert.All(previewIndependent.Datasets,d=>{
+                    Assert.Equal("1",Assert.Single(Assert.Single(d.Rows)));
+                    Assert.Equal(1,Assert.Single(d.Columns).Ordinal);
+                    Assert.False(d.HasMore);
+                });
+                var noMatch=await independentPreview.Preview(savedIndependent.Guid,independentInputs);
+                Assert.All(noMatch.Datasets,d=>Assert.Empty(d.Rows));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,new[]{
+                    new ReportParameterInput(Guid.NewGuid(),new("value",new[]{"1"}))}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(Guid.NewGuid(),chosenOne));
+
+                // Same design appears twice with different values; no shared SQL-name collision.
+                var repeatedQuery=independentQuery with{DatasetGuid=Guid.NewGuid(),Label="رابطه دوم"};
+                var mixedResolution=await independentResolver.Capture(new(1,new[]{independentQuery,repeatedQuery,independentJoin}));
+                var firstTargets=mixedResolution.TargetCatalog.Targets.Where(t=>t.Binding.DatasetGuid!=repeatedQuery.DatasetGuid).Select(t=>t.Binding).ToArray();
+                var otherTarget=Assert.Single(mixedResolution.TargetCatalog.Targets.Where(t=>t.Binding.DatasetGuid==repeatedQuery.DatasetGuid));
+                var mixedFirst=independentParam with{Bindings=firstTargets};
+                var mixedSecond=independentParam with{Id=Guid.NewGuid(),Key="other",Default=new("value",new[]{"2"}),Bindings=new[]{otherTarget.Binding}};
+                var mixedSaved=await independentStore.Create("گزارش منابع تکراری",mixedResolution.Identity,
+                    new(1,new[]{mixedFirst,mixedSecond}),null);
+                var mixedPreview=await independentPreview.Preview(mixedSaved.Guid,null);
+                Assert.Equal("1",Assert.Single(Assert.Single(mixedPreview.Datasets[0].Rows)));
+                Assert.Empty(mixedPreview.Datasets[1].Rows);
+                Assert.Equal("1",Assert.Single(Assert.Single(mixedPreview.Datasets[2].Rows)));
+
+                // Separate dataset outputs retain independent schemas, selected column ordering and row limits.
+                var wideQuery=new IndependentDatasetReference(Guid.NewGuid(),"ستون‌های مرتب","query",design.Guid);
+                var wideJoin=new IndependentDatasetReference(Guid.NewGuid(),"ترکیب دو کوئری","composition",savedTwo.Guid);
+                var wideResolution=await independentResolver.Capture(new(1,new[]{wideQuery,wideJoin}));
+                var wideLeft=Assert.Single(wideResolution.Identity.Routes.Where(r=>r.DatasetGuid==wideJoin.DatasetGuid&&r.SourceInstanceGuid==twoDefinition.Left.InstanceGuid));
+                var wideRight=Assert.Single(wideResolution.Identity.Routes.Where(r=>r.DatasetGuid==wideJoin.DatasetGuid&&r.SourceInstanceGuid==twoDefinition.Right.InstanceGuid));
+                var sharedDecimal=orderedParameter with{Bindings=wideResolution.TargetCatalog.Targets.Where(t=>
+                    t.Binding.DatasetGuid==wideQuery.DatasetGuid||t.Binding.DatasetGuid==wideLeft.TargetInstanceGuid).Select(t=>t.Binding).ToArray()};
+                var rightDecimal=orderedParameter with{Id=Guid.NewGuid(),Key="rightMinimum",Default=new("value",new[]{"13"}),
+                    Bindings=wideResolution.TargetCatalog.Targets.Where(t=>t.Binding.DatasetGuid==wideRight.TargetInstanceGuid).Select(t=>t.Binding).ToArray()};
+                var wideSaved=await independentStore.Create("گزارش چند خروجی",wideResolution.Identity,new(1,new[]{sharedDecimal,rightDecimal}),null);
+                var widePreview=await independentPreview.Preview(wideSaved.Guid,null);
+                var independentExpectedProjection=await designs.Preview(design.Guid,values);
+                Assert.Equal(independentExpectedProjection.Rows.SelectMany(r=>r).ToArray(),widePreview.Datasets[0].Rows.SelectMany(r=>r).ToArray());
+                Assert.Equal(independentExpectedProjection.HasMore,widePreview.Datasets[0].HasMore);
+                Assert.Equal(design.SelectedOrdinals.Select(n=>design.Columns[n-1].Label),widePreview.Datasets[0].Columns.Select(c=>c.Label));
+                Assert.Equal(100,widePreview.Datasets[1].Rows.Count);
+                Assert.True(widePreview.Datasets[1].HasMore);
+                Assert.All(widePreview.Datasets[1].Rows,r=>Assert.Equal(new string?[]{"12.34",null},r));
+                Assert.Equal(2,widePreview.Datasets[1].Columns.Count);
+
+                // All sources must pass preflight before any result is returned.
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));}
+                finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabFkChild FROM "+principal);
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));}
+                finally{await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabFkChild TO "+principal);}
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                using(var previewCanceled=new CancellationTokenSource())
+                {
+                    previewCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne,previewCanceled.Token));
+                }
+                Assert.Equal("1",Assert.Single(Assert.Single((await independentPreview.Preview(savedIndependent.Guid,chosenOne)).Datasets[0].Rows)));
                 config["Report:EnableIndependentDatasetDesigns"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.List(1));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
