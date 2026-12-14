@@ -1770,7 +1770,16 @@ public class CustomQueryMetadataTests
                         Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                     using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null)))
                         Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
-                    await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabLookupView ("+column+") FROM "+principal);
+                    // A column REVOKE can remain an exception to the object-level GRANT.
+                    // Restore effective permission explicitly rather than weakening the verifier.
+                    await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupView ("+column+") TO "+principal);
+                    await using(var restoredReader=new SqlConnection(reader.ConnectionString))
+                    {
+                        await restoredReader.OpenAsync();
+                        Assert.Equal(1,await restoredReader.ExecuteScalarAsync<int>(
+                            "SELECT HAS_PERMS_BY_NAME(N'dbo.LabLookupView',N'OBJECT',N'SELECT',@column,N'COLUMN')",
+                            new{column=deniedColumn}));
+                    }
                     Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,viewSource,conditions:viewCondition)).Options).Value);
                 }
                 await source.ExecuteAsync("REVOKE VIEW DEFINITION ON OBJECT::dbo.LabLookupView FROM "+principal);
