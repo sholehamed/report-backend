@@ -48,4 +48,6 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<QueryReportDesign> QueryReportDesign { get; set; }
     public DbSet<ComposedReportDesign> ComposedReportDesign { get; set; }
     public DbSet<ReportParameterProfile> ReportParameterProfile { get; set; }
+    public DbSet<IndependentReportDesign> IndependentReportDesign { get; set; }
+    public DbSet<IndependentReportDataset> IndependentReportDataset { get; set; }
 }
