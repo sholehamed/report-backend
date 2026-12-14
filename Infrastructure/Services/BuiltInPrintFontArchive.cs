@@ -1,4 +1,6 @@
 using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Application.Core.Report_core.Queries;
 
 namespace Infrastructure.Services;
@@ -10,6 +12,7 @@ public sealed class BuiltInPrintFontArchive
 {
     private readonly string root;
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    private sealed record ArchiveMetadata(PrintFontDescriptor Descriptor,string LicenseSha256);
 
     public BuiltInPrintFontArchive(string root)
     {
@@ -34,9 +37,11 @@ public sealed class BuiltInPrintFontArchive
         return path;
     }
 
-    public PrintFontAsset Retain(PrintFontAsset asset)
+    public PrintFontAsset Retain(PrintFontAsset asset,string license)
     {
         var reference=asset.Descriptor.Reference;
+        var licenseBytes=Encoding.UTF8.GetBytes(license);
+        if(licenseBytes.Length is <1 or >1_000_000)throw new InvalidDataException("Invalid font license.");
         IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
         if(!asset.Descriptor.BuiltIn)throw new InvalidDataException("Only built-in font assets may be archived.");
         var verified=IndependentPrintFontRegistryContract.CreateBuiltIn(reference.FamilyId,asset.Descriptor.DisplayName,asset.Font);
@@ -50,7 +55,9 @@ public sealed class BuiltInPrintFontArchive
         {
             Write(Path.Combine(staging,"regular.woff2"),Convert.FromBase64String(asset.Font.RegularBase64));
             Write(Path.Combine(staging,"bold.woff2"),Convert.FromBase64String(asset.Font.BoldBase64));
-            Write(Path.Combine(staging,"descriptor.json"),JsonSerializer.SerializeToUtf8Bytes(asset.Descriptor,Json));
+            Write(Path.Combine(staging,"license.txt"),licenseBytes);
+            Write(Path.Combine(staging,"descriptor.json"),JsonSerializer.SerializeToUtf8Bytes(
+                new ArchiveMetadata(asset.Descriptor,Convert.ToHexString(SHA256.HashData(licenseBytes))),Json));
             try{Directory.Move(staging,final);}
             catch(IOException) when(Directory.Exists(final)){/* Another process published the same immutable version. */}
             return Resolve(reference);
@@ -66,8 +73,11 @@ public sealed class BuiltInPrintFontArchive
         IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
         var path=Path.Combine(Family(reference.FamilyId,false),reference.VersionId);
         CheckDirectory(path,false);
-        var descriptor=JsonSerializer.Deserialize<PrintFontDescriptor>(Read(Path.Combine(path,"descriptor.json"),16_384),Json)
+        var metadata=JsonSerializer.Deserialize<ArchiveMetadata>(Read(Path.Combine(path,"descriptor.json"),16_384),Json)
             ??throw new InvalidDataException("Missing font descriptor.");
+        var descriptor=metadata.Descriptor??throw new InvalidDataException("Missing font descriptor.");
+        if(!Convert.ToHexString(SHA256.HashData(Read(Path.Combine(path,"license.txt"),1_000_000)))
+            .Equals(metadata.LicenseSha256,StringComparison.OrdinalIgnoreCase))throw new InvalidDataException("Archived font license checksum mismatch.");
         if(!descriptor.BuiltIn||descriptor.Reference!=reference||string.IsNullOrWhiteSpace(descriptor.DisplayName)||
             descriptor.DisplayName.Length>256||descriptor.DisplayName.Any(char.IsControl))
             throw new InvalidDataException("Invalid font descriptor.");
