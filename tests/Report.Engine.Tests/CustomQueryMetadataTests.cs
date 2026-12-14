@@ -1851,6 +1851,41 @@ public class CustomQueryMetadataTests
                     Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
                 await lookup.RequireValue(catalog.GUID,fkDestination,"1");
+                // Semantic descriptor publishes derived compatibility only, never raw SQL metadata.
+                flagGrant.IsDelete=false;decimalGrants[0].IsDelete=false;instantGrants[0].IsDelete=false;textGrants[0].IsDelete=false;
+                await db.SaveChangesAsync();
+                var descriptorRoute="/Report/Report/Designer/SourceDescriptor/"+lookupTable.GUID;
+                var semantic=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
+                Assert.Equal(1,semantic.ContractVersion);Assert.Equal("table",semantic.Kind);
+                SemanticSourceField Hint(Guid id)=>Assert.Single(semantic.Fields.Where(f=>f.Guid==id));
+                void ExpectHint(Field field,string? type,bool display=false)
+                {
+                    Assert.Equal(type==null?Array.Empty<string>():new[]{type},Hint(field.GUID).LookupTypes);
+                    Assert.Equal(display,Hint(field.GUID).LookupDisplayAllowed);
+                }
+                ExpectHint(lookupFields[0],"integer");ExpectHint(lookupFields[1],"identifier");ExpectHint(lookupFields[2],"date");
+                ExpectHint(flagField,"boolean");ExpectHint(decimalFields[0],"decimal");
+                foreach(var field in decimalFields.Skip(1))ExpectHint(field,null);
+                ExpectHint(instantFields[0],"datetime");
+                foreach(var field in instantFields.Skip(1))ExpectHint(field,null);
+                ExpectHint(textFields[0],"text",true);ExpectHint(textFields[1],"text",true);
+                ExpectHint(textFields[2],null,true);ExpectHint(textFields[3],null);
+                ExpectHint(labelField,"text",true);ExpectHint(longLabelField,null);
+                var semanticJson=await http.GetStringAsync(descriptorRoute);
+                foreach(var forbidden in new[]{"LabLookupOptions","NumberValue","WideValue","InstantValue","maxLength","precision","scale","systemTypeId"})
+                    Assert.DoesNotContain(forbidden,semanticJson);
+                var computedDescriptor=(await http.GetFromJsonAsync<SemanticSourceDescriptor>("/Report/Report/Designer/SourceDescriptor/"+table.GUID))!;
+                var computedHint=Assert.Single(computedDescriptor.Fields.Where(f=>f.Guid==fields[2].GUID));
+                Assert.Empty(computedHint.LookupTypes!);Assert.False(computedHint.LookupDisplayAllowed);
+                var viewDescriptor=(await http.GetFromJsonAsync<SemanticSourceDescriptor>("/Report/Report/Designer/SourceDescriptor/"+viewTable.GUID))!;
+                Assert.Equal("view",viewDescriptor.Kind);
+                Assert.Equal(new[]{"integer"},Assert.Single(viewDescriptor.Fields.Where(f=>f.Guid==viewFields[0].GUID)).LookupTypes);
+                lookupTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
+                var withoutScope=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
+                Assert.All(withoutScope.Fields,field=>{Assert.Empty(field.LookupTypes!);Assert.False(field.LookupDisplayAllowed);});
+                lookupTable.EnableOrgLocationFilter=null;textGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                var revoked=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
+                Assert.DoesNotContain(revoked.Fields,f=>f.Guid==textFields[0].GUID);
                 await app.StopAsync();
             }
         }
