@@ -114,4 +114,22 @@ public class ReportTableGroupingContractTests
         Assert.ThrowsAny<OperationCanceledException>(()=>ReportTableGroupingContract.Evaluate(x.Table,x.Schema,x.Grouping,x.Footer,
             Snapshot(x.Table,rows),cts.Token));
     }
+    [Fact]
+    public void BoundsSubtotalCellCountEvenBelowGroupCountLimit()
+    {
+        var x=Setup();
+        // Repeated display columns have separate IDs, but one actual grouping key.
+        var cols=Enumerable.Range(0,33).Select(_=>new TableLayoutColumn(Guid.NewGuid(),
+            TableLayoutField.From(x.Schema.Columns[0]),120,"start")).ToArray();
+        var table=x.Table with{Columns=cols,Headers=cols.Select(col=>
+            new TableHeaderNode(Guid.NewGuid(),"عنوان",col.ColumnGuid,Array.Empty<TableHeaderNode>())).ToArray()};
+        var grouping=x.Grouping with{KeyColumnGuids=new[]{cols[0].ColumnGuid}};
+        var footer=x.Footer with{Rows=new[]{new TableFooterRow(cols.Select(col=>
+            new TableFooterCell(Guid.NewGuid(),col.ColumnGuid,1,"blank")).ToArray())}};
+        var rows=Enumerable.Range(0,248).Select(i=>new[]{i.ToString(),"1","2"}).ToArray();
+        Assert.Equal(248,ReportTableGroupingContract.Evaluate(table,x.Schema,grouping,footer,Snapshot(table,rows)).Count);
+        Assert.Throws<ServiceExeption>(()=>ReportTableGroupingContract.Evaluate(table,x.Schema,grouping,footer,
+            Snapshot(table,rows.Append(new[]{"overflow","1","2"}).ToArray())));
+    }
+
 }
