@@ -1278,6 +1278,7 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<IndependentDatasetSourceResolver>();
             builder.Services.AddScoped<IndependentDatasetPreflight>();
             builder.Services.AddScoped<IndependentReportDesignStore>();
+            builder.Services.AddScoped<IndependentReportLayoutStore>();
             builder.Services.AddScoped<IndependentReportPreviewService>();
             builder.Services.AddScoped<IndependentReportOptionsService>();
             builder.Services.AddSingleton(TimeProvider.System);
@@ -3040,6 +3041,74 @@ public class CustomQueryMetadataTests
                 var httpPreview=await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpSaved.Guid));
                 Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),httpPreview.Datasets.Select(d=>d.DatasetGuid));
                 Assert.All(httpPreview.Datasets,d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+
+                // RPT-36D.2: real HTTP layout authoring with fresh request scopes.
+                var httpLayoutOpen=new IndependentLayoutOpenQuery(httpSaved.Guid);
+                var httpLayoutDocument=new IndependentLayoutDocument(1,httpSaved.Schemas.Select(FooterRequestFor)
+                    .Select(req=>new IndependentTableDesign(req.Table,req.Footer)).ToArray());
+                var httpLayoutCreate=new IndependentLayoutSaveCommand(httpSaved.Guid,null,httpLayoutDocument);
+                Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
+                await IndependentDenied("Layout/Open",httpLayoutOpen);
+                await IndependentDenied("Layout/Save",httpLayoutCreate);
+                config["Report:EnableIndependentTableLayouts"]="true";
+                try
+                {
+                    Assert.True((await IndependentAccess()).CanUseIndependentTableLayouts);
+                    var noLayout=await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen);
+                    Assert.Equal(httpSaved.Guid,noLayout.ReportGuid);Assert.Null(noLayout.RevisionGuid);Assert.Null(noLayout.Document);
+                    await IndependentDenied("Layout/Save",new{reportGuid=httpSaved.Guid,document=httpLayoutDocument});
+                    await IndependentDenied("Layout/Save",new{reportGuid=httpSaved.Guid,expectedRevisionGuid=(Guid?)null,
+                        document=httpLayoutDocument,rows=new[]{new[]{"untrusted"}}});
+                    await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=Guid.Empty});
+                    await IndependentDenied("Layout/Save",httpLayoutCreate with{Document=httpLayoutDocument with{
+                        Tables=new[]{httpLayoutDocument.Tables[0],httpLayoutDocument.Tables[0]}}});
+                    await IndependentDenied("Layout/Open",httpLayoutOpen with{ReportGuid=Guid.NewGuid()});
+                    var createdLayout=await IndependentPost<IndependentLayoutState>("Layout/Save",httpLayoutCreate);
+                    Assert.Equal(httpSaved.Guid,createdLayout.ReportGuid);Assert.NotNull(createdLayout.RevisionGuid);
+                    Assert.NotEqual(Guid.Empty,createdLayout.RevisionGuid!.Value);
+                    Assert.Equal(httpLayoutDocument.Tables.Select(t=>t.Table.TableGuid),createdLayout.Document!.Tables.Select(t=>t.Table.TableGuid));
+                    var readLayout=await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen);
+                    Assert.Equal(createdLayout.RevisionGuid,readLayout.RevisionGuid);
+                    Assert.Equal(JsonSerializer.Serialize(createdLayout.Document),JsonSerializer.Serialize(readLayout.Document));
+                    await IndependentDenied("Layout/Save",httpLayoutCreate);
+                    var replacedLayout=await IndependentPost<IndependentLayoutState>("Layout/Save",httpLayoutCreate with{
+                        ExpectedRevisionGuid=createdLayout.RevisionGuid,Document=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>())});
+                    Assert.NotEqual(createdLayout.RevisionGuid,replacedLayout.RevisionGuid);Assert.Empty(replacedLayout.Document!.Tables);
+                    await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=createdLayout.RevisionGuid});
+                    Assert.Equal(replacedLayout.RevisionGuid,(await IndependentPost<IndependentLayoutState>("Layout/Open",httpLayoutOpen)).RevisionGuid);
+                    Assert.Equal(1,await db.IndependentReportLayout.CountAsync(r=>r.ReportDesignGuid==httpSaved.Guid));
+                    config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                    try
+                    {
+                        await IndependentDenied("Layout/Open",httpLayoutOpen);
+                        await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=replacedLayout.RevisionGuid});
+                    }
+                    finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                    http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                    try
+                    {
+                        await IndependentDenied("Layout/Open",httpLayoutOpen);
+                        await IndependentDenied("Layout/Save",httpLayoutCreate with{ExpectedRevisionGuid=replacedLayout.RevisionGuid});
+                    }
+                    finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");config["Report:CustomQueryAuthorRoles:1"]=null;}
+                    fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                    try{await IndependentDenied("Layout/Open",httpLayoutOpen);}
+                    finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                    config["Report:EnableIndependentDatasetDesigns"]="false";
+                    try
+                    {
+                        Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
+                        await IndependentDenied("Layout/Open",httpLayoutOpen);
+                    }
+                    finally{config["Report:EnableIndependentDatasetDesigns"]="true";}
+                    Assert.All((await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpSaved.Guid))).Datasets,
+                        d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                }
+                finally{config["Report:EnableIndependentTableLayouts"]="false";}
+                await IndependentDenied("Layout/Open",httpLayoutOpen);
+                Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
+
                 var httpNoMatch=await IndependentPost<IndependentReportPreview>("Preview",
                     new IndependentReportPreviewQuery(httpSaved.Guid,new[]{new ReportParameterInput(httpParameter.Id,new("value",new[]{"938271234"}))}));
                 Assert.All(httpNoMatch.Datasets,d=>Assert.Empty(d.Rows));
