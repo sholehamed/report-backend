@@ -59,6 +59,16 @@ public class Report : EndpointGroupBase
             .MapPost(ParameterProfileQuerySourceColumns,"Designer/ParameterProfiles/QuerySourceColumns")
             .MapPost(ParameterProfileQuerySourceInputs,"Designer/ParameterProfiles/QuerySourceInputs")
             .MapPost(ParameterProfileBoundQuerySourceColumns,"Designer/ParameterProfiles/BoundQuerySourceColumns")
+            .MapPost(IndependentDraftCapture,"Designer/IndependentReports/Draft/Capture")
+            .MapPost(IndependentDraftRead,"Designer/IndependentReports/Draft/Read")
+            .MapPost(IndependentDraftDiscard,"Designer/IndependentReports/Draft/Discard")
+            .MapPost(IndependentDraftValidate,"Designer/IndependentReports/Draft/Validate")
+            .MapPost(IndependentDraftOptions,"Designer/IndependentReports/Draft/Options")
+            .MapPost(IndependentReportCreate,"Designer/IndependentReports/Create")
+            .MapPost(IndependentReportList,"Designer/IndependentReports/List")
+            .MapPost(IndependentReportDefinition,"Designer/IndependentReports/Definition")
+            .MapPost(IndependentReportOptions,"Designer/IndependentReports/Options")
+            .MapPost(IndependentReportPreview,"Designer/IndependentReports/Preview")
             .MapPost(CustomQueryCreate,"Designer/CustomQueries")
             .MapGet(CustomQueryRead,"Designer/CustomQueries/{queryGuid:guid}")
             .MapPut(CustomQuerySave,"Designer/CustomQueries")
@@ -164,6 +174,27 @@ public class Report : EndpointGroupBase
         =>DraftResponse(context,()=>sender.Send(query,ct));
     public Task<IResult> ParameterProfilePreview(ISender sender,HttpContext context,ParameterProfilePreviewQuery query,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(query,ct));
+
+    public Task<IResult> IndependentDraftCapture(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftCaptureCommand,IndependentReportDraftDto>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftRead(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftReadQuery,IndependentReportDraftDto>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftDiscard(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftDiscardCommand,bool>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftValidate(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftValidateCommand,IndependentReportDraftValidation>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentDraftOptions(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentDraftOptionsQuery,ReportParameterLookupPage>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentReportCreate(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentReportCreateCommand,IndependentReportDraftSaved>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentReportList(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentReportListQuery,IndependentReportDesignPage>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentReportDefinition(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentReportDefinitionQuery,IndependentReportSavedDefinition>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentReportOptions(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentReportOptionsQuery,ReportParameterLookupPage>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentReportPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentReportPreviewQuery,IndependentReportPreview>(context,(request,token)=>sender.Send(request,token),ct);
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
