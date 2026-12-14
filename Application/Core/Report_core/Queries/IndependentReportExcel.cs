@@ -255,7 +255,7 @@ public static class IndependentReportExcel
     private static void WriteStyles(XmlWriter x)
     {
         // Standard built-in styles plus RTL logical alignment, wrapped header and summary.
-        x.WriteRaw("""
+        System.Xml.Linq.XElement.Parse("""
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>
 <fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE1EAF1"/><bgColor indexed="64"/></patternFill></fill></fills>
@@ -271,6 +271,6 @@ public static class IndependentReportExcel
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>
-""");
+""").WriteTo(x);
     }
 }
