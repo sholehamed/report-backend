@@ -1149,6 +1149,14 @@ public class CustomQueryMetadataTests
             builder.Services.AddScoped<ReportParameterTableLookup>();
             builder.Services.AddScoped<IReportParameterQueryLookupVerifier,CustomQueryMetadataVerifier>();
             builder.Services.AddScoped<ReportParameterQueryLookup>();
+            builder.Services.AddScoped<IndependentDatasetSourceResolver>();
+            builder.Services.AddScoped<IndependentDatasetPreflight>();
+            builder.Services.AddScoped<IndependentReportDesignStore>();
+            builder.Services.AddScoped<IndependentReportPreviewService>();
+            builder.Services.AddScoped<IndependentReportOptionsService>();
+            builder.Services.AddSingleton(TimeProvider.System);
+            builder.Services.AddSingleton<IndependentReportDraftRegistry>();
+            builder.Services.AddScoped<IndependentReportDraftService>();
             if(live)builder.Services.AddCors(o=>o.AddPolicy("Rpt34BindingBrowser",p=>p.WithOrigins("http://localhost:9876","http://127.0.0.1:9876").AllowAnyHeader().AllowAnyMethod()));
             await using(var app=builder.Build())
             {
@@ -2572,6 +2580,125 @@ public class CustomQueryMetadataTests
                 Assert.True(await p35Authoring.Discard(p35AfterExpiry.DraftGuid));
                 // Durable report survives expiry of the in-memory authoring draft.
                 Assert.Equal(p35CreatedFromDraft.Guid,(await independentStore.Open(p35CreatedFromDraft.Guid,null)).Guid);
+                // RPT-35F.5: actual HTTP calls resolve independent services with a fresh request scope.
+                const string independentRoot="/Report/Report/Designer/IndependentReports/";
+                async Task<T> IndependentPost<T>(string route,object body)
+                {
+                    using var response=await http.PostAsJsonAsync(independentRoot+route,body);
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                    response.EnsureSuccessStatusCode();
+                    return (await response.Content.ReadFromJsonAsync<T>())!;
+                }
+                async Task IndependentDenied(string route,object body)
+                {
+                    using var response=await http.PostAsJsonAsync(independentRoot+route,body);
+                    Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                    using var error=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+                    Assert.Equal("message",Assert.Single(error.RootElement.EnumerateObject()).Name);
+                    Assert.Equal("درخواست گزارش مستقل معتبر نیست یا در دسترس نیست.",error.RootElement.GetProperty("message").GetString());
+                }
+                var httpDraft=await IndependentPost<IndependentReportDraftDto>("Draft/Capture",new IndependentDraftCaptureCommand(independentManifest));
+                Assert.Equal(catalog.GUID,httpDraft.CatalogGuid);
+                Assert.False(httpDraft.MetadataVerified);Assert.False(httpDraft.ExecutionAllowed);
+                Assert.Equal(independentManifest.Datasets.ToArray(),httpDraft.Manifest.Datasets.ToArray());
+                Assert.Equal(3,httpDraft.Targets.Select(t=>t.Target.Binding.DatasetGuid).Distinct().Count());
+                Assert.Equal(httpDraft.Targets.ToArray(),(await IndependentPost<IndependentReportDraftDto>("Draft/Read",
+                    new IndependentDraftReadQuery(httpDraft.DraftGuid))).Targets.ToArray());
+                var httpParameter=independentParam with{Bindings=httpDraft.Targets.Select(t=>t.Target.Binding).ToArray()};
+                var httpDocument=new ReportParameterDocument(1,new[]{httpParameter});
+                var httpValidation=await IndependentPost<IndependentReportDraftValidation>("Draft/Validate",
+                    new IndependentDraftValidateCommand(httpDraft.DraftGuid,httpDocument));
+                Assert.True(httpValidation.MetadataVerified);Assert.False(httpValidation.ExecutionAllowed);
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),httpValidation.Schemas.Select(s=>s.DatasetGuid));
+                var httpReportCount=await db.IndependentReportDesign.CountAsync();
+                // Different capture of composition allocates distinct target identities; never accept old bindings.
+                await IndependentDenied("Create",new IndependentReportCreateCommand(httpDraft.DraftGuid,"نامعتبر",p35CapturedDocument));
+                Assert.Equal(httpReportCount,await db.IndependentReportDesign.CountAsync());
+                var httpSaved=await IndependentPost<IndependentReportDraftSaved>("Create",
+                    new IndependentReportCreateCommand(httpDraft.DraftGuid,"گزارش HTTP مستقل",httpDocument));
+                Assert.Equal(httpReportCount+1,await db.IndependentReportDesign.CountAsync());
+                Assert.True(httpSaved.MetadataVerified);Assert.False(httpSaved.ExecutionAllowed);
+                var httpList=await IndependentPost<IndependentReportDesignPage>("List",new IndependentReportListQuery());
+                Assert.Contains(httpList.Items,d=>d.Guid==httpSaved.Guid&&d.Name==httpSaved.Name);
+                var httpDefinition=await IndependentPost<IndependentReportSavedDefinition>("Definition",new IndependentReportDefinitionQuery(httpSaved.Guid));
+                Assert.False(httpDefinition.MetadataVerified);Assert.False(httpDefinition.ExecutionAllowed);
+                Assert.Equal(httpDraft.Targets.ToArray(),httpDefinition.Targets.ToArray());
+                Assert.Equal(httpParameter.Bindings.ToArray(),Assert.Single(httpDefinition.Parameters.Parameters).Bindings.ToArray());
+                var httpPreview=await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpSaved.Guid));
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),httpPreview.Datasets.Select(d=>d.DatasetGuid));
+                Assert.All(httpPreview.Datasets,d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                var httpNoMatch=await IndependentPost<IndependentReportPreview>("Preview",
+                    new IndependentReportPreviewQuery(httpSaved.Guid,new[]{new ReportParameterInput(httpParameter.Id,new("value",new[]{"938271234"}))}));
+                Assert.All(httpNoMatch.Datasets,d=>Assert.Empty(d.Rows));
+
+                var httpCascade=await IndependentPost<IndependentReportDraftDto>("Draft/Capture",new IndependentDraftCaptureCommand(independentCascade.Identity.Manifest));
+                var httpCascadeDoc=new ReportParameterDocument(1,boundDocument.Parameters.Select(p=>p with{
+                    Bindings=httpCascade.Targets.Select(t=>t.Target).Where(t=>string.Equals(t.Binding.SqlParameter,
+                        p.Bindings.Single().SqlParameter,StringComparison.OrdinalIgnoreCase)).Select(t=>t.Binding).ToArray()}).ToArray());
+                var httpDraftOptions=await IndependentPost<ReportParameterLookupPage>("Draft/Options",
+                    new IndependentDraftOptionsQuery(httpCascade.DraftGuid,httpCascadeDoc,childParameter.Id,independentParents,1,"نهایی"));
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(httpDraftOptions.Options));
+                await IndependentDenied("Draft/Options",new IndependentDraftOptionsQuery(httpCascade.DraftGuid,httpCascadeDoc,
+                    childParameter.Id,ParentInputs("5","2")));
+                var httpSamples=CascadeInputs("5","105");
+                Assert.True((await IndependentPost<IndependentReportDraftValidation>("Draft/Validate",
+                    new IndependentDraftValidateCommand(httpCascade.DraftGuid,httpCascadeDoc,httpSamples))).MetadataVerified);
+                var httpCascadeSaved=await IndependentPost<IndependentReportDraftSaved>("Create",
+                    new IndependentReportCreateCommand(httpCascade.DraftGuid,"گزارش وابسته HTTP",httpCascadeDoc,httpSamples));
+                var httpCascadeDefinition=await IndependentPost<IndependentReportSavedDefinition>("Definition",new IndependentReportDefinitionQuery(httpCascadeSaved.Guid));
+                Assert.Equal(httpCascadeDoc.Parameters.SelectMany(p=>p.Bindings).ToArray(),
+                    httpCascadeDefinition.Parameters.Parameters.SelectMany(p=>p.Bindings).ToArray());
+                Assert.False(httpCascadeDefinition.MetadataVerified);
+                var httpStored=await db.IndependentReportDesign.AsNoTracking().SingleAsync(d=>d.GUID==httpCascadeSaved.Guid);
+                Assert.Equal(JsonSerializer.Serialize(httpCascadeDoc,new JsonSerializerOptions(JsonSerializerDefaults.Web)),httpStored.ParameterJson);
+                Assert.Equal(httpDraftOptions.Options.ToArray(),(await IndependentPost<ReportParameterLookupPage>("Options",
+                    new IndependentReportOptionsQuery(httpCascadeSaved.Guid,childParameter.Id,independentParents,1,"نهایی"))).Options.ToArray());
+                var httpCascadePreview=await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpCascadeSaved.Guid,httpSamples));
+                Assert.Equal(httpCascade.Manifest.Datasets.Select(d=>d.DatasetGuid),httpCascadePreview.Datasets.Select(d=>d.DatasetGuid));
+                Assert.All(httpCascadePreview.Datasets,d=>Assert.Equal("105",Assert.Single(Assert.Single(d.Rows))));
+                Assert.All((await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpCascadeSaved.Guid,
+                    CascadeInputs("6","100","2")))).Datasets,d=>Assert.Equal("100",Assert.Single(Assert.Single(d.Rows))));
+                await IndependentDenied("Preview",new IndependentReportPreviewQuery(httpCascadeSaved.Guid,CascadeInputs("5","900")));
+
+                async Task DenyIndependentScope()
+                {
+                    await IndependentDenied("Draft/Read",new IndependentDraftReadQuery(httpDraft.DraftGuid));
+                    await IndependentDenied("Draft/Discard",new IndependentDraftDiscardCommand(httpDraft.DraftGuid));
+                    await IndependentDenied("Create",new IndependentReportCreateCommand(httpDraft.DraftGuid,"غیرمجاز",httpDocument));
+                    await IndependentDenied("Definition",new IndependentReportDefinitionQuery(httpSaved.Guid));
+                    await IndependentDenied("Options",new IndependentReportOptionsQuery(httpCascadeSaved.Guid,childParameter.Id,independentParents));
+                    await IndependentDenied("Preview",new IndependentReportPreviewQuery(httpSaved.Guid));
+                }
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await DenyIndependentScope();}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                try{await DenyIndependentScope();}
+                finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");config["Report:CustomQueryAuthorRoles:1"]=null;}
+                Assert.Equal(httpReportCount+2,await db.IndependentReportDesign.CountAsync());
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                try
+                {
+                    await IndependentDenied("Draft/Read",new IndependentDraftReadQuery(httpDraft.DraftGuid));
+                    await IndependentDenied("Definition",new IndependentReportDefinitionQuery(httpSaved.Guid));
+                    await IndependentDenied("Preview",new IndependentReportPreviewQuery(httpSaved.Guid));
+                }
+                finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                config["Report:EnableIndependentDatasetDesigns"]="false";
+                try
+                {
+                    await IndependentDenied("Draft/Capture",new IndependentDraftCaptureCommand(independentManifest));
+                    await IndependentDenied("List",new IndependentReportListQuery());
+                    await IndependentDenied("Definition",new IndependentReportDefinitionQuery(httpSaved.Guid));
+                }
+                finally{config["Report:EnableIndependentDatasetDesigns"]="true";}
+                Assert.True(await IndependentPost<bool>("Draft/Discard",new IndependentDraftDiscardCommand(httpDraft.DraftGuid)));
+                Assert.True(await IndependentPost<bool>("Draft/Discard",new IndependentDraftDiscardCommand(httpCascade.DraftGuid)));
+                await IndependentDenied("Draft/Read",new IndependentDraftReadQuery(httpDraft.DraftGuid));
+                Assert.All((await IndependentPost<IndependentReportPreview>("Preview",new IndependentReportPreviewQuery(httpSaved.Guid))).Datasets,
+                    d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
                 // The independent gate must not change existing profile behavior.
                 config["Report:EnableIndependentDatasetLookups"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));
