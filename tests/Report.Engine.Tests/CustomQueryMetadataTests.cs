@@ -2020,6 +2020,62 @@ public class CustomQueryMetadataTests
                 finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");}
                 Assert.Equal("105",Assert.Single(Assert.Single((await ProfilePost<ReportParameterProfilePreview>("/Preview",
                     new ParameterProfilePreviewQuery(savedViewProfile.Guid,null))).Rows)));
+                // RPT-35C.1: internal authoring source resolution only, using the real saved designs and grants.
+                var independentResolver=new IndependentDatasetSourceResolver(db,store,service,composedDesigns,policy,external,config);
+                var independentQuery=new IndependentDatasetReference(Guid.NewGuid(),"رابطه مستقل","query",fkDesign.Guid);
+                var independentJoin=new IndependentDatasetReference(Guid.NewGuid(),"ترکیب مستقل","composition",fkComposition.Guid);
+                var repeatedJoin=independentJoin with{DatasetGuid=Guid.NewGuid(),Label="ترکیب دوم"};
+                var independentManifest=new IndependentDatasetManifest(1,new[]{independentQuery,independentJoin,repeatedJoin});
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Capture(independentManifest));
+                config["Report:EnableIndependentDatasetDesigns"]="true";
+                var independentResolved=await independentResolver.Capture(independentManifest);
+                Assert.False(independentResolved.MetadataVerified);Assert.False(independentResolved.ExecutionAllowed);
+                Assert.Equal(catalog.GUID,independentResolved.Identity.CatalogGuid);
+                Assert.Equal(3,independentResolved.TargetCatalog.Targets.Count);
+                Assert.Equal(3,independentResolved.Identity.Routes.Count);
+                Assert.Equal(3,independentResolved.Identity.Routes.Select(r=>r.TargetInstanceGuid).Distinct().Count());
+                Assert.Equal(independentQuery.DatasetGuid,independentResolved.Identity.Routes[0].TargetInstanceGuid);
+                Assert.All(independentResolved.Identity.Routes,r=>Assert.Equal(fkQuery.RevisionGuid,r.RevisionGuid));
+                Assert.All(independentResolved.Identity.Routes.Skip(1),r=>Assert.Equal(fkRightId,r.SourceInstanceGuid));
+                var reopenedIndependent=await independentResolver.Reopen(JsonSerializer.Deserialize<IndependentDatasetIdentity>(
+                    JsonSerializer.Serialize(independentResolved.Identity))!);
+                Assert.Equal(independentResolved.Identity.Routes.ToArray(),reopenedIndependent.Identity.Routes.ToArray());
+                Assert.Equal(independentResolved.TargetCatalog.Targets.ToArray(),reopenedIndependent.TargetCatalog.Targets.ToArray());
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Capture(new(1,new[]{
+                    independentQuery with{DesignGuid=Guid.NewGuid()}})));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Capture(new(1,new[]{
+                    independentQuery with{SourceKind="composition"}})));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity with{
+                    Routes=independentResolved.Identity.Routes.Skip(1).ToArray()}));
+                config["Report:EnableComposedReportDesigns"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                config["Report:EnableComposedReportDesigns"]="true";
+                config["Report:EnableQueryReportDesigns"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                config["Report:EnableQueryReportDesigns"]="true";
+                // Table side field grant and query registration/field scope must be current.
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));}
+                finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                fkGrants[1].IsDelete=true;fkGrants[2].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));}
+                finally{fkGrants[1].IsDelete=false;fkGrants[2].IsDelete=false;await db.SaveChangesAsync();}
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));}
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                using(var canceled=new CancellationTokenSource())
+                {
+                    canceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentResolver.Reopen(independentResolved.Identity,canceled.Token));
+                }
+                Assert.Equal(independentResolved.Identity.Routes.ToArray(),(await independentResolver.Reopen(independentResolved.Identity)).Identity.Routes.ToArray());
+                config["Report:EnableIndependentDatasetDesigns"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(savedViewProfile.Guid,null)).Rows)));
                 if(extended)
                 {
                     // Only disposable semantic identities and exact test values reach the browser.
