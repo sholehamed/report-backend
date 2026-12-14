@@ -130,11 +130,16 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
             }
             else
             {
-                // Atomic compare-and-swap, including the source stamp. No tracked stale overwrite.
-                var changed=await db.IndependentReportLayout.Where(r=>r.GUID==row.GUID&&r.ReportDesignGuid==id&&
-                    r.RevisionGuid==expectedRevision!.Value&&r.SourceStamp==stamp&&r.DocumentJson==row.DocumentJson)
-                    .ExecuteUpdateAsync(set=>set.SetProperty(r=>r.DocumentJson,canonical).SetProperty(r=>r.RevisionGuid,revision),token);
-                if(changed!=1)throw Denied();
+                // EF includes the original revision and source stamp in the UPDATE predicate.
+                // Attach only after authorization; detach on both success and conflict.
+                db.IndependentReportLayout.Attach(row);
+                try
+                {
+                    row.DocumentJson=canonical;row.RevisionGuid=revision;
+                    await db.SaveChangesAsync(token);
+                }
+                catch(DbUpdateException){throw Denied();}
+                finally{db.IndependentReportLayout.Entry(row).State=EntityState.Detached;}
             }
             return new(id,revision,frozen);
         }
