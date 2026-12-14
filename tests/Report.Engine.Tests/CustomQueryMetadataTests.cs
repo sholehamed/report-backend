@@ -37,6 +37,17 @@ public class CustomQueryMetadataTests
         var readyFile=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_READY_FILE");
         var doneFile=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_DONE_FILE");
         var live=!string.IsNullOrWhiteSpace(readyFile)||!string.IsNullOrWhiteSpace(doneFile);
+        var extended=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXTENDED")=="true";
+        Assert.True(!extended||live,"Extended browser fixtures require the isolated ready/done handshake.");
+        async Task HoldBrowser(object payload)
+        {
+            var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+            await File.WriteAllTextAsync(readyFile!+".tmp",json);
+            File.Move(readyFile!+".tmp",readyFile!);
+            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+            while(!File.Exists(doneFile!))await Task.Delay(200,timeout.Token);
+            Assert.Equal("success",(await File.ReadAllTextAsync(doneFile!)).Trim());
+        }
         if(live)
         {
             Assert.False(string.IsNullOrWhiteSpace(readyFile));
@@ -1324,17 +1335,12 @@ public class CustomQueryMetadataTests
                     Assert.Equal(HttpStatusCode.BadRequest,badBound.StatusCode);
                 using(var badBoundOptions=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(boundProfile.Guid,boundArea.Id,1)))
                     Assert.Equal(HttpStatusCode.BadRequest,badBoundOptions.StatusCode);
-                if(live)
+                if(live&&!extended)
                 {
-                    // Hold the real HTTP fixture at the enabled, scoped binding state until Chrome finishes.
-                    var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
+                    // Keep the original runner contract and readiness point unchanged.
+                    await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                         designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
                         revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id});
-                    await File.WriteAllTextAsync(readyFile!+".tmp",json);
-                    File.Move(readyFile!+".tmp",readyFile!);
-                    using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
-                    while(!File.Exists(doneFile!))await Task.Delay(200,timeout.Token);
-                    Assert.Equal("success",(await File.ReadAllTextAsync(doneFile!)).Trim());
                 }
                 config["Report:EnableParameterQueryInputBindings"]="false";
                 config["Report:EnableParameterQueryLookups"]="false";
@@ -1886,6 +1892,48 @@ public class CustomQueryMetadataTests
                 lookupTable.EnableOrgLocationFilter=null;textGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 var revoked=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
                 Assert.DoesNotContain(revoked.Fields,f=>f.Guid==textFields[0].GUID);
+                // Restore grants revoked by the preceding negative tests. Preflight runs in ordinary CI too.
+                textGrants[0].IsDelete=false;
+                await db.SaveChangesAsync();
+                await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabRows TO "+principal);
+                config["Report:EnableParameterTableLookups"]="true";
+                config["Report:EnableParameterQueryLookups"]="true";
+                config["Report:EnableParameterCascades"]="true";
+                config["Report:EnableParameterQueryInputBindings"]="true";
+                var browserAccess=(await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!;
+                Assert.True(browserAccess.CanManageParameters&&browserAccess.CanUseTableOptions&&browserAccess.CanUseQueryOptions&&
+                    browserAccess.CanUseParameterCascades&&browserAccess.CanUseQueryInputBindings);
+                var originalPreview=await ProfilePost<ReportParameterProfilePreview>("/Preview",
+                    new ParameterProfilePreviewQuery(boundProfile.Guid,CascadeInputs("5","105")));
+                Assert.Equal("105",Assert.Single(Assert.Single(originalPreview.Rows)));
+                var scalars=new[]{
+                    new{type="boolean",designGuid=flagDesign.Guid,tableSource=flagSource,querySource=flagQuerySource,
+                        values=new[]{"false","true"},selected="true",search="true"},
+                    new{type="decimal",designGuid=decimalDesign.Guid,tableSource=decimalSource,querySource=decimalQuerySource,
+                        values=new[]{"-0.12500000",precise},selected=precise,search="00000001"},
+                    new{type="datetime",designGuid=instantDesign.Guid,tableSource=instantSource,querySource=instantQuerySource,
+                        values=new[]{midnight,preciseInstant},selected=preciseInstant,search="1234567"},
+                    new{type="text",designGuid=textDesign.Guid,tableSource=textSource,querySource=textQuerySource,
+                        values=textValues,selected="پروژه %_[A]",search="%_[A]"}
+                };
+                foreach(var scalar in scalars)
+                {
+                    var tablePage=await lookup.Options(catalog.GUID,scalar.tableSource);
+                    var queryPage=await queryLookup.Options(catalog.GUID,scalar.querySource);
+                    Assert.Equal(scalar.values.OrderBy(v=>v,StringComparer.Ordinal),tablePage.Options.Select(v=>v.Value).OrderBy(v=>v,StringComparer.Ordinal));
+                    Assert.Equal(tablePage.Options.ToArray(),queryPage.Options.ToArray());
+                    Assert.Equal(scalar.selected,Assert.Single((await lookup.Options(catalog.GUID,scalar.tableSource,search:scalar.search)).Options).Value);
+                    Assert.Equal(scalar.selected,Assert.Single((await queryLookup.Options(catalog.GUID,scalar.querySource,search:scalar.search)).Options).Value);
+                    var targetsForBrowser=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery("query",scalar.designGuid));
+                    Assert.Equal(scalar.type,Assert.Single(targetsForBrowser.Targets).Type);
+                }
+                if(extended)
+                {
+                    // Only disposable semantic identities and exact test values reach the browser.
+                    await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
+                        designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
+                        revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id,scalars});
+                }
                 await app.StopAsync();
             }
         }
