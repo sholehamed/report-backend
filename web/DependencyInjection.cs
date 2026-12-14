@@ -26,27 +26,8 @@ public static class DependencyInjection
         builder.Services.Configure<ApiBehaviorOptions>(options =>
             options.SuppressModelStateInvalidFilter = true);
 
-        builder.Services.AddEndpointsApiExplorer();
-        builder.Services.AddTransient<Microsoft.AspNetCore.Mvc.ApiExplorer.IApiDescriptionProvider, Web.Endpoints.IndependentReportApiDescription>();
+        builder.Services.AddReportApiDocumentation();
 
-        builder.Services.AddOpenApiDocument((configure, sp) =>
-        {
-            configure.Title = "CleanArchitecture API";
-
-            configure.AddSecurity("JWT", Enumerable.Empty<string>(), new OpenApiSecurityScheme
-            {
-                Type = OpenApiSecuritySchemeType.ApiKey,
-                Name = "Authorization",
-                In = OpenApiSecurityApiKeyLocation.Header,
-                Description = "Type into the textbox: Bearer {your JWT token}."
-            });
-
-            configure.SchemaSettings.SchemaProcessors.Add(new CustomSchemaProcessor());
-
-            configure.OperationProcessors.Add(new AspNetCoreOperationSecurityScopeProcessor("JWT"));
-            configure.OperationProcessors.Add(new OperationSummaryAndDescriptionProcessor());
-        });
-        
         string Report_URL = Environment.GetEnvironmentVariable("Report_URL").ToLower().Replace("http://","").Replace("https://","");
         string Report_GRPCUrl = Environment.GetEnvironmentVariable("Report_GRPCUrl").ToLower().Replace("http://","").Replace("https://","");
 
@@ -69,5 +50,31 @@ public static class DependencyInjection
         
         //builder.Services.AddBolutGRPC();
         builder.Services.AddTransient<ExternalService, ExternalService>();
+    }
+
+    // Shared by the production host and the generated-document integration fixture.
+    public static IServiceCollection AddReportApiDocumentation(this IServiceCollection services)
+    {
+        services.AddEndpointsApiExplorer();
+        services.AddTransient<Microsoft.AspNetCore.Mvc.ApiExplorer.IApiDescriptionProvider, Web.Endpoints.IndependentReportApiDescription>();
+
+        services.AddOpenApiDocument((configure, sp) =>
+        {
+            configure.Title = "CleanArchitecture API";
+
+            configure.AddSecurity("JWT", Enumerable.Empty<string>(), new OpenApiSecurityScheme
+            {
+                Type = OpenApiSecuritySchemeType.ApiKey,
+                Name = "Authorization",
+                In = OpenApiSecurityApiKeyLocation.Header,
+                Description = "Type into the textbox: Bearer {your JWT token}."
+            });
+
+            configure.SchemaSettings.SchemaProcessors.Add(new CustomSchemaProcessor());
+
+            configure.OperationProcessors.Add(new AspNetCoreOperationSecurityScopeProcessor("JWT"));
+            configure.OperationProcessors.Add(new OperationSummaryAndDescriptionProcessor());
+        });
+        return services;
     }
 }
