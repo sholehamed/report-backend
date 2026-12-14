@@ -2181,8 +2181,100 @@ public class CustomQueryMetadataTests
                 await Assert.ThrowsAsync<SqlException>(async()=>{await source.ExecuteAsync(
                     "DELETE FROM dbo.ComposedReportDesign WHERE GUID=@id",new{id=fkComposition.Guid});});
                 Assert.Equal(3,await db.IndependentReportDataset.CountAsync(r=>r.ReportDesignGuid==independentRow.GUID));
+                // RPT-35C.3b: persist through the author-scoped service and verify from a fresh context.
+                var independentStore=new IndependentReportDesignStore(db,independentPreflight,store,policy,external,config);
+                var noDefaultDocument=new ReportParameterDocument(1,new[]{independentParam with{Default=null}});
+                const string independentSample="938271234";
+                var independentInputs=new[]{new ReportParameterInput(independentParam.Id,new("value",new[]{independentSample}))};
+                var reportCount=await db.IndependentReportDesign.CountAsync();
+                var referenceCount=await db.IndependentReportDataset.CountAsync();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("طرح نامعتبر",independentResolved.Identity,noDefaultDocument,null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create(" ",independentResolved.Identity,noDefaultDocument,independentInputs));
+                Assert.Equal(reportCount,await db.IndependentReportDesign.CountAsync());
+                Assert.Equal(referenceCount,await db.IndependentReportDataset.CountAsync());
+                var savedIndependent=await independentStore.Create("  گزارش چند مجموعه داده  ",independentResolved.Identity,
+                    noDefaultDocument,independentInputs);
+                Assert.Equal("گزارش چند مجموعه داده",savedIndependent.Name);
+                Assert.True(savedIndependent.MetadataVerified);Assert.False(savedIndependent.ExecutionAllowed);
+                Assert.Equal(reportCount+1,await db.IndependentReportDesign.CountAsync());
+                Assert.Equal(referenceCount+3,await db.IndependentReportDataset.CountAsync());
+                Assert.Equal(independentResolved.Identity.Routes.ToArray(),savedIndependent.Identity.Routes.ToArray());
+                Assert.Contains((await independentStore.List(1)).Items,d=>d.Guid==savedIndependent.Guid);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.List(0));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(Guid.NewGuid(),independentInputs));
+                var persistedIndependent=await db.IndependentReportDesign.AsNoTracking().SingleAsync(d=>d.GUID==savedIndependent.Guid);
+                Assert.DoesNotContain(independentSample,persistedIndependent.IdentityJson+persistedIndependent.ParameterJson+persistedIndependent.SchemaJson);
+                Assert.DoesNotContain("dbo.LabFkChild",persistedIndependent.IdentityJson+persistedIndependent.ParameterJson+persistedIndependent.SchemaJson);
+                await using(var freshStoreDb=new ApplicationDbContext(options,new AuthService(accessor)))
+                {
+                    var p35Policy=new ReportFieldPolicy(freshStoreDb,external);
+                    var p35Drafts=new CustomQueryDraftStore(freshStoreDb,p35Policy,external,config);
+                    var p35Verifier=new CustomQueryMetadataVerifier(config);
+                    var p35Metadata=new CustomQueryMetadataService(freshStoreDb,p35Drafts,p35Policy,external,config,p35Verifier);
+                    var p35Composition=new CustomQueryCompositionService(freshStoreDb,p35Drafts,p35Policy,external,config,p35Verifier);
+                    var p35Queries=new QueryReportDesignService(freshStoreDb,p35Metadata,config);
+                    var p35Composed=new ComposedReportDesignService(freshStoreDb,p35Composition,p35Drafts,p35Policy,external,config);
+                    var p35Resolver=new IndependentDatasetSourceResolver(freshStoreDb,p35Drafts,p35Metadata,p35Composed,p35Policy,external,config);
+                    var p35Preflight=new IndependentDatasetPreflight(p35Resolver,p35Queries,p35Composed,p35Policy,external);
+                    var p35Store=new IndependentReportDesignStore(freshStoreDb,p35Preflight,p35Drafts,p35Policy,external,config);
+                    var openedIndependent=await p35Store.Open(savedIndependent.Guid,independentInputs);
+                    Assert.Equal(savedIndependent.Identity.Routes.ToArray(),openedIndependent.Identity.Routes.ToArray());
+                    Assert.Equal(savedIndependent.Schemas.SelectMany(s=>s.Columns).ToArray(),
+                        openedIndependent.Schemas.SelectMany(s=>s.Columns).ToArray());
+                    Assert.Null(Assert.Single(openedIndependent.Parameters.Parameters).Default);
+                    Assert.Equal(independentParam.Bindings.ToArray(),Assert.Single(openedIndependent.Parameters.Parameters).Bindings.ToArray());
+                }
+                // A valid relational FK is not sufficient if it disagrees with the immutable definition.
+                var firstStoredReference=await db.IndependentReportDataset.AsNoTracking().SingleAsync(d=>d.ReportDesignGuid==savedIndependent.Guid&&d.Position==0);
+                await source.ExecuteAsync("UPDATE dbo.IndependentReportDataset SET Position=7 WHERE GUID=@id",new{id=firstStoredReference.GUID});
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));}
+                finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportDataset SET Position=0 WHERE GUID=@id",new{id=firstStoredReference.GUID});}
+                var alteredSchemas=savedIndependent.Schemas.Select((s,i)=>i==0?s with{
+                    Columns=s.Columns.Select(c=>c with{Label="عنوان دستکاری‌شده"}).ToArray()}:s).ToArray();
+                await source.ExecuteAsync("UPDATE dbo.IndependentReportDesign SET SchemaJson=@json WHERE GUID=@id",
+                    new{json=JsonSerializer.Serialize(alteredSchemas,new JsonSerializerOptions(JsonSerializerDefaults.Web)),id=savedIndependent.Guid});
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));}
+                finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportDesign SET SchemaJson=@json WHERE GUID=@id",
+                    new{json=persistedIndependent.SchemaJson,id=savedIndependent.Guid});}
+                await source.ExecuteAsync("UPDATE dbo.IndependentReportDesign SET IdentityJson=N'{' WHERE GUID=@id",new{id=savedIndependent.Guid});
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));}
+                finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportDesign SET IdentityJson=@json WHERE GUID=@id",
+                    new{json=persistedIndependent.IdentityJson,id=savedIndependent.Guid});}
+                fkGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));}
+                finally{fkGrants[1].IsDelete=false;await db.SaveChangesAsync();}
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try
+                {
+                    Assert.Empty((await independentStore.List(1)).Items);
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("طرح غیرمجاز",independentResolved.Identity,noDefaultDocument,independentInputs));
+                }
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try
+                {
+                    Assert.Empty((await independentStore.List(1)).Items);
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));
+                }
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                using(var storeCanceled=new CancellationTokenSource())
+                {
+                    storeCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentStore.Create(
+                        "لغو شده",independentResolved.Identity,noDefaultDocument,independentInputs,storeCanceled.Token));
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentStore.Open(
+                        savedIndependent.Guid,independentInputs,storeCanceled.Token));
+                }
+                Assert.Equal(savedIndependent.Guid,(await independentStore.Open(savedIndependent.Guid,independentInputs)).Guid);
+                Assert.Equal(reportCount+1,await db.IndependentReportDesign.CountAsync());
+                Assert.Equal(referenceCount+3,await db.IndependentReportDataset.CountAsync());
                 config["Report:EnableIndependentDatasetDesigns"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.List(1));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
                 Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(savedViewProfile.Guid,null)).Rows)));
                 if(extended)
