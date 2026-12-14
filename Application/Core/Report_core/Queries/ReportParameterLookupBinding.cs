@@ -53,4 +53,43 @@ internal static class ReportParameterLookupBinding
         if(requirement.QueryInputs!=null)throw Denied();
         return lookup.VerifyValues(catalogGuid,requirement.Source??throw Denied(),requirement.Values,ct,requirement.Conditions);
     }
+
+    internal static async Task<ReportParameterLookupPage> Options(Guid catalogGuid,IReadOnlyList<ReportParameterTarget> targets,
+        ReportParameterDocument document,Guid parameterId,IReadOnlyList<ReportParameterInput>? inputs,int page,string? search,Guid org,
+        IConfiguration configuration,ReportParameterTableLookup lookup,ReportParameterQueryLookup queryLookup,CancellationToken ct,bool allowRoot=false)
+    {
+        if(page<1||page>ReportParameterLookupTypes.MaxPage)throw Denied();
+        search=ReportParameterLookupTypes.NormalizeSearch(search);
+        var requirements=ReportParameterContract.BindOptionContext(document,targets,parameterId,inputs,org,allowRoot);
+        if(requirements.Any(r=>r.Conditions.Count>0)&&!configuration.GetValue<bool>("Report:EnableParameterCascades")||
+            requirements.Any(r=>r.QueryInputs!=null)&&!ReportParameterQueryInputBinding.Enabled(configuration))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            foreach(var requirement in requirements.Take(requirements.Count-1))
+                await VerifyLookup(catalogGuid,requirement,lookup,queryLookup,budget.Token);
+            var child=requirements[^1];
+            if(child.QuerySource!=null)
+            {
+                if(child.Source!=null||child.Conditions.Count!=0)throw Denied();
+                if(child.QueryInputs==null)
+                {
+                    if(!allowRoot)throw Denied();
+                    return await queryLookup.Options(catalogGuid,child.QuerySource,page,budget.Token,search);
+                }
+                // A missing parent never runs the lookup, even for an aggregate that might return a row.
+                // Required SQL NULL is rejected by the bound engine; optional NULL verifies metadata only.
+                if(child.QueryInputs.Any(i=>i.Value==null))
+                {
+                    await VerifyLookup(catalogGuid,child,lookup,queryLookup,budget.Token);
+                    return new(page,false,Array.Empty<ReportParameterOption>());
+                }
+                return await queryLookup.BoundOptions(catalogGuid,child.QuerySource,child.QueryInputs,page,budget.Token,search);
+            }
+            return await lookup.Options(catalogGuid,child.Source??throw Denied(),page,budget.Token,search,child.Conditions);
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }

@@ -156,32 +156,59 @@ public sealed class IndependentReportDesignStore(IApplicationDbContext db,Indepe
             token.ThrowIfCancellationRequested();
             if(id==Guid.Empty)throw Denied();
             var scope=await Scope();
-            var row=await db.IndependentReportDesign.AsNoTracking().SingleOrDefaultAsync(d=>d.GUID==id&&
-                d.OwnerRoleGuid==scope.Role&&d.OrganizationGuid==scope.Org,token)??throw Denied();
-            if(Name(row.Name)!=row.Name||row.CatalogGuid==Guid.Empty)throw Denied();
-            var identity=Decode<IndependentDatasetIdentity>(row.IdentityJson);
-            var parameters=Decode<ReportParameterDocument>(row.ParameterJson);
-            var schemas=Decode<IndependentDatasetSchema[]>(row.SchemaJson);
-            RequireDocumentSize(row.IdentityJson,row.ParameterJson,row.SchemaJson);
-            if(identity.ContractVersion!=IndependentDatasetContract.Version||identity.CatalogGuid!=row.CatalogGuid)throw Denied();
-            var manifest=IndependentDatasetContract.Freeze(identity.Manifest);
-            RequireSchema(manifest,schemas);
-            var references=await db.IndependentReportDataset.AsNoTracking().Where(r=>r.ReportDesignGuid==id)
-                .OrderBy(r=>r.Position).Take(IndependentDatasetContract.MaxDatasets+1).ToArrayAsync(token);
-            if(references.Length!=manifest.Datasets.Count)throw Denied();
-            for(var i=0;i<references.Length;i++)
-            {
-                var d=manifest.Datasets[i];var r=references[i];
-                if(r.DatasetGuid!=d.DatasetGuid||r.Position!=i||
-                    r.QueryDesignGuid!=(d.SourceKind=="query"?d.DesignGuid:(Guid?)null)||
-                    r.ComposedDesignGuid!=(d.SourceKind=="composition"?d.DesignGuid:(Guid?)null))throw Denied();
-            }
-            var verified=await preflight.Verify(identity with{Manifest=manifest},parameters,sampleInputs,token);
+            var saved=await ReadStored(id,scope,token);
+            var row=saved.Row;var identity=saved.Identity;var parameters=saved.Parameters;var schemas=saved.Schemas;
+            var verified=await preflight.Verify(identity,parameters,sampleInputs,token);
             if(!SameSchema(schemas,verified.Schemas)||await Scope()!=scope)throw Denied();
             token.ThrowIfCancellationRequested();
             return new(row.GUID,row.Name,verified.Identity,parameters,verified.Schemas);
         }
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    internal sealed record StoredDefinition(IndependentReportDesign Row,IndependentDatasetIdentity Identity,
+        ReportParameterDocument Parameters,IReadOnlyList<IndependentDatasetSchema> Schemas);
+
+    private async Task<StoredDefinition> ReadStored(Guid id,(Guid Role,Guid Org) scope,CancellationToken token)
+    {
+        if(id==Guid.Empty)throw Denied();
+        var row=await db.IndependentReportDesign.AsNoTracking().SingleOrDefaultAsync(d=>d.GUID==id&&
+            d.OwnerRoleGuid==scope.Role&&d.OrganizationGuid==scope.Org,token)??throw Denied();
+        if(Name(row.Name)!=row.Name||row.CatalogGuid==Guid.Empty)throw Denied();
+        var identity=Decode<IndependentDatasetIdentity>(row.IdentityJson);
+        var parameters=Decode<ReportParameterDocument>(row.ParameterJson);
+        var schemas=Decode<IndependentDatasetSchema[]>(row.SchemaJson);
+        RequireDocumentSize(row.IdentityJson,row.ParameterJson,row.SchemaJson);
+        if(identity.ContractVersion!=IndependentDatasetContract.Version||identity.CatalogGuid!=row.CatalogGuid)throw Denied();
+        var manifest=IndependentDatasetContract.Freeze(identity.Manifest);
+        RequireSchema(manifest,schemas);
+        var references=await db.IndependentReportDataset.AsNoTracking().Where(r=>r.ReportDesignGuid==id)
+            .OrderBy(r=>r.Position).Take(IndependentDatasetContract.MaxDatasets+1).ToArrayAsync(token);
+        if(references.Length!=manifest.Datasets.Count)throw Denied();
+        for(var i=0;i<references.Length;i++)
+        {
+            var d=manifest.Datasets[i];var r=references[i];
+            if(r.DatasetGuid!=d.DatasetGuid||r.Position!=i||
+                r.QueryDesignGuid!=(d.SourceKind=="query"?d.DesignGuid:(Guid?)null)||
+                r.ComposedDesignGuid!=(d.SourceKind=="composition"?d.DesignGuid:(Guid?)null))throw Denied();
+        }
+        return new(row,identity with{Manifest=manifest},parameters,schemas);
+    }
+
+    // Internal only: validates relational identity and ownership, not live SQL schema.
+    // The caller must freshly resolve source permissions before using this definition.
+    internal async Task<StoredDefinition> ReadDefinition(Guid id,CancellationToken ct)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            var scope=await Scope();
+            var saved=await ReadStored(id,scope,ct);
+            if(await Scope()!=scope)throw Denied();
+            ct.ThrowIfCancellationRequested();
+            return saved;
+        }
+        catch(JsonException){throw Denied();}
     }
 }
