@@ -2073,8 +2073,69 @@ public class CustomQueryMetadataTests
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentResolver.Reopen(independentResolved.Identity,canceled.Token));
                 }
                 Assert.Equal(independentResolved.Identity.Routes.ToArray(),(await independentResolver.Reopen(independentResolved.Identity)).Identity.Routes.ToArray());
+                // RPT-35C.2: bind once, then verify every saved schema under the restricted connection.
+                var independentPreflight=new IndependentDatasetPreflight(independentResolver,designs,composedDesigns,policy,external);
+                var independentParam=new ReportParameterDefinition(Guid.NewGuid(),"chosen","integer","single",true,
+                    new("پروژه","number",0),"free",Array.Empty<ReportParameterOption>(),new("value",new[]{"1"}),
+                    independentResolved.TargetCatalog.Targets.Select(t=>t.Binding).ToArray());
+                var independentDocument=new ReportParameterDocument(1,new[]{independentParam});
+                var preflight=await independentPreflight.Verify(independentResolved.Identity,independentDocument,null);
+                Assert.True(preflight.MetadataVerified);Assert.False(preflight.ExecutionAllowed);
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),preflight.Schemas.Select(s=>s.DatasetGuid));
+                Assert.Equal(independentResolved.Identity.Routes.ToArray(),preflight.Identity.Routes.ToArray());
+                Assert.All(preflight.Schemas,s=>Assert.Equal(1,Assert.Single(s.Columns).Ordinal));
+                Assert.All(preflight.Schemas,s=>Assert.Equal(56,Assert.Single(s.Columns).SqlType));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,
+                    independentDocument with{Parameters=new[]{independentParam with{Default=null}}},null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,
+                    new[]{new ReportParameterInput(independentParam.Id,new("value",new[]{"1 OR 1=1"}))}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,
+                    independentDocument with{Parameters=new[]{independentParam with{Bindings=independentParam.Bindings.Take(1).ToArray()}}},null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,
+                    independentDocument with{Parameters=new[]{independentParam with{ValueSource="table",Presentation=new("پروژه","select",0),TableSource=fkDestination}}},null));
+                // Discovery still sees another available field, but live verification must deny the exact used field.
+                fkGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                try
+                {
+                    Assert.False((await independentResolver.Reopen(independentResolved.Identity)).MetadataVerified);
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
+                }
+                finally{fkGrants[1].IsDelete=false;await db.SaveChangesAsync();}
+                await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabFkChild FROM "+principal);
+                try
+                {
+                    Assert.False((await independentResolver.Reopen(independentResolved.Identity)).MetadataVerified);
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
+                }
+                finally{await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabFkChild TO "+principal);}
+                var orderedReference=new IndependentDatasetReference(Guid.NewGuid(),"ستون‌های مرتب","query",design.Guid);
+                var orderedResolution=await independentResolver.Capture(new(1,new[]{orderedReference}));
+                var orderedTarget=Assert.Single(orderedResolution.TargetCatalog.Targets);
+                var orderedParameter=new ReportParameterDefinition(Guid.NewGuid(),"minimum","decimal","single",true,
+                    new("حداقل","number",0),"free",Array.Empty<ReportParameterOption>(),new("value",new[]{"0.1"}),new[]{orderedTarget.Binding});
+                var orderedDocument=new ReportParameterDocument(1,new[]{orderedParameter});
+                var orderedSchema=Assert.Single((await independentPreflight.Verify(orderedResolution.Identity,orderedDocument,null)).Schemas);
+                Assert.Equal(new[]{1,2},orderedSchema.Columns.Select(c=>c.Ordinal));
+                Assert.Equal(design.SelectedOrdinals.Select(n=>design.Columns[n-1].Label),orderedSchema.Columns.Select(c=>c.Label));
+                await source.ExecuteAsync("ALTER TABLE dbo.LabRows ALTER COLUMN Id bigint NOT NULL");
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(orderedResolution.Identity,orderedDocument,null));}
+                finally{await source.ExecuteAsync("ALTER TABLE dbo.LabRows ALTER COLUMN Id int NOT NULL");}
+                Assert.Equal(orderedSchema.Columns.ToArray(),Assert.Single((await independentPreflight.Verify(
+                    orderedResolution.Identity,orderedDocument,null)).Schemas).Columns.ToArray());
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                using(var preflightCanceled=new CancellationTokenSource())
+                {
+                    preflightCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentPreflight.Verify(
+                        independentResolved.Identity,independentDocument,null,preflightCanceled.Token));
+                }
+                Assert.Equal(preflight.Schemas.SelectMany(s=>s.Columns).ToArray(),(await independentPreflight.Verify(
+                    independentResolved.Identity,independentDocument,null)).Schemas.SelectMany(s=>s.Columns).ToArray());
                 config["Report:EnableIndependentDatasetDesigns"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
                 Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(savedViewProfile.Guid,null)).Rows)));
                 if(extended)
                 {
