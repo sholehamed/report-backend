@@ -106,6 +106,7 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentReportPreviewQuery,IndependentReportPreview>(group,"Preview",IndependentReportPreview);
         MapIndependent<IndependentLayoutOpenQuery,IndependentLayoutState>(group,"Layout/Open",IndependentLayoutOpen);
         MapIndependent<IndependentLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Save",IndependentLayoutSave);
+        MapIndependent<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(group,"Layout/Preview",IndependentLayoutPreview);
     }
 
     private static void MapIndependent<TRequest,TResponse>(IEndpointRouteBuilder group,string suffix,Delegate handler)
@@ -223,6 +224,8 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentLayoutOpenQuery,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutSave(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentLayoutPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(context,(request,token)=>sender.Send(request,token),ct);
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
