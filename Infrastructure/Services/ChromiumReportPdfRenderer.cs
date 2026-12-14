@@ -15,7 +15,9 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
     private readonly SemaphoreSlim launchGate=new(1,1);
     private readonly int timeoutSeconds;
     private readonly long maxPdfBytes;
-    private readonly string? executable;
+    private readonly string? configuredExecutable;
+    private readonly string bundleRoot;
+    private readonly Lazy<ReportPdfBundle?> bundle;
     private readonly bool sandbox;
     private IPlaywright? playwright;
     private IBrowser? browser;
@@ -28,7 +30,10 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         var concurrency=section.GetValue("MaxConcurrentRenders",2);
         timeoutSeconds=section.GetValue("RenderTimeoutSeconds",180);
         maxPdfBytes=section.GetValue("MaxPdfBytes",128_000_000L);
-        executable=section["ExecutablePath"];
+        configuredExecutable=section["ExecutablePath"];
+        bundleRoot=section["BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources");
+        bundle=new Lazy<ReportPdfBundle?>(()=>File.Exists(Path.Combine(bundleRoot,ReportPdfBundle.ManifestName))
+            ?ReportPdfBundle.Load(bundleRoot):null);
         sandbox=section.GetValue("ChromiumSandbox",true);
         if(concurrency is <1 or >16||timeoutSeconds is <1 or >3600||maxPdfBytes is <1024 or >1_000_000_000)
             throw new InvalidOperationException("Invalid ReportExport:Pdf resource settings.");
@@ -42,8 +47,13 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
     {
         ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(disposed,this);
-        if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled")||
-            string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw Unavailable();
+        if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled"))throw Unavailable();
+        ReportPdfBundle? assets;
+        try{assets=bundle.Value;}
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        {throw Unavailable();}
+        var executable=string.IsNullOrWhiteSpace(configuredExecutable)?assets?.Executable:configuredExecutable;
+        if(string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw Unavailable();
         if(!await slots.WaitAsync(0,ct))throw Busy();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -55,8 +65,8 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         {
             token.ThrowIfCancellationRequested();
             using var html=new StringWriter();
-            IndependentReportPrintHtml.Write(document,html,token);
-            var active=await GetBrowser(token);
+            IndependentReportPrintHtml.Write(document,html,token,assets?.Font);
+            var active=await GetBrowser(executable,token);
             // Do not abandon context creation on cancellation: always acquire ownership
             // and close it in finally, even when cancellation arrives during creation.
             context=await active.NewContextAsync(new(){
@@ -72,6 +82,11 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
                 WaitUntil=WaitUntilState.Load,Timeout=timeoutSeconds*1000
             });
             await loading.WaitAsync(token);
+            if(assets!=null)
+            {
+                var fontsReady=await page.EvaluateAsync<bool>("async () => { const regular = await document.fonts.load('400 12px ReportBundled', 'سلام'); const bold = await document.fonts.load('700 12px ReportBundled', 'سلام'); await document.fonts.ready; return regular.length > 0 && bold.length > 0 && regular.every(f => f.status === 'loaded') && bold.every(f => f.status === 'loaded'); }").WaitAsync(token);
+                if(!fontsReady)throw Unavailable();
+            }
             printing=page.PdfAsync(new(){
                 PreferCSSPageSize=true,PrintBackground=true,DisplayHeaderFooter=false
             });
@@ -101,7 +116,7 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         }
     }
 
-    private async Task<IBrowser> GetBrowser(CancellationToken ct)
+    private async Task<IBrowser> GetBrowser(string executable,CancellationToken ct)
     {
         await launchGate.WaitAsync(ct);
         try
