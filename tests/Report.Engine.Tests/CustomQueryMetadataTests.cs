@@ -2318,9 +2318,9 @@ public class CustomQueryMetadataTests
                     Bindings=wideResolution.TargetCatalog.Targets.Where(t=>t.Binding.DatasetGuid==wideRight.TargetInstanceGuid).Select(t=>t.Binding).ToArray()};
                 var wideSaved=await independentStore.Create("گزارش چند خروجی",wideResolution.Identity,new(1,new[]{sharedDecimal,rightDecimal}),null);
                 var widePreview=await independentPreview.Preview(wideSaved.Guid,null);
-                var projected=await designs.Preview(design.Guid,values);
-                Assert.Equal(projected.Rows.SelectMany(r=>r).ToArray(),widePreview.Datasets[0].Rows.SelectMany(r=>r).ToArray());
-                Assert.Equal(projected.HasMore,widePreview.Datasets[0].HasMore);
+                var independentExpectedProjection=await designs.Preview(design.Guid,values);
+                Assert.Equal(independentExpectedProjection.Rows.SelectMany(r=>r).ToArray(),widePreview.Datasets[0].Rows.SelectMany(r=>r).ToArray());
+                Assert.Equal(independentExpectedProjection.HasMore,widePreview.Datasets[0].HasMore);
                 Assert.Equal(design.SelectedOrdinals.Select(n=>design.Columns[n-1].Label),widePreview.Datasets[0].Columns.Select(c=>c.Label));
                 Assert.Equal(100,widePreview.Datasets[1].Rows.Count);
                 Assert.True(widePreview.Datasets[1].HasMore);
