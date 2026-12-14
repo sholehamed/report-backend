@@ -2716,9 +2716,9 @@ public class CustomQueryMetadataTests
                 Assert.Equal(optionQuery.QueryGuid,independentColumns.QueryGuid);
                 Assert.Equal(optionQuery.RevisionGuid,independentColumns.RevisionGuid);
                 Assert.True(independentColumns.MetadataVerified);Assert.False(independentColumns.ExecutionAllowed);
-                var independentInputs=await IndependentPost<QueryLookupInputCatalog>("Draft/QuerySourceInputs",independentInputsRequest);
-                Assert.Equal(declarations.Inputs.ToArray(),independentInputs.Inputs.ToArray());
-                Assert.False(independentInputs.MetadataVerified);Assert.False(independentInputs.ExecutionAllowed);
+                var independentInputCatalog=await IndependentPost<QueryLookupInputCatalog>("Draft/QuerySourceInputs",independentInputsRequest);
+                Assert.Equal(declarations.Inputs.ToArray(),independentInputCatalog.Inputs.ToArray());
+                Assert.False(independentInputCatalog.MetadataVerified);Assert.False(independentInputCatalog.ExecutionAllowed);
                 var independentBoundColumns=await IndependentPost<CustomQueryVerifiedMetadata>("Draft/BoundQuerySourceColumns",independentBoundRequest);
                 Assert.True(independentBoundColumns.MetadataVerified);Assert.False(independentBoundColumns.ExecutionAllowed);
                 Assert.NotEmpty(independentBoundColumns.Columns);
