@@ -20,6 +20,7 @@ public interface IApplicationDbContext
     public DbSet<ReportParameterProfile> ReportParameterProfile { get; set; }
     public DbSet<IndependentReportDesign> IndependentReportDesign { get; set; }
     public DbSet<IndependentReportDataset> IndependentReportDataset { get; set; }
+    public DbSet<IndependentReportLayout> IndependentReportLayout { get; set; }
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken);
 }
