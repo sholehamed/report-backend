@@ -3,6 +3,7 @@ using System.Text.Json;
 using Application.Common.Exceptions;
 using Application.Core.Permission_core;
 using Application.Repository;
+using Microsoft.Extensions.Configuration;
 
 namespace Application.Core.Report_core.Queries;
 
@@ -22,7 +23,8 @@ public sealed record IndependentReportPreview(Guid Guid,string Name,IReadOnlyLis
 // Internal author-only preview. Input is a saved report ID and logical parameter values, never SQL or a route map.
 public sealed class IndependentReportPreviewService(IndependentReportDesignStore store,
     IndependentDatasetSourceResolver resolver,QueryReportDesignService queryDesigns,
-    ComposedReportDesignService composedDesigns,ReportFieldPolicy policy,ExternalService external)
+    ComposedReportDesignService composedDesigns,ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,
+    ReportParameterTableLookup lookup,ReportParameterQueryLookup queryLookup)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static ServiceExeption Denied()=>new("پیش‌نمایش مجموعه داده‌های مستقل در دسترس نیست یا ساختار آن تغییر کرده است.");
@@ -52,8 +54,9 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var saved=await store.Open(id,inputs,token);
             var source=await resolver.Reopen(saved.Identity,token);
             if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
-            var bound=ReportParameterContract.Bind(saved.Parameters,source.TargetCatalog.Targets,inputs,org);
-            if(bound.FilterValues.Count!=0)throw Denied();
+            var bound=await ReportParameterLookupBinding.Bind(source.Identity.CatalogGuid,source.TargetCatalog.Targets,
+                saved.Parameters,inputs,org,configuration,lookup,queryLookup,token,
+                configuration.GetValue<bool>("Report:EnableIndependentDatasetLookups"));
             var routes=source.TargetCatalog.Routes;
             IReadOnlyDictionary<string,string?> Values(Guid target)
                 =>bound.SqlValues.TryGetValue(target,out var values)?values:new Dictionary<string,string?>();

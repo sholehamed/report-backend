@@ -2076,7 +2076,7 @@ public class CustomQueryMetadataTests
                 }
                 Assert.Equal(independentResolved.Identity.Routes.ToArray(),(await independentResolver.Reopen(independentResolved.Identity)).Identity.Routes.ToArray());
                 // RPT-35C.2: bind once, then verify every saved schema under the restricted connection.
-                var independentPreflight=new IndependentDatasetPreflight(independentResolver,designs,composedDesigns,policy,external);
+                var independentPreflight=new IndependentDatasetPreflight(independentResolver,designs,composedDesigns,policy,external,config,lookup,queryLookup);
                 var independentParam=new ReportParameterDefinition(Guid.NewGuid(),"chosen","integer","single",true,
                     new("پروژه","number",0),"free",Array.Empty<ReportParameterOption>(),new("value",new[]{"1"}),
                     independentResolved.TargetCatalog.Targets.Select(t=>t.Binding).ToArray());
@@ -2216,7 +2216,9 @@ public class CustomQueryMetadataTests
                     var p35Queries=new QueryReportDesignService(freshStoreDb,p35Metadata,config);
                     var p35Composed=new ComposedReportDesignService(freshStoreDb,p35Composition,p35Drafts,p35Policy,external,config);
                     var p35Resolver=new IndependentDatasetSourceResolver(freshStoreDb,p35Drafts,p35Metadata,p35Composed,p35Policy,external,config);
-                    var p35Preflight=new IndependentDatasetPreflight(p35Resolver,p35Queries,p35Composed,p35Policy,external);
+                    var p35Preflight=new IndependentDatasetPreflight(p35Resolver,p35Queries,p35Composed,p35Policy,external,config,
+                        new ReportParameterTableLookup(freshStoreDb,p35Policy,external,p35Drafts,config,p35Verifier),
+                        new ReportParameterQueryLookup(p35Metadata,config,p35Verifier));
                     var p35Store=new IndependentReportDesignStore(freshStoreDb,p35Preflight,p35Drafts,p35Policy,external,config);
                     var openedIndependent=await p35Store.Open(savedIndependent.Guid,independentInputs);
                     Assert.Equal(savedIndependent.Identity.Routes.ToArray(),openedIndependent.Identity.Routes.ToArray());
@@ -2272,7 +2274,7 @@ public class CustomQueryMetadataTests
                 Assert.Equal(reportCount+1,await db.IndependentReportDesign.CountAsync());
                 Assert.Equal(referenceCount+3,await db.IndependentReportDataset.CountAsync());
                 // RPT-35D.1: execute independently from a saved scoped container and typed inputs.
-                var independentPreview=new IndependentReportPreviewService(independentStore,independentResolver,designs,composedDesigns,policy,external);
+                var independentPreview=new IndependentReportPreviewService(independentStore,independentResolver,designs,composedDesigns,policy,external,config,lookup,queryLookup);
                 var chosenOne=new[]{new ReportParameterInput(independentParam.Id,new("value",new[]{"1"}))};
                 var previewIndependent=await independentPreview.Preview(savedIndependent.Guid,chosenOne);
                 Assert.Equal(savedIndependent.Guid,previewIndependent.Guid);
@@ -2343,6 +2345,59 @@ public class CustomQueryMetadataTests
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne,previewCanceled.Token));
                 }
                 Assert.Equal("1",Assert.Single(Assert.Single((await independentPreview.Preview(savedIndependent.Guid,chosenOne)).Datasets[0].Rows)));
+                // RPT-35E.1: the existing RPT-34 lookup graph must authorize shared inputs across occurrences.
+                var independentCascadeA=new IndependentDatasetReference(Guid.NewGuid(),"وابستگی اول","query",cascadeDesign.Guid);
+                var independentCascadeB=independentCascadeA with{DatasetGuid=Guid.NewGuid(),Label="وابستگی دوم"};
+                var independentCascade=await independentResolver.Capture(new(1,new[]{independentCascadeA,independentCascadeB}));
+                var independentCascadeDocument=new ReportParameterDocument(1,boundDocument.Parameters.Select(p=>p with{
+                    Bindings=independentCascade.TargetCatalog.Targets.Where(t=>string.Equals(t.Binding.SqlParameter,
+                        p.Bindings.Single().SqlParameter,StringComparison.OrdinalIgnoreCase)).Select(t=>t.Binding).ToArray()}).ToArray());
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("وابستگی غیرفعال",
+                    independentCascade.Identity,independentCascadeDocument,CascadeInputs("5","105")));
+                config["Report:EnableIndependentDatasetLookups"]="true";
+                var independentCascadeSaved=await independentStore.Create("وابستگی مشترک",independentCascade.Identity,
+                    independentCascadeDocument,CascadeInputs("5","105"));
+                Assert.All((await independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105"))).Datasets,
+                    d=>Assert.Equal("105",Assert.Single(Assert.Single(d.Rows))));
+                Assert.All((await independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("6","100","2"))).Datasets,
+                    d=>Assert.Equal("100",Assert.Single(Assert.Single(d.Rows))));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("عضویت نامعتبر",
+                    independentCascade.Identity,independentCascadeDocument,CascadeInputs("5","900")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105","2")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","100")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","900")));
+                foreach(var lookupFlag in new[]{"EnableParameterTableLookups","EnableParameterCascades","EnableParameterQueryLookups",
+                    "EnableParameterQueryInputBindings","EnableReportParameterProfiles","EnableIndependentDatasetLookups"})
+                {
+                    config["Report:"+lookupFlag]="false";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(
+                        independentCascadeSaved.Guid,CascadeInputs("5","105")));}
+                    finally{config["Report:"+lookupFlag]="true";}
+                }
+                parentGrant.IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(
+                    independentCascadeSaved.Guid,CascadeInputs("5","105")));}
+                finally{parentGrant.IsDelete=false;await db.SaveChangesAsync();}
+                // Table and approved view lookup descriptors are checked against the owning catalog.
+                var independentLookupParam=independentParam with{ValueSource="table",Presentation=new("پروژه","select",0),TableSource=fkDestination};
+                var independentLookupSaved=await independentStore.Create("مقادیر مشترک جدول",independentResolved.Identity,
+                    new(1,new[]{independentLookupParam}),null);
+                Assert.All((await independentPreview.Preview(independentLookupSaved.Guid,null)).Datasets,
+                    d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentLookupSaved.Guid,new[]{
+                    new ReportParameterInput(independentLookupParam.Id,new("value",new[]{"2"}))}));
+                var independentViewRef=new IndependentDatasetReference(Guid.NewGuid(),"گزینه نمای تاییدشده","query",viewDesign.Guid);
+                var independentView=await independentResolver.Capture(new(1,new[]{independentViewRef}));
+                var independentViewParam=viewParameter with{Bindings=independentView.TargetCatalog.Targets.Select(t=>t.Binding).ToArray()};
+                var independentViewSaved=await independentStore.Create("گزارش نمای تاییدشده",independentView.Identity,new(1,new[]{independentViewParam}),null);
+                Assert.Equal("105",Assert.Single(Assert.Single(Assert.Single((await independentPreview.Preview(independentViewSaved.Guid,null)).Datasets).Rows)));
+                config["Report:EnableParameterViewLookups"]="false";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentViewSaved.Guid,null));}
+                finally{config["Report:EnableParameterViewLookups"]="true";}
+                // The independent gate must not change existing profile behavior.
+                config["Report:EnableIndependentDatasetLookups"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105")));
+                Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(boundProfile.Guid,CascadeInputs("5","105"))).Rows)));
                 config["Report:EnableIndependentDatasetDesigns"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));

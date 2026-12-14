@@ -142,35 +142,11 @@ public sealed class ReportParameterProfileService(IApplicationDbContext db,Custo
         catch(JsonException){throw Denied();}
     }
 
-    private async Task<ReportParameterBindings> Bind(Parent parent,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? inputs,Guid org,CancellationToken ct)
-    {
-        var (bound,requirements)=ReportParameterContract.BindForProfile(document,parent.Targets,inputs,org);
-        if(bound.FilterValues.Count!=0)throw Denied();
-        if(requirements.Count==0)return bound;
-        if(requirements.Any(r=>r.Conditions.Count>0)&&!configuration.GetValue<bool>("Report:EnableParameterCascades"))throw Denied();
-        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        budget.CancelAfter(TimeSpan.FromSeconds(25));
-        try
-        {
-            foreach(var requirement in requirements)
-                await VerifyLookup(parent.CatalogGuid,requirement,budget.Token);
-        }
-        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
-        return bound;
-    }
+    private Task<ReportParameterBindings> Bind(Parent parent,ReportParameterDocument document,IReadOnlyList<ReportParameterInput>? inputs,Guid org,CancellationToken ct)
+        =>ReportParameterLookupBinding.Bind(parent.CatalogGuid,parent.Targets,document,inputs,org,configuration,lookup,queryLookup,ct);
 
     private Task VerifyLookup(Guid catalogGuid,ParameterLookupRequirement requirement,CancellationToken ct)
-    {
-        if(requirement.QuerySource!=null)
-        {
-            if(requirement.Source!=null||requirement.Conditions.Count!=0)throw Denied();
-            return requirement.QueryInputs!=null
-                ?queryLookup.VerifyBoundValues(catalogGuid,requirement.QuerySource,requirement.QueryInputs,requirement.Values,ct)
-                :queryLookup.VerifyValues(catalogGuid,requirement.QuerySource,requirement.Values,ct);
-        }
-        if(requirement.QueryInputs!=null)throw Denied();
-        return lookup.VerifyValues(catalogGuid,requirement.Source??throw Denied(),requirement.Values,ct,requirement.Conditions);
-    }
+        =>ReportParameterLookupBinding.VerifyLookup(catalogGuid,requirement,lookup,queryLookup,ct);
 
     public async Task<QueryLookupInputCatalog> QuerySourceInputs(string kind,Guid designGuid,Guid queryGuid,Guid revisionGuid,CancellationToken ct=default)
     {
