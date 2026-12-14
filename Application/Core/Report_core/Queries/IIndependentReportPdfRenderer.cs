@@ -5,4 +5,5 @@ namespace Application.Core.Report_core.Queries;
 public interface IIndependentReportPdfRenderer
 {
     Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default);
+    Task<byte[]> RenderWithFontAsync(IndependentPdfDocument document,IndependentPrintFont font,CancellationToken ct=default);
 }
