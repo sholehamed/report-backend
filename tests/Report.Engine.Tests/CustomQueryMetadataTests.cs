@@ -2043,7 +2043,61 @@ public class CustomQueryMetadataTests
                 var repeatedJoin=independentJoin with{DatasetGuid=Guid.NewGuid(),Label="ترکیب دوم"};
                 var independentManifest=new IndependentDatasetManifest(1,new[]{independentQuery,independentJoin,repeatedJoin});
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Capture(independentManifest));
+                async Task<CustomQueryAuthorAccess> IndependentAccess()
+                {
+                    using var response=await http.GetAsync(root+"/Access");
+                    response.EnsureSuccessStatusCode();
+                    Assert.True(response.Headers.CacheControl?.NoStore==true);
+                    var access=(await response.Content.ReadFromJsonAsync<CustomQueryAuthorAccess>())!;
+                    Assert.False(access.ExecutionAllowed);
+                    return access;
+                }
+                var independentOff=await IndependentAccess();
+                Assert.True(independentOff.CanAuthor&&independentOff.CanDesign&&independentOff.CanCompose);
+                Assert.False(independentOff.CanUseIndependentReports);
+                Assert.False(independentOff.CanUseIndependentLookups);
                 config["Report:EnableIndependentDatasetDesigns"]="true";
+                Assert.True((await IndependentAccess()).CanUseIndependentReports);
+                Assert.False((await IndependentAccess()).CanUseIndependentLookups);
+                config["Report:EnableQueryReportDesigns"]="false";
+                try
+                {
+                    var compositionOnly=await IndependentAccess();
+                    Assert.True(compositionOnly.CanUseIndependentReports&&compositionOnly.CanCompose);
+                    Assert.False(compositionOnly.CanDesign);
+                    config["Report:EnableComposedReportDesigns"]="false";
+                    try{Assert.False((await IndependentAccess()).CanUseIndependentReports);}
+                    finally{config["Report:EnableComposedReportDesigns"]="true";}
+                }
+                finally{config["Report:EnableQueryReportDesigns"]="true";}
+                config["Report:EnableComposedReportDesigns"]="false";
+                try
+                {
+                    var queryOnly=await IndependentAccess();
+                    Assert.True(queryOnly.CanUseIndependentReports&&queryOnly.CanDesign);
+                    Assert.False(queryOnly.CanCompose);
+                }
+                finally{config["Report:EnableComposedReportDesigns"]="true";}
+                foreach(var flag in new[]{"EnableCustomQueryDrafts","EnableCustomQueryMetadata","EnableCustomQueryPreview"})
+                {
+                    config["Report:"+flag]="false";
+                    try
+                    {
+                        var deniedAccess=await IndependentAccess();
+                        Assert.False(deniedAccess.CanUseIndependentReports);
+                        Assert.False(deniedAccess.CanUseIndependentLookups);
+                    }
+                    finally{config["Report:"+flag]="true";}
+                }
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                try
+                {
+                    var deniedAuthor=await IndependentAccess();
+                    Assert.False(deniedAuthor.CanAuthor);
+                    Assert.False(deniedAuthor.CanUseIndependentReports);
+                    Assert.False(deniedAuthor.CanUseIndependentLookups);
+                }
+                finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");}
                 var independentResolved=await independentResolver.Capture(independentManifest);
                 Assert.False(independentResolved.MetadataVerified);Assert.False(independentResolved.ExecutionAllowed);
                 Assert.Equal(catalog.GUID,independentResolved.Identity.CatalogGuid);
@@ -2369,6 +2423,25 @@ public class CustomQueryMetadataTests
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("وابستگی غیرفعال",
                     independentCascade.Identity,independentCascadeDocument,CascadeInputs("5","105")));
                 config["Report:EnableIndependentDatasetLookups"]="true";
+                var independentLookupAccess=await IndependentAccess();
+                Assert.True(independentLookupAccess.CanUseIndependentReports&&independentLookupAccess.CanUseIndependentLookups);
+                config["Report:EnableReportParameterProfiles"]="false";
+                try
+                {
+                    var noProfiles=await IndependentAccess();
+                    Assert.True(noProfiles.CanUseIndependentReports);
+                    Assert.False(noProfiles.CanUseIndependentLookups);
+                }
+                finally{config["Report:EnableReportParameterProfiles"]="true";}
+                config["Report:EnableIndependentDatasetLookups"]="false";
+                try
+                {
+                    var noIndependentLookup=await IndependentAccess();
+                    Assert.True(noIndependentLookup.CanUseIndependentReports&&noIndependentLookup.CanManageParameters);
+                    Assert.False(noIndependentLookup.CanUseIndependentLookups);
+                }
+                finally{config["Report:EnableIndependentDatasetLookups"]="true";}
+                Assert.True((await IndependentAccess()).CanUseIndependentLookups);
                 var independentCascadeSaved=await independentStore.Create("وابستگی مشترک",independentCascade.Identity,
                     independentCascadeDocument,CascadeInputs("5","105"));
                 Assert.All((await independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105"))).Datasets,
