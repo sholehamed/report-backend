@@ -11,6 +11,7 @@ public sealed record ReportPdfBundleManifest(int Version,string Runtime,
 public sealed record ReportPdfBundle(string Executable,IndependentPrintFont Font)
 {
     public const string ManifestName="pdf-bundle.json";
+    public string FontLicenseText {get;init;}="";
 
     public static ReportPdfBundle Load(string root)
     {
@@ -30,8 +31,9 @@ public sealed record ReportPdfBundle(string Executable,IndependentPrintFont Font
             throw new InvalidDataException("Chromium is not executable.");
         var regular=Verify(root,manifest.Regular,"Fonts",8_000_000);
         var bold=Verify(root,manifest.Bold,"Fonts",8_000_000);
-        Verify(root,manifest.FontLicense,"Fonts",1_000_000);
-        return new(browser,new IndependentPrintFont(File.ReadAllBytes(regular),File.ReadAllBytes(bold)));
+        var license=Verify(root,manifest.FontLicense,"Fonts",1_000_000);
+        return new(browser,new IndependentPrintFont(File.ReadAllBytes(regular),File.ReadAllBytes(bold)))
+            {FontLicenseText=File.ReadAllText(license)};
     }
 
     private static string Verify(string root,ReportPdfBundleAsset? asset,string folder,long maxBytes)
