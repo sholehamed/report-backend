@@ -32,7 +32,11 @@ public class DesignerEndpointNamesTests
         {
             ["IndependentDraftCapture"]="Draft/Capture",["IndependentDraftRead"]="Draft/Read",
             ["IndependentDraftDiscard"]="Draft/Discard",["IndependentDraftValidate"]="Draft/Validate",
-            ["IndependentDraftOptions"]="Draft/Options",["IndependentReportCreate"]="Create",
+            ["IndependentDraftOptions"]="Draft/Options",
+            ["IndependentDraftQuerySourceInputs"]="Draft/QuerySourceInputs",
+            ["IndependentDraftQuerySourceColumns"]="Draft/QuerySourceColumns",
+            ["IndependentDraftBoundQuerySourceColumns"]="Draft/BoundQuerySourceColumns",
+            ["IndependentReportCreate"]="Create",
             ["IndependentReportList"]="List",["IndependentReportDefinition"]="Definition",
             ["IndependentReportOptions"]="Options",["IndependentReportPreview"]="Preview"
         };
