@@ -1,0 +1,99 @@
+using System.Text.Json;
+using Application.Core.Report_core.Queries;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.DependencyInjection;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public class IndependentReportNswagTests
+{
+    private static JsonElement Resolve(JsonElement document,JsonElement schema)
+    {
+        for(var i=0;i<8;i++)
+        {
+            if(schema.TryGetProperty("$ref",out var reference))
+            {
+                var pointer=reference.GetString()!;
+                Assert.StartsWith("#/",pointer);
+                schema=document;
+                foreach(var part in pointer.Substring(2).Split('/'))
+                    schema=schema.GetProperty(part.Replace("~1","/").Replace("~0","~"));
+                continue;
+            }
+            if(schema.TryGetProperty("allOf",out var allOf)&&allOf.GetArrayLength()==1)
+            {
+                schema=allOf[0];continue;
+            }
+            return schema;
+        }
+        throw new InvalidOperationException("Unexpected OpenAPI reference cycle");
+    }
+
+    private static JsonElement Schema(JsonElement document,JsonElement body)
+        =>Resolve(document,body.GetProperty("content").GetProperty("application/json").GetProperty("schema"));
+
+    private static void Properties(JsonElement schema,params string[] names)
+    {
+        var actual=schema.GetProperty("properties").EnumerateObject().Select(p=>p.Name).ToArray();
+        Assert.Equal(names.OrderBy(n=>n,StringComparer.Ordinal),actual.OrderBy(n=>n,StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task GeneratedNswagDocumentExposesAllIndependentContracts()
+    {
+        var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Production"});
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
+        builder.Services.AddMediatR(cfg=>cfg.RegisterServicesFromAssembly(typeof(DesignerSourcesQuery).Assembly));
+        builder.Services.AddReportApiDocumentation();
+        await using var app=builder.Build();
+        app.UseOpenApi(s=>s.Path="/api/specification.json");
+        new global::Web.Endpoints.Report().Map(app);
+        await app.StartAsync();
+
+        using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(30)};
+        using var response=await http.GetAsync("/api/specification.json");
+        response.EnsureSuccessStatusCode();
+        using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        var document=json.RootElement;
+        Assert.StartsWith("3.",document.GetProperty("openapi").GetString());
+        var paths=document.GetProperty("paths");
+        const string prefix="/Report/Report/Designer/IndependentReports/";
+        var expected=new (string Route,string[] Request,string[] Success)[]
+        {
+            ("Draft/Capture",new[]{"manifest"},new[]{"draftGuid","expiresAt","catalogGuid","manifest","targets","metadataVerified","executionAllowed"}),
+            ("Draft/Read",new[]{"draftGuid"},new[]{"draftGuid","expiresAt","catalogGuid","manifest","targets","metadataVerified","executionAllowed"}),
+            ("Draft/Discard",new[]{"draftGuid"},Array.Empty<string>()),
+            ("Draft/Validate",new[]{"draftGuid","document","sampleInputs"},new[]{"schemas","metadataVerified","executionAllowed"}),
+            ("Draft/Options",new[]{"draftGuid","document","parameterId","inputs","page","search"},Array.Empty<string>()),
+            ("Create",new[]{"draftGuid","name","document","sampleInputs"},new[]{"guid","name","schemas","metadataVerified","executionAllowed"}),
+            ("List",new[]{"page"},Array.Empty<string>()),
+            ("Definition",new[]{"reportGuid"},new[]{"guid","name","catalogGuid","manifest","targets","parameters","metadataVerified","executionAllowed"}),
+            ("Options",new[]{"reportGuid","parameterId","inputs","page","search"},Array.Empty<string>()),
+            ("Preview",new[]{"reportGuid","inputs"},Array.Empty<string>())
+        };
+        Assert.Equal(expected.Length,paths.EnumerateObject().Count(p=>p.Name.StartsWith(prefix,StringComparison.Ordinal)));
+        foreach(var item in expected)
+        {
+            var operation=paths.GetProperty(prefix+item.Route).GetProperty("post");
+            var body=operation.GetProperty("requestBody");
+            Assert.True(body.GetProperty("required").GetBoolean());
+            Properties(Schema(document,body),item.Request);
+            var responses=operation.GetProperty("responses");
+            var success=Schema(document,responses.GetProperty("200"));
+            if(item.Success.Length>0)Properties(success,item.Success);
+            else if(item.Route=="Draft/Discard")Assert.Equal("boolean",success.GetProperty("type").GetString());
+            else Assert.Equal("object",success.GetProperty("type").GetString());
+            foreach(var status in new[]{"400","413","415","500"})
+                Properties(Schema(document,responses.GetProperty(status)),"message");
+        }
+        var capture=Schema(document,paths.GetProperty(prefix+"Draft/Capture").GetProperty("post").GetProperty("requestBody"));
+        var manifest=Resolve(document,capture.GetProperty("properties").GetProperty("manifest"));
+        Properties(manifest,"contractVersion","datasets");
+        var dataset=Resolve(document,manifest.GetProperty("properties").GetProperty("datasets").GetProperty("items"));
+        Properties(dataset,"datasetGuid","label","sourceKind","designGuid");
+        Assert.True(paths.TryGetProperty("/Report/Report/Designer/ParameterProfiles",out _));
+        await app.StopAsync();
+    }
+}
