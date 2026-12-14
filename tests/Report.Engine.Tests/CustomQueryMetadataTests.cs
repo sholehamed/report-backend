@@ -2582,6 +2582,24 @@ public class CustomQueryMetadataTests
                     await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,savedLayout.RevisionGuid,layoutDocument,null));
                     Assert.Equal(replacementLayout.RevisionGuid,(await layoutStore.Open(wideSaved.Guid,null))!.RevisionGuid);
                     var storedLayout=await db.IndependentReportLayout.AsNoTracking().SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
+                    // Prove the relational concurrency token also rejects a race after reading.
+                    await using(var firstWriter=new ApplicationDbContext(options,new AuthService(accessor)))
+                    await using(var staleWriter=new ApplicationDbContext(options,new AuthService(accessor)))
+                    {
+                        var firstRow=await firstWriter.IndependentReportLayout.SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
+                        var staleRow=await staleWriter.IndependentReportLayout.SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
+                        var raceRevision=Guid.NewGuid();
+                        firstRow.RevisionGuid=raceRevision;await firstWriter.SaveChangesAsync();
+                        staleRow.RevisionGuid=Guid.NewGuid();
+                        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(()=>staleWriter.SaveChangesAsync());
+                        // Restore the fixture revision for the remaining scoped checks.
+                        firstRow.RevisionGuid=replacementLayout.RevisionGuid;await firstWriter.SaveChangesAsync();
+                    }
+                    await Assert.ThrowsAsync<SqlException>(()=>source.ExecuteAsync("""
+                        INSERT dbo.IndependentReportLayout(GUID,Created,ReportDesignGuid,RevisionGuid,SourceStamp,DocumentJson)
+                        VALUES(NEWID(),SYSUTCDATETIME(),@report,NEWID(),@stamp,@json)
+                        """,new{report=wideSaved.Guid,stamp=storedLayout.SourceStamp,json=storedLayout.DocumentJson}));
+
                     await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET SourceStamp=@stamp WHERE GUID=@id",new{stamp=new string('0',64),id=storedLayout.GUID});
                     try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));}
                     finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET SourceStamp=@stamp WHERE GUID=@id",new{stamp=storedLayout.SourceStamp,id=storedLayout.GUID});}
