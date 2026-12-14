@@ -117,10 +117,12 @@ public sealed class IndependentReportDesignStore(IApplicationDbContext db,Indepe
                 // One relational SaveChanges: EF atomically commits the parent and all references.
                 await db.SaveChangesAsync(token);
             }
-            catch(DbUpdateException)
+            catch(Exception ex) when(ex is DbUpdateException or OperationCanceledException)
             {
+                // Do not leave failed/canceled inserts tracked for a subsequent SaveChanges.
                 foreach(var reference in references)db.IndependentReportDataset.Entry(reference).State=EntityState.Detached;
                 db.IndependentReportDesign.Entry(row).State=EntityState.Detached;
+                if(ex is OperationCanceledException)throw;
                 throw Denied();
             }
             return new(row.GUID,row.Name,verified.Identity,frozen,verified.Schemas);
@@ -139,6 +141,8 @@ public sealed class IndependentReportDesignStore(IApplicationDbContext db,Indepe
             db.SqlDatabase.Any(c=>c.GUID==d.CatalogGuid&&!c.IsDelete)&&fields.Any(f=>f.Table.SqlDatabaseGUID==d.CatalogGuid))
             .OrderBy(d=>d.GUID).Skip((page-1)*50).Take(51)
             .Select(d=>new IndependentReportDesignItem(d.GUID,d.Name)).ToListAsync(ct);
+        ct.ThrowIfCancellationRequested();
+        if(await Scope()!=scope)throw Denied();
         return new(page,rows.Count>50,rows.Take(50).ToArray());
     }
 
