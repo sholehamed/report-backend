@@ -137,10 +137,30 @@ public static class ReportParameterContract
     // Partial binding is only for option discovery, never for report execution.
     // Bind exactly the requested child and its ancestors against their server-owned targets.
     internal static IReadOnlyList<ParameterLookupRequirement> BindOptionContext(ReportParameterDocument document,
-        IReadOnlyList<ReportParameterTarget> targets,Guid childId,IReadOnlyList<ReportParameterInput>? supplied,Guid organization)
+        IReadOnlyList<ReportParameterTarget> targets,Guid childId,IReadOnlyList<ReportParameterInput>? supplied,Guid organization,
+        bool allowRoot=false)
     {
-        if(childId==Guid.Empty||supplied==null||supplied.Count>100||targets==null||targets.Count>200)throw Denied();
-        var selected=ReportParameterCascade.OptionContext(document,childId);
+        if(childId==Guid.Empty||supplied?.Count>100||targets==null||targets.Count>200)throw Denied();
+        IReadOnlyList<ReportParameterDefinition> selected;
+        if(allowRoot)
+        {
+            var ordered=ReportParameterCascade.Order(document);
+            var requestedChild=ordered.SingleOrDefault(p=>p.Id==childId)??throw Denied();
+            if(requestedChild.Presentation?.Visibility!="visible"||
+                requestedChild.ValueSource is not ("table" or "query")||
+                ordered.Count(p=>p.ValueSource is "table" or "query")>16)throw Denied();
+            if(requestedChild.Dependencies?.Count>0||requestedChild.QueryBindings?.Count>0)
+                selected=ReportParameterCascade.OptionContext(document,childId);
+            else
+            {
+                if(supplied?.Count>0)throw Denied();
+                supplied=Array.Empty<ReportParameterInput>();
+                // Root options are discovery, not execution: a configured default is not an input.
+                selected=new[]{requestedChild with{Default=null}};
+            }
+        }
+        else selected=ReportParameterCascade.OptionContext(document,childId);
+        if(supplied==null)throw Denied();
         var child=selected[^1];
         var included=selected.Select(p=>p.Id).ToHashSet();
         if(supplied.Any(v=>v==null||v.ParameterId==childId||!included.Contains(v.ParameterId)))throw Denied();
