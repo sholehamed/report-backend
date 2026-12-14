@@ -12,7 +12,7 @@ public sealed class IndependentReportLayoutConfiguration : IEntityTypeConfigurat
         builder.HasKey(x=>x.GUID);
         builder.HasIndex(x=>x.ReportDesignGuid).IsUnique();
         builder.Property(x=>x.RevisionGuid).IsConcurrencyToken();
-        builder.Property(x=>x.SourceStamp).HasMaxLength(64).IsRequired();
+        builder.Property(x=>x.SourceStamp).HasMaxLength(64).IsRequired().IsConcurrencyToken();
         builder.Property(x=>x.DocumentJson).IsRequired();
         builder.HasOne<IndependentReportDesign>().WithMany().HasForeignKey(x=>x.ReportDesignGuid).OnDelete(DeleteBehavior.Restrict);
     }
