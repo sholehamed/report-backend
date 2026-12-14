@@ -17,6 +17,10 @@ public sealed record IndependentDatasetTargetRoute(Guid DatasetGuid,Guid SourceI
 public sealed record IndependentDatasetTargetCatalog(Guid CatalogGuid,IReadOnlyList<IndependentDatasetTargetRoute> Routes,
     IReadOnlyList<ReportParameterTarget> Targets);
 
+// Persist only the source manifest and routing identities; targets must always be reconstructed.
+public sealed record IndependentDatasetIdentity(int ContractVersion,IndependentDatasetManifest Manifest,Guid CatalogGuid,
+    IReadOnlyList<IndependentDatasetTargetRoute> Routes);
+
 public static class IndependentDatasetContract
 {
     public const int Version=1;
@@ -45,6 +49,36 @@ public static class IndependentDatasetContract
         return new(Version,datasets.AsReadOnly());
     }
 
+    // Capture only after trusted source resolution. No SQL, input values or target metadata is persisted.
+    public static IndependentDatasetIdentity CaptureIdentity(IndependentDatasetManifest manifest,
+        IReadOnlyList<ResolvedIndependentDataset> resolved)
+    {
+        var frozen=Freeze(manifest);
+        var current=ResolveTargets(frozen,resolved);
+        return new(Version,frozen,current.CatalogGuid,current.Routes);
+    }
+
+    // The resolver supplies freshly authorized, pinned source descriptors with the persisted target IDs.
+    // Order of resolver results is not identity. Exact occurrence/inner/revision/target mapping is.
+    // This is a structural integrity check, not an authorization or live schema check.
+    public static IndependentDatasetTargetCatalog RevalidateIdentity(IndependentDatasetIdentity saved,
+        IReadOnlyList<ResolvedIndependentDataset> resolved)
+    {
+        if(saved==null||saved.ContractVersion!=Version||saved.CatalogGuid==Guid.Empty||
+            saved.Routes==null||saved.Routes.Count>MaxDatasets*2)throw Denied();
+        var current=ResolveTargets(saved.Manifest,resolved);
+        if(current.CatalogGuid!=saved.CatalogGuid||current.Routes.Count!=saved.Routes.Count)throw Denied();
+        var expected=new Dictionary<(Guid Dataset,Guid Inner),IndependentDatasetTargetRoute>();
+        foreach(var route in saved.Routes)
+        {
+            if(route==null||!expected.TryAdd((route.DatasetGuid,route.SourceInstanceGuid),route))throw Denied();
+        }
+        foreach(var route in current.Routes)
+            if(!expected.Remove((route.DatasetGuid,route.SourceInstanceGuid),out var previous)||previous!=route)throw Denied();
+        if(expected.Count!=0)throw Denied();
+        return current;
+    }
+
     // Structural validation and remapping only. This does not grant authorization or execute/verify SQL.
     public static IndependentDatasetTargetCatalog ResolveTargets(IndependentDatasetManifest manifest,
         IReadOnlyList<ResolvedIndependentDataset> resolved)
@@ -59,6 +93,8 @@ public static class IndependentDatasetContract
         var targetIds=new HashSet<Guid>();
         var routes=new List<IndependentDatasetTargetRoute>();
         var targets=new List<ReportParameterTarget>();
+        // Repeated occurrences of the same immutable design must agree on source instance and revision.
+        var pinnedDesigns=new Dictionary<(string Kind,Guid Design),Dictionary<Guid,Guid>>();
         Guid? catalog=null;
         foreach(var dataset in frozen.Datasets)
         {
@@ -88,6 +124,14 @@ public static class IndependentDatasetContract
                 routes.Add(new(dataset.DatasetGuid,instance.SourceInstanceGuid,instance.TargetInstanceGuid,instance.RevisionGuid));
                 targets.AddRange(local);
             }
+            var pinned=source.SqlInstances.ToDictionary(i=>i.SourceInstanceGuid,i=>i.RevisionGuid);
+            var designKey=(dataset.SourceKind,dataset.DesignGuid);
+            if(pinnedDesigns.TryGetValue(designKey,out var previous))
+            {
+                if(previous.Count!=pinned.Count||pinned.Any(p=>!previous.TryGetValue(p.Key,out var revision)||revision!=p.Value))
+                    throw Denied();
+            }
+            else pinnedDesigns.Add(designKey,pinned);
         }
         return new(catalog??throw Denied(),routes.AsReadOnly(),targets.AsReadOnly());
     }
