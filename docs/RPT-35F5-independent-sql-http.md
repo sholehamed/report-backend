@@ -1,0 +1,7 @@
+# RPT-35F.5 — Scoped real SQL/HTTP authoring acceptance
+RPT-35F.4 (#84) merged at 35db2ce30b4c034f837078361dba35457dcb41ff after exact-head workflow 49252398826/job 151525485460: build succeeded, 307 passed, zero failed/skipped. Generated NSwag document verified; static production spec remains unchanged.
+
+- Extend the existing isolated SQL Server + restricted-reader + Kestrel fixture. Register the independent services with production-equivalent lifetimes and a singleton draft registry; requests use existing demo identity only within the disposable Development fixture.
+- Exercise all ten actual endpoints: capture/read, draft validation/options, create, list, saved definition/options, preview and discard. Repeated composition occurrences share a typed parameter with a saved query; bindings come only from the server draft. A second draft checks shared cascading options and distinct occurrence results, rejects forged membership and stores no sample inputs.
+- Test wrong role/org, invalid draft bindings, discarded draft, disabled independent flag and denied field; expect generic no-store 400 and no unauthorized response or persisted definition. Existing legacy/profile behavior stays unchanged.
+- No production flags, packages, migration, SQL compiler or frontend changes. The test is an extension of the existing SQL integration fact (test count may remain unchanged). Full exact-head CI required. Next: Angular typed API and capability-gated semantic author UI, then paired browser acceptance.
