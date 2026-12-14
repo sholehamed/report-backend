@@ -15,8 +15,21 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static ServiceExeption Denied()=>new("پیش‌نمایش طرح گزارش در دسترس نیست یا نسخه آن تغییر کرده است.");
 
-    public async Task<IndependentLayoutPreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+    public Task<IndependentLayoutPreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         CancellationToken ct=default)
+        =>Execute(id,supplied,null,null,ct);
+
+    // Not exposed as an HTTP endpoint. Callers must pin the layout revision observed by the user.
+    public async Task<IndependentExportSnapshot> CaptureExport(Guid id,Guid? expectedRevision,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        var datasets=new List<IndependentExportDataset>();
+        var result=await Execute(id,supplied,datasets,expectedRevision,ct);
+        return new(result.ReportGuid,result.Preview.Name,result.RevisionGuid,datasets.AsReadOnly());
+    }
+
+    private async Task<IndependentLayoutPreview> Execute(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        List<IndependentExportDataset>? export,Guid? expectedRevision,CancellationToken ct)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -35,14 +48,17 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             {
                 if(!configuration.GetValue<bool>("Report:EnableIndependentTableLayouts")||
                     (complete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))||
+                    (export!=null&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExport"))||
                     policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
                 token.ThrowIfCancellationRequested();
             }
             await CheckScope();
             var saved=await layouts.Open(id,inputs,token);
-            var complete=saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+            if(export!=null&&saved?.RevisionGuid!=expectedRevision)throw Denied();
+            var complete=export!=null||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
             await CheckScope(complete);
-            var result=await previews.PreviewSavedLayout(id,inputs,saved,token);
+            var result=export==null?await previews.PreviewSavedLayout(id,inputs,saved,token):
+                await previews.ReadForExport(id,inputs,saved,export,token);
             // Bound the new response separately from the legacy preview. Complete rows
             // never leave the service, and excessive repeated group labels fail closed.
             if(Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result,Json))>16_000_000)throw Denied();

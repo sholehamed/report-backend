@@ -2590,6 +2590,21 @@ public class CustomQueryMetadataTests
                         Assert.Empty(rendered.Tables[0].Cells);
                         Assert.Empty(rendered.Tables[1].Groups);
                         Assert.Equal(new[]{"104","1283.36","104"},rendered.Tables[1].Cells.Select(cell=>cell.Value));
+                        config["Report:EnableIndependentLayoutExport"]="true";
+                        try
+                        {
+                            var snapshot=await layoutRuntime.CaptureExport(wideSaved.Guid,savedLayout.RevisionGuid,null);
+                            var grouped=Assert.Single(snapshot.Datasets.Where(d=>d.Table?.Footer?.Scope=="group"));
+                            Assert.Equal(104,grouped.Rows.Count);
+                            Assert.Equal(100,grouped.PreviewSampleRowCount);
+                            Assert.Equal(group.RowCount,Assert.Single(grouped.Table!.Groups).RowCount);
+                            Assert.Equal(group.Cells.Select(c=>c.Value),Assert.Single(grouped.Table.Groups).Cells.Select(c=>c.Value));
+                            var emptyExport=await layoutRuntime.CaptureExport(wideSaved.Guid,savedLayout.RevisionGuid,
+                                new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                            Assert.All(emptyExport.Datasets,d=>Assert.Empty(d.Rows));
+                            Assert.All(emptyExport.Datasets,d=>Assert.Equal(0,d.PreviewSampleRowCount));
+                        }
+                        finally{config["Report:EnableIndependentLayoutExport"]="false";}
                         var changed=await layoutRuntime.Preview(wideSaved.Guid,
                             new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))});
                         Assert.Equal(new[]{"1283.36","1283.36","104"},Assert.Single(changed.Tables[0].Groups).Cells.Select(cell=>cell.Value));
@@ -2677,6 +2692,49 @@ public class CustomQueryMetadataTests
                     Assert.Empty(visiblePreview.Tables[0].Cells);Assert.Empty(visiblePreview.Tables[0].Groups);
                     Assert.Equal(new[]{"100","1234","100"},visiblePreview.Tables[1].Cells.Select(cell=>cell.Value));
                     Assert.All(visiblePreview.Preview.Datasets,d=>{Assert.Equal(100,d.Rows.Count);Assert.True(d.HasMore);});
+                    // RPT-36E.1: complete authorized export input, never a public full-row response.
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,visibleLayout.RevisionGuid,null));
+                    config["Report:EnableIndependentLayoutExport"]="true";
+                    try
+                    {
+                        // Export also requires the existing complete-read gate.
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,visibleLayout.RevisionGuid,null));
+                        config["Report:EnableTableFooterDatasetTotals"]="true";
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,Guid.NewGuid(),null));
+                        var snapshot=await layoutRuntime.CaptureExport(wideSaved.Guid,visibleLayout.RevisionGuid,null);
+                        Assert.Equal(wideSaved.Guid,snapshot.ReportGuid);
+                        Assert.Equal(visibleLayout.RevisionGuid,snapshot.RevisionGuid);
+                        Assert.Equal(wideSaved.Schemas.Select(x=>x.DatasetGuid),snapshot.Datasets.Select(x=>x.DatasetGuid));
+                        Assert.All(snapshot.Datasets,d=>{
+                            Assert.Equal(104,d.Rows.Count);
+                            Assert.Equal(100,d.PreviewSampleRowCount);
+                            Assert.All(d.Rows,r=>Assert.Equal(d.Columns.Count,r.Count));
+                        });
+                        var visibleExport=Assert.Single(snapshot.Datasets.Where(d=>d.Table?.Footer?.Scope=="visibleRows"));
+                        Assert.Equal(new[]{"100","1234","100"},visibleExport.Table!.Cells.Select(c=>c.Value));
+                        // Header-only projection can omit a field and must export only that selected column.
+                        var exportHeaderOnlyTable=visibleDocument.Tables[0];
+                        var leaf=exportHeaderOnlyTable.Table.Columns[^1];
+                        var projected=exportHeaderOnlyTable with{Table=exportHeaderOnlyTable.Table with{
+                            Columns=new[]{leaf},
+                            Headers=exportHeaderOnlyTable.Table.Headers.Where(h=>h.ColumnGuid==leaf.ColumnGuid).ToArray()
+                        }};
+                        var projectedLayout=await layoutStore.Save(wideSaved.Guid,visibleLayout.RevisionGuid,
+                            new(1,new[]{projected,visibleDocument.Tables[1]}),null);
+                        visibleLayout=projectedLayout;
+                        var projectedExport=await layoutRuntime.CaptureExport(wideSaved.Guid,projectedLayout.RevisionGuid,null);
+                        var projectedDataset=Assert.Single(projectedExport.Datasets.Where(d=>d.DatasetGuid==exportHeaderOnlyTable.Table.DatasetGuid));
+                        Assert.Equal(leaf.Field.Ordinal,Assert.Single(projectedDataset.Columns).Ordinal);
+                        Assert.All(projectedDataset.Rows,row=>Assert.Single(row));
+                        grants[1].IsDelete=true;await db.SaveChangesAsync();
+                        try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,projectedLayout.RevisionGuid,null));}
+                        finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                    }
+                    finally
+                    {
+                        config["Report:EnableIndependentLayoutExport"]="false";
+                        config["Report:EnableTableFooterDatasetTotals"]="false";
+                    }
                     await layoutStore.Save(wideSaved.Guid,visibleLayout.RevisionGuid,new(1,Array.Empty<IndependentTableDesign>()),null);
                     Assert.Equal(1,await db.IndependentReportLayout.CountAsync(r=>r.ReportDesignGuid==wideSaved.Guid));
                     Assert.Equal(widePreview.Datasets.SelectMany(d=>d.Rows).SelectMany(row=>row),
