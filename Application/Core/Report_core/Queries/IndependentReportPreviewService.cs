@@ -21,9 +21,11 @@ public sealed record IndependentReportPreview(Guid Guid,string Name,IReadOnlyLis
 }
 
 // Proposed semantic table/footer definitions only; the server establishes the actual data scope.
-public sealed record IndependentFooterRequest(ReportTableLayout Table,ReportTableFooter Footer);
+public sealed record IndependentFooterRequest(ReportTableLayout Table,ReportTableFooter Footer,TableGrouping? Grouping=null);
 public sealed record IndependentFooterTotal(Guid TableGuid,Guid DatasetGuid,IReadOnlyList<TableFooterValue> Cells);
 public sealed record IndependentFooterTotals(Guid Guid,IReadOnlyList<IndependentFooterTotal> Tables);
+public sealed record IndependentGroupedFooterTotal(Guid TableGuid,Guid DatasetGuid,Guid GroupingGuid,IReadOnlyList<TableGroupSubtotal> Groups);
+public sealed record IndependentGroupedFooterTotals(Guid Guid,IReadOnlyList<IndependentGroupedFooterTotal> Tables);
 
 // Internal author-only preview. Input is a saved report ID and logical parameter values, never SQL or a route map.
 public sealed class IndependentReportPreviewService(IndependentReportDesignStore store,
@@ -129,6 +131,21 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
     public async Task<IndependentFooterTotals> EvaluateDatasetFooters(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         IReadOnlyList<IndependentFooterRequest> requested,CancellationToken ct=default)
     {
+        var result=await EvaluateFooters(id,supplied,requested,false,ct);
+        return new(result.Guid,result.Tables);
+    }
+
+    public async Task<IndependentGroupedFooterTotals> EvaluateGroupFooters(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        IReadOnlyList<IndependentFooterRequest> requested,CancellationToken ct=default)
+    {
+        var result=await EvaluateFooters(id,supplied,requested,true,ct);
+        return new(result.Guid,result.GroupedTables);
+    }
+
+    private async Task<(Guid Guid,IReadOnlyList<IndependentFooterTotal> Tables,IReadOnlyList<IndependentGroupedFooterTotal> GroupedTables)>
+        EvaluateFooters(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        IReadOnlyList<IndependentFooterRequest> requested,bool grouped,CancellationToken ct)
+    {
         void RequireTotals()
         {
             if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
@@ -151,7 +168,9 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(inputJson,Json);
             var requests=JsonSerializer.Deserialize<IndependentFooterRequest[]>(requestJson,Json)??throw Denied();
             if(requests.Length is <1 or >IndependentDatasetContract.MaxDatasets||
-                requests.Any(r=>r==null||r.Table==null||r.Footer==null||r.Footer.Scope!="dataset"||r.Footer.GroupGuid.HasValue)||
+                requests.Any(r=>r==null||r.Table==null||r.Footer==null||
+                    (grouped?(r.Grouping==null||r.Footer.Scope!="group"||r.Footer.GroupGuid!=r.Grouping.GroupingGuid):
+                        (r.Grouping!=null||r.Footer.Scope!="dataset"||r.Footer.GroupGuid.HasValue)))||
                 requests.Select(r=>r.Table.TableGuid).Distinct().Count()!=requests.Length||
                 requests.Select(r=>r.Table.DatasetGuid).Distinct().Count()!=requests.Length)throw Denied();
 
@@ -173,7 +192,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 configuration.GetValue<bool>("Report:EnableIndependentDatasetLookups"));
             IReadOnlyDictionary<string,string?> Values(Guid target)
                 =>bound.SqlValues.TryGetValue(target,out var values)?values:new Dictionary<string,string?>();
-            var plans=new List<(IndependentDatasetReference Dataset,IndependentDatasetSchema Schema,ReportTableLayout Table,ReportTableFooter Footer)>();
+            var plans=new List<(IndependentDatasetReference Dataset,IndependentDatasetSchema Schema,ReportTableLayout Table,ReportTableFooter Footer,TableGrouping? Grouping)>();
             foreach(var request in requests)
             {
                 token.ThrowIfCancellationRequested();
@@ -182,14 +201,17 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 var table=ReportTableLayoutContract.Compile(request.Table,schema).Layout;
                 // Validate and freeze the footer using an empty complete snapshot. No result from
                 // this structural validation is returned or used as an actual total.
+                var grouping=grouped?ReportTableGroupingContract.Freeze(table,schema,request.Grouping!):null;
                 var footer=ReportTableFooterContract.Evaluate(table,schema,request.Footer,
-                    new TableFooterSnapshot(dataset.DatasetGuid,"dataset",null,true,Array.Empty<IReadOnlyList<string?>>())).Footer;
-                plans.Add((dataset,schema,table,footer));
+                    new TableFooterSnapshot(dataset.DatasetGuid,grouped?"group":"dataset",grouping?.GroupingGuid,true,Array.Empty<IReadOnlyList<string?>>())).Footer;
+                plans.Add((dataset,schema,table,footer,grouping));
             }
 
             var results=new List<IndependentFooterTotal>(plans.Count);
+            var groupedResults=new List<IndependentGroupedFooterTotal>(plans.Count);
             var totalRows=0;
-            foreach(var (dataset,schema,table,footer) in plans)
+            var totalGroupCells=0;
+            foreach(var (dataset,schema,table,footer,grouping) in plans)
             {
                 await CheckScope();
                 var local=source.TargetCatalog.Routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
@@ -232,10 +254,20 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 totalRows+=rows.Count;
                 if(totalRows>20_000)throw Denied();
                 await CheckScope();
-                var evaluated=ReportTableFooterContract.Evaluate(table,schema,footer,
-                    new TableFooterSnapshot(dataset.DatasetGuid,"dataset",null,true,rows));
+                var snapshot=new TableFooterSnapshot(dataset.DatasetGuid,"dataset",null,true,rows);
+                if(grouping==null)
+                {
+                    var evaluated=ReportTableFooterContract.Evaluate(table,schema,footer,snapshot);
+                    results.Add(new(table.TableGuid,dataset.DatasetGuid,evaluated.Cells));
+                }
+                else
+                {
+                    var subtotals=ReportTableGroupingContract.Evaluate(table,schema,grouping,footer,snapshot,token);
+                    totalGroupCells+=subtotals.Sum(g=>g.Cells.Count);
+                    if(totalGroupCells>16_384)throw Denied();
+                    groupedResults.Add(new(table.TableGuid,dataset.DatasetGuid,grouping.GroupingGuid,subtotals));
+                }
                 token.ThrowIfCancellationRequested();
-                results.Add(new(table.TableGuid,dataset.DatasetGuid,evaluated.Cells));
             }
 
             // Revalidate the whole immutable report and logical inputs, even unrequested sources.
@@ -248,7 +280,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var refreshed=await resolver.Reopen(saved.Identity,token);
             if(!refreshed.TargetCatalog.Targets.SequenceEqual(source.TargetCatalog.Targets))throw Denied();
             await CheckScope();
-            return new(saved.Guid,results.AsReadOnly());
+            return (saved.Guid,results.AsReadOnly(),groupedResults.AsReadOnly());
         }
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
