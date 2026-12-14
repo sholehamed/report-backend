@@ -252,6 +252,60 @@ public class CustomQueryMetadataTests
             var capped=await service.Preview(all.QueryGuid,all.RevisionGuid,new Dictionary<string,string?>());
             Assert.Equal(100,capped.Rows.Count);Assert.True(capped.HasMore);Assert.Equal(100,capped.PreviewLimit);
             Assert.All(capped.Rows,row=>Assert.InRange(int.Parse(row[0]!),1,105));
+            // RPT-36B.2: an authorized complete read is not the 100-row preview.
+            var totalsValues=new Dictionary<string,string?>();
+            var totalsDesign=await designs.Create("طرح محاسبات کامل",all.QueryGuid,all.RevisionGuid,new[]{2,1},totalsValues);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues));
+            config["Report:EnableTableFooterDatasetTotals"]="true";
+            try
+            {
+                var completeRows=await designs.ReadComplete(totalsDesign.Guid,totalsValues);
+                Assert.Equal(totalsDesign.Guid,completeRows.Design.Guid);
+                Assert.Equal(new[]{2,1},completeRows.Design.SelectedOrdinals);
+                Assert.Equal(105,completeRows.Rows.Count);
+                Assert.All(completeRows.Rows,row=>Assert.InRange(int.Parse(row[1]!),1,105));
+                Assert.Equal(105,completeRows.Rows.Select(row=>row[1]).Distinct().Count());
+                Assert.Null(Assert.Single(completeRows.Rows.Where(row=>row[1]=="2"))[0]);
+                var footerSchema=new IndependentDatasetSchema(Guid.NewGuid(),completeRows.Design.SelectedOrdinals
+                    .Select((n,i)=>completeRows.Design.Columns[n-1] with{Ordinal=i+1}).ToArray());
+                var footerCols=footerSchema.Columns.Select(col=>new TableLayoutColumn(Guid.NewGuid(),
+                    TableLayoutField.From(col),120,"end")).ToArray();
+                var footerTable=new ReportTableLayout(1,Guid.NewGuid(),footerSchema.DatasetGuid,footerCols,
+                    footerCols.Select(col=>new TableHeaderNode(Guid.NewGuid(),"عنوان",col.ColumnGuid,Array.Empty<TableHeaderNode>())).ToArray(),true);
+                var footer=new ReportTableFooter(1,footerTable.TableGuid,footerTable.DatasetGuid,"dataset",null,new[]{
+                    new TableFooterRow(new[]{
+                        new TableFooterCell(Guid.NewGuid(),footerCols[0].ColumnGuid,1,"aggregate",Operation:"sum",ValueColumnGuid:footerCols[0].ColumnGuid),
+                        new TableFooterCell(Guid.NewGuid(),footerCols[1].ColumnGuid,1,"aggregate",Operation:"countRows")
+                    })
+                });
+                var evaluated=ReportTableFooterContract.Evaluate(footerTable,footerSchema,footer,
+                    new TableFooterSnapshot(footerSchema.DatasetGuid,"dataset",null,true,completeRows.Rows));
+                Assert.Equal(new[]{"1283.36","105"},evaluated.Cells.Select(cell=>cell.Value));
+                grants[1].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues));}
+                finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                using(var canceled=new CancellationTokenSource())
+                {
+                    canceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues,canceled.Token));
+                }
+                // Add a bounded synthetic overflow population, then restore the original fixture.
+                try
+                {
+                    await source.ExecuteAsync("""
+                        WITH digits(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
+                        INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted)
+                        SELECT 20000+a.n*1000+b.n*100+c.n*10+d.n,12.34,99,@org,0
+                        FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d;
+                        """,new{org});
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues));
+                    var stillCapped=await designs.Preview(totalsDesign.Guid,totalsValues);
+                    Assert.Equal(100,stillCapped.Rows.Count);Assert.True(stillCapped.HasMore);
+                }
+                finally{await source.ExecuteAsync("DELETE FROM dbo.LabRows WHERE Id>=20000 AND Id<30000");}
+            }
+            finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
+            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues));
             var nullable=await store.Create(new(1,catalog.GUID,"مقدار خالی","SELECT Score FROM dbo.LabRows WHERE Id = @id",
                 new[]{new CustomQueryParameter("@id","شناسه","integer",true,"user")}));
             var nullResult=await service.Preview(nullable.QueryGuid,nullable.RevisionGuid,new Dictionary<string,string?>{{"@id","2"}});
