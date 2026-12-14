@@ -27,8 +27,10 @@ public class IndependentReportApiDescriptionTests
     public async Task AllIndependentRoutesDescribeRequiredJsonBodyAndTypedResponses()
     {
         var builder=Builder();
+        builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var app=builder.Build();
-        new Report().Map(app);
+        new global::Web.Endpoints.Report().Map(app);
+        await app.StartAsync();
         var expected=new (string Suffix,Type Request,Type Response)[]
         {
             ("Draft/Capture",typeof(IndependentDraftCaptureCommand),typeof(IndependentReportDraftDto)),
@@ -67,7 +69,7 @@ public class IndependentReportApiDescriptionTests
         var builder=Builder();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         await using var app=builder.Build();
-        new Report().Map(app);
+        new global::Web.Endpoints.Report().Map(app);
         await app.StartAsync();
         using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(30)};
         const string url="/Report/Report/Designer/IndependentReports/List";
