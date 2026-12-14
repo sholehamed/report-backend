@@ -79,6 +79,7 @@ public static class DependencyInjection
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IIndependentPrintFontRegistry,Infrastructure.Services.BundledPrintFontRegistry>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IPrintFontSanitizer,Infrastructure.Services.OtsPrintFontSanitizer>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.ICustomPrintFontStorage,Infrastructure.Services.PrivateCustomPrintFontStorage>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomPrintFontService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentReportPreviewService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentReportOptionsService>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IndependentReportDraftRegistry>();
