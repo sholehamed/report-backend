@@ -1,0 +1,45 @@
+using Application.Common.Exceptions;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record IndependentTableDesign(ReportTableLayout Table,ReportTableFooter? Footer=null,TableGrouping? Grouping=null);
+public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList<IndependentTableDesign> Tables);
+
+public static class IndependentReportLayoutContract
+{
+    public const int Version=1;
+    private static ServiceExeption Denied()=>new("ساختار طراحی جدول گزارش معتبر نیست.");
+
+    // The caller must pass the freshly verified saved report, never a client-provided schema.
+    public static IndependentLayoutDocument Freeze(IndependentReportDesignDto report,IndependentLayoutDocument document)
+    {
+        if(report==null||document==null||document.ContractVersion!=Version||document.Tables==null||
+            document.Tables.Count>IndependentDatasetContract.MaxDatasets)throw Denied();
+        var tableIds=new HashSet<Guid>();
+        var datasets=new HashSet<Guid>();
+        var result=new List<IndependentTableDesign>(document.Tables.Count);
+        foreach(var item in document.Tables)
+        {
+            if(item==null||item.Table==null||!tableIds.Add(item.Table.TableGuid)||!datasets.Add(item.Table.DatasetGuid)||
+                !report.Identity.Manifest.Datasets.Any(d=>d.DatasetGuid==item.Table.DatasetGuid))throw Denied();
+            var schema=report.Schemas.SingleOrDefault(s=>s.DatasetGuid==item.Table.DatasetGuid)??throw Denied();
+            var table=ReportTableLayoutContract.Compile(item.Table,schema).Layout;
+            var footer=item.Footer;
+            TableGrouping? grouping=null;
+            if(footer!=null)
+            {
+                if(footer.Scope=="group")
+                {
+                    if(item.Grouping==null||footer.GroupGuid!=item.Grouping.GroupingGuid)throw Denied();
+                    grouping=ReportTableGroupingContract.Freeze(table,schema,item.Grouping);
+                }
+                else if(item.Grouping!=null)throw Denied();
+                footer=ReportTableFooterContract.Evaluate(table,schema,footer,
+                    new TableFooterSnapshot(table.DatasetGuid,footer.Scope,grouping?.GroupingGuid,true,Array.Empty<IReadOnlyList<string?>>())).Footer;
+            }
+            else if(item.Grouping!=null)throw Denied();
+            result.Add(new(table,footer,grouping));
+        }
+        return new(Version,result.AsReadOnly());
+    }
+}
