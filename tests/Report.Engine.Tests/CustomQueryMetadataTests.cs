@@ -45,6 +45,8 @@ public class CustomQueryMetadataTests
         var live=!string.IsNullOrWhiteSpace(readyFile)||!string.IsNullOrWhiteSpace(doneFile);
         var extended=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXTENDED")=="true";
         Assert.True(!extended||live,"Extended browser fixtures require the isolated ready/done handshake.");
+        var layoutBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_LAYOUTS")=="true";
+        Assert.True(!layoutBrowser||(extended&&live),"Layout browser fixtures require the isolated extended ready/done handshake.");
         async Task HoldBrowser(object payload)
         {
             var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -3336,6 +3338,60 @@ public class CustomQueryMetadataTests
                         Assert.All((await IndependentPost<IndependentReportPreview>("Preview",
                             new IndependentReportPreviewQuery(browserMixed.Guid))).Datasets,
                             d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                        // Opt-in layout journey uses a separate report; do not mutate the existing
+                        // independent browser seeds or expose fixture access outside the handshake.
+                        object? layoutFixture=null;
+                        if(layoutBrowser)
+                        {
+                            Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
+                            config["Report:EnableIndependentTableLayouts"]="true";
+                            config["Report:EnableTableFooterDatasetTotals"]="true";
+                            Assert.True((await IndependentAccess()).CanUseIndependentTableLayouts);
+                            var browserLayout=await independentStore.Create("گزارش پذیرش طراحی جدول",
+                                wideSaved.Identity,wideSaved.Parameters,null);
+                            Assert.NotEqual(wideSaved.Guid,browserLayout.Guid);
+                            var layoutDefinition=await IndependentPost<IndependentReportSavedDefinition>("Definition",
+                                new IndependentReportDefinitionQuery(browserLayout.Guid));
+                            Assert.Equal(new[]{wideQuery.DatasetGuid,wideJoin.DatasetGuid},layoutDefinition.Manifest.Datasets.Select(d=>d.DatasetGuid));
+                            var layoutOpenRequest=new IndependentLayoutOpenQuery(browserLayout.Guid);
+                            var layoutPreviewRequest=new IndependentLayoutPreviewQuery(browserLayout.Guid);
+                            var layoutState=await IndependentPost<IndependentLayoutState>("Layout/Open",layoutOpenRequest);
+                            Assert.Null(layoutState.RevisionGuid);Assert.Null(layoutState.Document);
+                            var layoutSample=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",layoutPreviewRequest);
+                            Assert.Null(layoutSample.RevisionGuid);Assert.Empty(layoutSample.Tables);
+                            Assert.All(layoutSample.Preview.Datasets,d=>{Assert.True(d.HasMore);Assert.Equal(100,d.Rows.Count);});
+                            Assert.All(layoutSample.Preview.Datasets[0].Rows,row=>Assert.Equal(new[]{"1","12.34"},row));
+                            Assert.All(layoutSample.Preview.Datasets[1].Rows,row=>Assert.Equal(new string?[]{"12.34",null},row));
+                            // Establish the exact complete totals independently of the capped sample.
+                            var layoutTotals=await independentPreview.EvaluateDatasetFooters(browserLayout.Guid,null,wideFooters);
+                            Assert.Equal(new string?[]{"1283.36",null,"104"},layoutTotals.Tables[0].Cells.Select(cell=>cell.Value));
+                            Assert.Equal(new[]{"104","1283.36","104"},layoutTotals.Tables[1].Cells.Select(cell=>cell.Value));
+                            var layoutAlternate=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",
+                                layoutPreviewRequest with{Inputs=new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))}});
+                            Assert.All(layoutAlternate.Preview.Datasets[1].Rows,row=>Assert.Equal(new[]{"12.34","12.34"},row));
+                            var layoutEmpty=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",
+                                layoutPreviewRequest with{Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
+                            Assert.All(layoutEmpty.Preview.Datasets,d=>{Assert.Empty(d.Rows);Assert.False(d.HasMore);});
+                            config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                            http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                            try
+                            {
+                                await IndependentDenied("Layout/Open",layoutOpenRequest);
+                                await IndependentDenied("Layout/Preview",layoutPreviewRequest);
+                            }
+                            finally
+                            {
+                                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
+                                config["Report:CustomQueryAuthorRoles:1"]=null;
+                            }
+                            layoutFixture=new{
+                                reportGuid=browserLayout.Guid,reportName=browserLayout.Name,
+                                queryDatasetGuid=wideQuery.DatasetGuid,compositionDatasetGuid=wideJoin.DatasetGuid,
+                                sharedParameterId=sharedDecimal.Id,rightParameterId=rightDecimal.Id,
+                                sampleLimit=100,completeRowCount=104,decimalValue="12.34",completeSum="1283.36",visibleSum="1234",
+                                alternateRight="0.1",emptyShared="13"
+                            };
+                        }
                         // Publish only semantic identities and known disposable test values.
                         await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                             designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
@@ -3349,10 +3405,15 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            }});
+                            },layout=layoutFixture});
                     }
                     finally
                     {
+                        if(layoutBrowser)
+                        {
+                            config["Report:EnableIndependentTableLayouts"]="false";
+                            config["Report:EnableTableFooterDatasetTotals"]="false";
+                        }
                         config["Report:EnableIndependentDatasetLookups"]="false";
                         config["Report:EnableIndependentDatasetDesigns"]="false";
                     }
