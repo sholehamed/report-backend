@@ -2713,17 +2713,17 @@ public class CustomQueryMetadataTests
                         var visibleExport=Assert.Single(snapshot.Datasets.Where(d=>d.Table?.Footer?.Scope=="visibleRows"));
                         Assert.Equal(new[]{"100","1234","100"},visibleExport.Table!.Cells.Select(c=>c.Value));
                         // Header-only projection can omit a field and must export only that selected column.
-                        var first=visibleDocument.Tables[0];
-                        var leaf=first.Table.Columns[^1];
-                        var projected=first with{Table=first.Table with{
+                        var exportHeaderOnlyTable=visibleDocument.Tables[0];
+                        var leaf=exportHeaderOnlyTable.Table.Columns[^1];
+                        var projected=exportHeaderOnlyTable with{Table=exportHeaderOnlyTable.Table with{
                             Columns=new[]{leaf},
-                            Headers=first.Table.Headers.Where(h=>h.ColumnGuid==leaf.ColumnGuid).ToArray()
+                            Headers=exportHeaderOnlyTable.Table.Headers.Where(h=>h.ColumnGuid==leaf.ColumnGuid).ToArray()
                         }};
                         var projectedLayout=await layoutStore.Save(wideSaved.Guid,visibleLayout.RevisionGuid,
                             new(1,new[]{projected,visibleDocument.Tables[1]}),null);
                         visibleLayout=projectedLayout;
                         var projectedExport=await layoutRuntime.CaptureExport(wideSaved.Guid,projectedLayout.RevisionGuid,null);
-                        var projectedDataset=Assert.Single(projectedExport.Datasets.Where(d=>d.DatasetGuid==first.Table.DatasetGuid));
+                        var projectedDataset=Assert.Single(projectedExport.Datasets.Where(d=>d.DatasetGuid==exportHeaderOnlyTable.Table.DatasetGuid));
                         Assert.Equal(leaf.Field.Ordinal,Assert.Single(projectedDataset.Columns).Ordinal);
                         Assert.All(projectedDataset.Rows,row=>Assert.Single(row));
                         grants[1].IsDelete=true;await db.SaveChangesAsync();
