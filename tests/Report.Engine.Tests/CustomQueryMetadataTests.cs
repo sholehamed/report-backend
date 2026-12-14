@@ -104,11 +104,13 @@ public class CustomQueryMetadataTests
             loginCreated=true;
             await using var source=new SqlConnection(admin.ConnectionString);
             await source.OpenAsync();
-            await source.ExecuteAsync("DROP TABLE dbo.ReportParameterProfile; DROP TABLE dbo.QueryReportDesign;");
+            await source.ExecuteAsync("DROP TABLE dbo.IndependentReportDataset; DROP TABLE dbo.IndependentReportDesign; DROP TABLE dbo.ReportParameterProfile; DROP TABLE dbo.QueryReportDesign;");
             var upgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
             await source.ExecuteAsync(upgrade);await source.ExecuteAsync(upgrade);
             var parameterUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-33B1-parameter-profile.sql"));
             await source.ExecuteAsync(parameterUpgrade);await source.ExecuteAsync(parameterUpgrade);
+            var independentUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-35C3-independent-report.sql"));
+            await source.ExecuteAsync(independentUpgrade);await source.ExecuteAsync(independentUpgrade);
             await source.ExecuteAsync("""
                 CREATE TABLE dbo.LabRows(Id int NOT NULL, Score decimal(12,2) NULL,
                   ComputedScore AS (Score+1), Secret int NULL, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
@@ -2133,6 +2135,52 @@ public class CustomQueryMetadataTests
                 }
                 Assert.Equal(preflight.Schemas.SelectMany(s=>s.Columns).ToArray(),(await independentPreflight.Verify(
                     independentResolved.Identity,independentDocument,null)).Schemas.SelectMany(s=>s.Columns).ToArray());
+                // RPT-35C.3a: exercise EF storage against the replayed additive SQL upgrade.
+                var independentRow=new IndependentReportDesign{Name="گزارش مستقل",OwnerRoleGuid=role,OrganizationGuid=org,
+                    CatalogGuid=catalog.GUID,Created=DateTime.UtcNow,IdentityJson=JsonSerializer.Serialize(preflight.Identity),
+                    ParameterJson=JsonSerializer.Serialize(independentDocument),SchemaJson=JsonSerializer.Serialize(preflight.Schemas)};
+                db.IndependentReportDesign.Add(independentRow);
+                var independentRows=preflight.Identity.Manifest.Datasets.Select((d,i)=>new IndependentReportDataset{
+                    ReportDesignGuid=independentRow.GUID,DatasetGuid=d.DatasetGuid,Position=i,Created=DateTime.UtcNow,
+                    QueryDesignGuid=d.SourceKind=="query"?d.DesignGuid:null,
+                    ComposedDesignGuid=d.SourceKind=="composition"?d.DesignGuid:null}).ToArray();
+                db.IndependentReportDataset.AddRange(independentRows);
+                await db.SaveChangesAsync();
+                await using(var freshIndependent=new ApplicationDbContext(options,new AuthService(accessor)))
+                {
+                    var stored=await freshIndependent.IndependentReportDesign.AsNoTracking().SingleAsync(r=>r.GUID==independentRow.GUID);
+                    Assert.Equal(independentRow.IdentityJson,stored.IdentityJson);
+                    Assert.Equal(independentRow.ParameterJson,stored.ParameterJson);
+                    Assert.Equal(independentRow.SchemaJson,stored.SchemaJson);
+                    var refs=await freshIndependent.IndependentReportDataset.AsNoTracking().Where(r=>r.ReportDesignGuid==stored.GUID)
+                        .OrderBy(r=>r.Position).ToArrayAsync();
+                    Assert.Equal(independentRows.Select(r=>r.DatasetGuid),refs.Select(r=>r.DatasetGuid));
+                    Assert.Equal(fkDesign.Guid,refs[0].QueryDesignGuid);
+                    Assert.All(refs.Skip(1),r=>Assert.Equal(fkComposition.Guid,r.ComposedDesignGuid));
+                }
+                const string insertIndependentRef="""
+                    INSERT INTO dbo.IndependentReportDataset(GUID,Created,ReportDesignGuid,DatasetGuid,Position,QueryDesignGuid,ComposedDesignGuid)
+                    VALUES(NEWID(),SYSUTCDATETIME(),@parent,@dataset,@position,@query,@composed);
+                    """;
+                async Task RejectIndependentRef(Guid parent,Guid dataset,int position,Guid? query,Guid? composed)
+                {
+                    await Assert.ThrowsAsync<SqlException>(async()=>{await source.ExecuteAsync(insertIndependentRef,
+                        new{parent,dataset,position,query,composed});});
+                }
+                await RejectIndependentRef(independentRow.GUID,independentRows[0].DatasetGuid,3,fkDesign.Guid,null);
+                await RejectIndependentRef(independentRow.GUID,Guid.NewGuid(),0,fkDesign.Guid,null);
+                await RejectIndependentRef(independentRow.GUID,Guid.NewGuid(),8,fkDesign.Guid,null);
+                await RejectIndependentRef(independentRow.GUID,Guid.NewGuid(),3,null,null);
+                await RejectIndependentRef(independentRow.GUID,Guid.NewGuid(),3,fkDesign.Guid,fkComposition.Guid);
+                await RejectIndependentRef(independentRow.GUID,Guid.NewGuid(),3,Guid.NewGuid(),null);
+                await RejectIndependentRef(Guid.NewGuid(),Guid.NewGuid(),3,fkDesign.Guid,null);
+                await Assert.ThrowsAsync<SqlException>(async()=>{await source.ExecuteAsync(
+                    "DELETE FROM dbo.IndependentReportDesign WHERE GUID=@id",new{id=independentRow.GUID});});
+                await Assert.ThrowsAsync<SqlException>(async()=>{await source.ExecuteAsync(
+                    "DELETE FROM dbo.QueryReportDesign WHERE GUID=@id",new{id=fkDesign.Guid});});
+                await Assert.ThrowsAsync<SqlException>(async()=>{await source.ExecuteAsync(
+                    "DELETE FROM dbo.ComposedReportDesign WHERE GUID=@id",new{id=fkComposition.Guid});});
+                Assert.Equal(3,await db.IndependentReportDataset.CountAsync(r=>r.ReportDesignGuid==independentRow.GUID));
                 config["Report:EnableIndependentDatasetDesigns"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentResolver.Reopen(independentResolved.Identity));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreflight.Verify(independentResolved.Identity,independentDocument,null));
