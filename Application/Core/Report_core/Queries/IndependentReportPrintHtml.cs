@@ -1,0 +1,160 @@
+using System.Globalization;
+using System.Net;
+using Application.Common.Exceptions;
+
+namespace Application.Core.Report_core.Queries;
+
+// Server-owned HTML; no script, remote resource, SQL or client-supplied markup.
+// A future isolated Chromium worker prints this document. TextWriter permits
+// writing to a private spool without retaining an additional HTML string.
+public static class IndependentReportPrintHtml
+{
+    private const int PageWidthPixels=1040;
+    private static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
+    private static ServiceExeption Denied()=>new("ساخت سند چاپی گزارش امکان‌پذیر نیست.");
+
+    public static void Write(IndependentPdfDocument document,TextWriter output,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(document==null||output==null||document.Datasets==null||document.Datasets.Count==0)throw Denied();
+        void W(string value)=>output.Write(value);
+        void T(string? value)=>W(WebUtility.HtmlEncode(value??""));
+        void Number(int value)=>W(value.ToString(Inv));
+        W("""
+<!DOCTYPE html>
+<html lang="fa" dir="rtl"><head><meta charset="utf-8"/>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"/>
+<title>
+""");
+        T(document.Title);
+        W("""
+</title><style>
+@page {size:A4 landscape;margin:10mm}
+* {box-sizing:border-box}
+html {direction:rtl;font-family:Vazirmatn,Vazir,Arial,sans-serif;font-size:10pt;color:#172b32}
+body {margin:0}
+section.band + section.band {break-before:page}
+h1 {font-size:15pt;margin:0 0 3mm;overflow-wrap:anywhere}
+h2 {font-size:12pt;margin:0 0 2mm;overflow-wrap:anywhere}
+h3 {font-size:11pt;margin:4mm 0 2mm;break-after:avoid;overflow-wrap:anywhere}
+p {margin:1mm 0 2mm;overflow-wrap:anywhere}
+table {border-collapse:collapse;table-layout:fixed;width:100%;direction:rtl}
+thead {display:table-header-group}
+thead.once {display:table-row-group}
+tr {break-inside:avoid}
+th,td {border:1px solid #aeb9c1;padding:1.5mm;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;word-break:normal}
+th {background:#e1eaf1;text-align:center;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+td.start {text-align:start} td.center {text-align:center} td.end {text-align:end}
+td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+.meta {color:#465560;font-size:9pt}
+</style></head><body>
+""");
+        foreach(var d in document.Datasets)
+        {
+            ct.ThrowIfCancellationRequested();
+            var width=d.Columns.Count;
+            if(width==0||d.HeaderRows<1||d.Columns.Any(c=>c.Width<1||
+                c.Alignment is not ("start" or "center" or "end")))throw Denied();
+            foreach(var row in d.Rows)if(row.Count!=width)throw Denied();
+            // Greedy contiguous horizontal bands: no projected column is discarded.
+            // A single extra-wide column is allowed and fitted to the printable page.
+            var bands=new List<(int Start,int End)>();
+            for(var start=0;start<width;)
+            {
+                var end=start;var used=0;
+                while(end<width)
+                {
+                    var next=Math.Min(PageWidthPixels,d.Columns[end].Width);
+                    if(end>start&&used+next>PageWidthPixels)break;
+                    used+=next;end++;
+                }
+                bands.Add((start,end));start=end;
+            }
+            for(var b=0;b<bands.Count;b++)
+            {
+                ct.ThrowIfCancellationRequested();
+                var (start,end)=bands[b];
+                void ColGroup()
+                {
+                    W("<colgroup>");
+                    var total=Enumerable.Range(start,end-start).Sum(i=>(long)Math.Min(PageWidthPixels,d.Columns[i].Width));
+                    for(var c=start;c<end;c++)
+                    {
+                        W("<col style=\"width:");
+                        W((100d*Math.Min(PageWidthPixels,d.Columns[c].Width)/total).ToString("0.######",Inv));
+                        W("%\"/>");
+                    }
+                    W("</colgroup>");
+                }
+                void Grid(IReadOnlyList<IndependentPdfCell> cells,int rows,bool heading)
+                {
+                    for(var r=0;r<rows;r++)
+                    {
+                        ct.ThrowIfCancellationRequested();W("<tr>");
+                        foreach(var cell in cells.Where(c=>c.Row==r).OrderBy(c=>c.Column))
+                        {
+                            var left=Math.Max(start,cell.Column);var right=Math.Min(end,cell.Column+cell.ColSpan);
+                            if(left>=right)continue;
+                            var tag=heading?"th":"td";
+                            W("<"+tag+" rowspan=\"");Number(cell.RowSpan);W("\" colspan=\"");Number(right-left);W("\"");
+                            if(!heading)W(" class=\"summary\"");
+                            W("><bdi dir=\"auto\">");T(cell.Text);W("</bdi>");
+                            // A split merged cell repeats its value with an explicit continuation marker.
+                            if(cell.Column<start||cell.Column+cell.ColSpan>end)
+                                W("<span class=\"meta\"> (ادامه سلول ادغام‌شده)</span>");
+                            W("</"+tag+">");
+                        }
+                        W("</tr>");
+                    }
+                }
+                W("<section class=\"band\"><h1>");T(document.Title);W("</h1><h2>");T(d.Label);
+                W("</h2><p class=\"meta\">تعداد ردیف خروجی: ");Number(d.Rows.Count);
+                W(" | بخش ستون‌ها: ");Number(b+1);W(" از ");Number(bands.Count);
+                W(" | ستون ");Number(start+1);W(" تا ");Number(end);W("</p><table class=\"data\">");
+                ColGroup();
+                W(d.RepeatHeader?"<thead>":"<thead class=\"once\">");
+                Grid(d.Headers,d.HeaderRows,true);W("</thead><tbody>");
+                foreach(var row in d.Rows)
+                {
+                    ct.ThrowIfCancellationRequested();W("<tr>");
+                    for(var c=start;c<end;c++)
+                    {
+                        W("<td class=\"");W(d.Columns[c].Alignment);W("\"><bdi dir=\"auto\">");T(row[c]);W("</bdi></td>");
+                    }
+                    W("</tr>");
+                }
+                if(d.Rows.Count==0)
+                {
+                    W("<tr><td colspan=\"");Number(end-start);W("\">هیچ رکوردی مطابق فیلترها یافت نشد.</td></tr>");
+                }
+                W("</tbody></table>");
+                if(d.Footer is { } footer)
+                {
+                    W("<h3>");
+                    T(footer.Scope switch{
+                        "dataset"=>"کل داده مجاز",
+                        "visibleRows"=>"فقط نمونه پیش‌نمایش (نه کل خروجی)",
+                        "group"=>"گروه‌های کل داده مجاز",
+                        _=>throw Denied()
+                    });
+                    W("</h3>");
+                    if(footer.Summaries.Count==0)W("<p>گروهی برای این مجموعه داده وجود ندارد.</p>");
+                    foreach(var summary in footer.Summaries)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        W("<p class=\"meta\">تعداد ردیف مبنا: ");Number(summary.RowCount);W("</p>");
+                        foreach(var key in summary.Keys)
+                        {
+                            W("<p><bdi dir=\"auto\">");T(key.Label);W("</bdi>: <bdi dir=\"auto\">");
+                            T(key.Value==null?"NULL":key.Value==""?"(متن خالی)":key.Value);W("</bdi></p>");
+                        }
+                        W("<table class=\"totals\">");ColGroup();W("<tbody>");
+                        Grid(summary.Cells,footer.Rows,false);W("</tbody></table>");
+                    }
+                }
+                W("</section>");
+            }
+        }
+        W("</body></html>");ct.ThrowIfCancellationRequested();
+    }
+}
