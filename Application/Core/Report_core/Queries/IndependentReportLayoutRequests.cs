@@ -1,0 +1,26 @@
+using System.Text.Json.Serialization;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record IndependentLayoutOpenQuery(Guid ReportGuid,
+    IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
+public sealed record IndependentLayoutSaveCommand(Guid ReportGuid,
+    [property:JsonRequired] Guid? ExpectedRevisionGuid,
+    IndependentLayoutDocument Document,IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
+public sealed record IndependentLayoutState(Guid ReportGuid,Guid? RevisionGuid,IndependentLayoutDocument? Document);
+
+public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore store):
+    IRequestHandler<IndependentLayoutOpenQuery,IndependentLayoutState>,
+    IRequestHandler<IndependentLayoutSaveCommand,IndependentLayoutState>
+{
+    public async Task<IndependentLayoutState> Handle(IndependentLayoutOpenQuery r,CancellationToken ct)
+    {
+        var saved=await store.Open(r.ReportGuid,r.Inputs,ct);
+        return new(r.ReportGuid,saved?.RevisionGuid,saved?.Document);
+    }
+    public async Task<IndependentLayoutState> Handle(IndependentLayoutSaveCommand r,CancellationToken ct)
+    {
+        var saved=await store.Save(r.ReportGuid,r.ExpectedRevisionGuid,r.Document,r.Inputs,ct);
+        return new(saved.ReportGuid,saved.RevisionGuid,saved.Document);
+    }
+}
