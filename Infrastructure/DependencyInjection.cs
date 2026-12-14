@@ -71,6 +71,7 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Report_core.Queries.QueryReportDesignService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportParameterProfileService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentDatasetSourceResolver>();
+        builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentDatasetPreflight>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IReportParameterTableLookupVerifier,CustomQueryMetadataVerifier>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ReportParameterTableLookup>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IReportParameterQueryLookupVerifier,CustomQueryMetadataVerifier>();
