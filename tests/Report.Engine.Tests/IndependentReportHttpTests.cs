@@ -1,0 +1,97 @@
+using System.Text;
+using System.Text.Json;
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
+using Microsoft.AspNetCore.Http;
+using Web.Endpoints;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public class IndependentReportHttpTests
+{
+    private static DefaultHttpContext Context(string body,string contentType="application/json",bool knownLength=true)
+    {
+        var ctx=new DefaultHttpContext();
+        var bytes=Encoding.UTF8.GetBytes(body);
+        ctx.Request.Body=new MemoryStream(bytes);
+        ctx.Request.ContentType=contentType;
+        if(knownLength)ctx.Request.ContentLength=bytes.Length;
+        return ctx;
+    }
+
+    private static void Check(HttpContext context,IResult result,int code)
+    {
+        Assert.Equal(code,Assert.IsAssignableFrom<IStatusCodeHttpResult>(result).StatusCode);
+        Assert.Equal("no-store",context.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
+    public async Task ValidJsonInvokesWorkAndDefaultsPage()
+    {
+        var ctx=Context("{}");
+        var result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(request,ct)=>
+        {
+            Assert.Equal(1,request.Page);
+            Assert.False(ct.IsCancellationRequested);
+            return Task.FromResult(42);
+        },default);
+        Check(ctx,result,200);
+        Assert.Equal(42,Assert.IsType<int>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value));
+    }
+
+    [Theory]
+    [InlineData("{", "application/json",400)]
+    [InlineData("null","application/json",400)]
+    [InlineData("{\"page\":1,\"routes\":[]}", "application/json",400)]
+    [InlineData("{\"page\":1,\"organizationGuid\":\"00000000-0000-0000-0000-000000000001\"}", "application/json",400)]
+    [InlineData("{}", "text/plain",415)]
+    public async Task InvalidRequestsNeverInvokeWork(string body,string type,int code)
+    {
+        var ctx=Context(body,type);
+        var called=false;
+        var result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>
+        {
+            called=true;
+            return Task.FromResult(0);
+        },default);
+        Assert.False(called);
+        Check(ctx,result,code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OversizedBodiesAreRejectedWithOrWithoutContentLength(bool knownLength)
+    {
+        var ctx=Context(new string(' ',IndependentReportHttp.MaxBodyBytes+1),knownLength:knownLength);
+        var result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>
+            throw new InvalidOperationException("must not invoke work"),default);
+        Check(ctx,result,413);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExceptionsNeverEchoSensitiveDetails(bool serviceException)
+    {
+        var ctx=Context("{}");
+        var result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>
+            Task.FromException<int>(serviceException?new ServiceExeption("secret-sql"):new InvalidOperationException("secret-sql")),default);
+        Check(ctx,result,serviceException?400:500);
+        Assert.DoesNotContain("secret-sql",JsonSerializer.Serialize(Assert.IsAssignableFrom<IValueHttpResult>(result).Value));
+    }
+
+    [Fact]
+    public async Task RequestAbortedPropagatesWithoutExecuting()
+    {
+        var ctx=Context("{}");
+        using var cts=new CancellationTokenSource();
+        cts.Cancel();
+        ctx.RequestAborted=cts.Token;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>
+            IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>
+                throw new InvalidOperationException("must not invoke work"),default));
+        Assert.Equal("no-store",ctx.Response.Headers.CacheControl.ToString());
+    }
+}

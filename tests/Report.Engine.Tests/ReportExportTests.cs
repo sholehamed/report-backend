@@ -38,7 +38,10 @@ public class ReportExportTests
         if(string.IsNullOrWhiteSpace(cs)){Assert.False(Environment.GetEnvironmentVariable("CI")=="true");return;}
         await using var con=new SqlConnection(cs);await con.OpenAsync();
         var columns=new[]{new TableConfig{Name="value",PersianName="Value"},new TableConfig{Name="rowId",PersianName="Id"}};
-        var compiled="SELECT n AS rowId, n*2 AS value FROM (SELECT TOP (1200) ROW_NUMBER() OVER(ORDER BY (SELECT NULL)) n FROM sys.all_objects a CROSS JOIN sys.all_objects b) q WHERE n<=@max";
+        // Generate fixture rows without reading shared system catalogs while parallel SQL tests create/drop objects.
+        // Keep 1..1200 deterministic and preserve the original export assertions.
+        const string digits="(VALUES (0),(1),(2),(3),(4),(5),(6),(7),(8),(9))";
+        var compiled=$"SELECT n AS rowId, n*2 AS value FROM (SELECT 1+a.d+10*b.d+100*c.d+1000*e.d AS n FROM {digits} a(d) CROSS JOIN {digits} b(d) CROSS JOIN {digits} c(d) CROSS JOIN (VALUES (0),(1)) e(d)) q WHERE n<=1200 AND n<=@max";
         var sql=ReportExportService.BuildSql(compiled,columns);
         var rows=(await con.QueryAsync(sql,new{max=600,exportLimit=50001})).ToList();
         Assert.Equal(600,rows.Count);

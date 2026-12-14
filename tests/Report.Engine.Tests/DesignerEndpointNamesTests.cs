@@ -28,6 +28,21 @@ public class DesignerEndpointNamesTests
             "CompositionInspect","CompositionVerify","CompositionSample","ComposedCreate","ComposedList","ComposedOpen","ComposedRead","ComposedPreview",
             "ParameterProfileTargets","ParameterProfileValidate","ParameterProfileCreate","ParameterProfileList","ParameterProfileOpen","ParameterProfilePreview","ParameterProfileOptions","ParameterProfileFkSuggestions","ParameterProfileSavedOptions","ParameterProfileDependentOptions","ParameterProfileQueryOptions","ParameterProfileQuerySourceColumns","ParameterProfileQuerySourceInputs","ParameterProfileBoundQuerySourceColumns"})
             Assert.Contains(name,names);
+        var independentRoutes=new Dictionary<string,string>
+        {
+            ["IndependentDraftCapture"]="Draft/Capture",["IndependentDraftRead"]="Draft/Read",
+            ["IndependentDraftDiscard"]="Draft/Discard",["IndependentDraftValidate"]="Draft/Validate",
+            ["IndependentDraftOptions"]="Draft/Options",["IndependentReportCreate"]="Create",
+            ["IndependentReportList"]="List",["IndependentReportDefinition"]="Definition",
+            ["IndependentReportOptions"]="Options",["IndependentReportPreview"]="Preview"
+        };
+        var routes=((IEndpointRouteBuilder)app).DataSources.SelectMany(s=>s.Endpoints).OfType<RouteEndpoint>().ToArray();
+        foreach(var pair in independentRoutes)
+        {
+            var route=Assert.Single(routes.Where(e=>e.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName==pair.Key));
+            Assert.EndsWith("/Designer/IndependentReports/"+pair.Value,route.RoutePattern.RawText);
+            Assert.Equal(new[]{"POST"},route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods.ToArray());
+        }
         Assert.Empty(names.GroupBy(n=>n,StringComparer.Ordinal).Where(g=>g.Count()>1));
     }
 }
