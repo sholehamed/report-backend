@@ -2521,6 +2521,74 @@ public class CustomQueryMetadataTests
                 Assert.All(widePreview.Datasets[1].Rows,r=>Assert.Equal(new string?[]{"12.34",null},r));
                 Assert.Equal(2,widePreview.Datasets[1].Columns.Count);
 
+                // RPT-36B.4: orchestrate actual footer totals from saved independent report bindings.
+                static IndependentFooterRequest FooterRequestFor(IndependentDatasetSchema schema)
+                {
+                    var columns=schema.Columns.Select(col=>new TableLayoutColumn(Guid.NewGuid(),
+                        TableLayoutField.From(col),120,"end")).ToArray();
+                    var table=new ReportTableLayout(1,Guid.NewGuid(),schema.DatasetGuid,columns,
+                        columns.Select(col=>new TableHeaderNode(Guid.NewGuid(),"عنوان",col.ColumnGuid,Array.Empty<TableHeaderNode>())).ToArray(),true);
+                    TableFooterRow Row(string operation,Guid? value=null)=>new(new[]{
+                        new TableFooterCell(Guid.NewGuid(),columns[0].ColumnGuid,columns.Length,"aggregate",Operation:operation,ValueColumnGuid:value)
+                    });
+                    return new(table,new ReportTableFooter(1,table.TableGuid,table.DatasetGuid,"dataset",null,new[]{
+                        Row("sum",columns[0].ColumnGuid),Row("sum",columns[^1].ColumnGuid),Row("countRows")
+                    }));
+                }
+                var wideFooters=wideSaved.Schemas.Select(FooterRequestFor).Reverse().ToArray();
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters));
+                config["Report:EnableTableFooterDatasetTotals"]="true";
+                try
+                {
+                    var totals=await independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters);
+                    Assert.Equal(wideSaved.Guid,totals.Guid);
+                    Assert.Equal(wideFooters.Select(r=>r.Table.TableGuid),totals.Tables.Select(t=>t.TableGuid));
+                    Assert.Equal(new[]{wideJoin.DatasetGuid,wideQuery.DatasetGuid},totals.Tables.Select(t=>t.DatasetGuid));
+                    Assert.Equal(new string?[]{"1283.36",null,"104"},totals.Tables[0].Cells.Select(cell=>cell.Value));
+                    Assert.Equal(new[]{"104","1283.36","104"},totals.Tables[1].Cells.Select(cell=>cell.Value));
+                    var changedRightTotals=await independentPreview.EvaluateDatasetFooters(wideSaved.Guid,
+                        new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))},wideFooters);
+                    Assert.Equal(new[]{"1283.36","1283.36","104"},changedRightTotals.Tables[0].Cells.Select(cell=>cell.Value));
+                    Assert.Equal(new[]{"104","1283.36","104"},changedRightTotals.Tables[1].Cells.Select(cell=>cell.Value));
+                    var emptyTotals=await independentPreview.EvaluateDatasetFooters(wideSaved.Guid,
+                        new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))},wideFooters);
+                    Assert.All(emptyTotals.Tables,t=>Assert.Equal(new string?[]{null,null,"0"},t.Cells.Select(cell=>cell.Value)));
+                    var repeatFooters=mixedSaved.Schemas.Select(FooterRequestFor).ToArray();
+                    var repeatTotals=await independentPreview.EvaluateDatasetFooters(mixedSaved.Guid,null,repeatFooters);
+                    Assert.Equal(new[]{"1","0","1"},repeatTotals.Tables.Select(t=>t.Cells[^1].Value));
+                    Assert.Equal(new string?[]{"1",null,"1"},repeatTotals.Tables.Select(t=>t.Cells[0].Value));
+                    var proposed=wideFooters[0];
+                    foreach(var bad in new[]{
+                        proposed with{Table=proposed.Table with{DatasetGuid=Guid.NewGuid()}},
+                        proposed with{Footer=proposed.Footer with{Scope="visibleRows"}},
+                        proposed with{Footer=proposed.Footer with{Scope="group",GroupGuid=Guid.NewGuid()}},
+                        proposed with{Footer=proposed.Footer with{TableGuid=Guid.NewGuid()}},
+                        proposed with{Table=proposed.Table with{Columns=Array.Empty<TableLayoutColumn>()}}
+                    })await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,new[]{wideFooters[1],bad}));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,new[]{proposed,proposed}));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(Guid.NewGuid(),null,wideFooters));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,
+                        new[]{new ReportParameterInput(Guid.NewGuid(),new("value",new[]{"1"}))},wideFooters));
+                    grants[1].IsDelete=true;await db.SaveChangesAsync();
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters));}
+                    finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                    config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters));}
+                    finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                    accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters));}
+                    finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                    using(var footerCanceled=new CancellationTokenSource())
+                    {
+                        footerCanceled.Cancel();
+                        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters,footerCanceled.Token));
+                    }
+                    var unchangedWide=await independentPreview.Preview(wideSaved.Guid,null);
+                    Assert.All(unchangedWide.Datasets,d=>{Assert.Equal(100,d.Rows.Count);Assert.True(d.HasMore);});
+                }
+                finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
+
                 // All sources must pass preflight before any result is returned.
                 fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(savedIndependent.Guid,chosenOne));}
@@ -2577,6 +2645,22 @@ public class CustomQueryMetadataTests
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105","2")));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","100")));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","900")));
+                config["Report:EnableTableFooterDatasetTotals"]="true";
+                try
+                {
+                    var cascadeFooters=independentCascadeSaved.Schemas.Select(FooterRequestFor).ToArray();
+                    Assert.All((await independentPreview.EvaluateDatasetFooters(independentCascadeSaved.Guid,CascadeInputs("5","105"),cascadeFooters)).Tables,
+                        t=>Assert.Equal(new[]{"105","105","1"},t.Cells.Select(cell=>cell.Value)));
+                    Assert.All((await independentPreview.EvaluateDatasetFooters(independentCascadeSaved.Guid,CascadeInputs("6","100","2"),cascadeFooters)).Tables,
+                        t=>Assert.Equal(new[]{"100","100","1"},t.Cells.Select(cell=>cell.Value)));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(
+                        independentCascadeSaved.Guid,CascadeInputs("5","900"),cascadeFooters));
+                    config["Report:EnableIndependentDatasetLookups"]="false";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(
+                        independentCascadeSaved.Guid,CascadeInputs("5","105"),cascadeFooters));}
+                    finally{config["Report:EnableIndependentDatasetLookups"]="true";}
+                }
+                finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
                 foreach(var lookupFlag in new[]{"EnableParameterTableLookups","EnableParameterCascades","EnableParameterQueryLookups",
                     "EnableParameterQueryInputBindings","EnableReportParameterProfiles","EnableIndependentDatasetLookups"})
                 {
