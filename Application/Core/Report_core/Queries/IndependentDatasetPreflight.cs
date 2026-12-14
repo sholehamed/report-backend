@@ -2,6 +2,7 @@ using System.Text.Json;
 using Application.Common.Exceptions;
 using Application.Core.Permission_core;
 using Application.Repository;
+using Microsoft.Extensions.Configuration;
 
 namespace Application.Core.Report_core.Queries;
 
@@ -17,7 +18,8 @@ public sealed record IndependentDatasetPreflightResult(IndependentDatasetIdentit
 // verified schemas may be trusted when obtained from a client.
 public sealed class IndependentDatasetPreflight(IndependentDatasetSourceResolver resolver,
     QueryReportDesignService queryDesigns,ComposedReportDesignService composedDesigns,
-    ReportFieldPolicy policy,ExternalService external)
+    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,
+    ReportParameterTableLookup lookup,ReportParameterQueryLookup queryLookup)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static ServiceExeption Denied()=>new("اعتبارسنجی مجموعه داده‌های مستقل ناموفق بود.");
@@ -49,9 +51,9 @@ public sealed class IndependentDatasetPreflight(IndependentDatasetSourceResolver
             }
 
             var source=await resolver.Reopen(identity,token);
-            // The plain binder rejects all dynamic lookup requirements rather than treating them as free input.
-            var bound=ReportParameterContract.Bind(frozen,source.TargetCatalog.Targets,inputs,org);
-            if(bound.FilterValues.Count!=0)throw Denied();
+            var bound=await ReportParameterLookupBinding.Bind(source.Identity.CatalogGuid,source.TargetCatalog.Targets,
+                frozen,inputs,org,configuration,lookup,queryLookup,token,
+                configuration.GetValue<bool>("Report:EnableIndependentDatasetLookups"));
             var routes=source.TargetCatalog.Routes;
             IReadOnlyDictionary<string,string?> Values(Guid target)
                 =>bound.SqlValues.TryGetValue(target,out var values)?values:new Dictionary<string,string?>();
