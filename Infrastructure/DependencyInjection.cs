@@ -77,6 +77,7 @@ public static class DependencyInjection
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentReportLayoutRuntime>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IIndependentReportPdfRenderer,Infrastructure.Services.ChromiumReportPdfRenderer>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IIndependentPrintFontRegistry,Infrastructure.Services.BundledPrintFontRegistry>();
+        builder.Services.AddSingleton<Application.Core.Report_core.Queries.IPrintFontSanitizer,Infrastructure.Services.OtsPrintFontSanitizer>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentReportPreviewService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.IndependentReportOptionsService>();
         builder.Services.AddSingleton<Application.Core.Report_core.Queries.IndependentReportDraftRegistry>();
