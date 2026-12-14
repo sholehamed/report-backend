@@ -417,6 +417,76 @@ public class CustomQueryMetadataTests
                 twoRuntime with{Right=new Dictionary<string,string?>{{"@min","0.1"}}});
             Assert.All(differentValues.Rows,r=>Assert.Equal(new string?[]{"12.34","12.34"},r));
 
+            // RPT-36B.3: complete composition reads preserve independent runtime values and left-join NULLs.
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));
+            config["Report:EnableTableFooterDatasetTotals"]="true";
+            try
+            {
+                var fullTwo=await composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime);
+                Assert.Equal(savedTwo.Guid,fullTwo.Design.Guid);
+                Assert.Equal(savedTwo.Columns.ToArray(),fullTwo.Design.Columns.ToArray());
+                Assert.Equal(104,fullTwo.Rows.Count);
+                Assert.All(fullTwo.Rows,row=>Assert.Equal(new string?[]{"12.34",null},row));
+                var fullBoth=await composedDesigns.ReadComplete(savedTwo.Guid,
+                    twoRuntime with{Right=new Dictionary<string,string?>{{"@min","0.1"}}});
+                Assert.Equal(104,fullBoth.Rows.Count);
+                Assert.All(fullBoth.Rows,row=>Assert.Equal(new string?[]{"12.34","12.34"},row));
+                Assert.Empty((await composedDesigns.ReadComplete(savedTwo.Guid,
+                    twoRuntime with{Left=new Dictionary<string,string?>{{"@min","13"}}})).Rows);
+                var fullJoin=await composedDesigns.ReadComplete(savedComposition.Guid,runtime);
+                Assert.Equal(2,fullJoin.Rows.Count);
+                Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(fullJoin.Rows.Where(row=>row[0]=="One")));
+                Assert.Equal(new string?[]{"Two",null,null},Assert.Single(fullJoin.Rows.Where(row=>row[0]=="Two")));
+
+                // Actual scoped results, not the truncated sample, supply footer math.
+                var fullSchema=new IndependentDatasetSchema(Guid.NewGuid(),fullTwo.Design.Columns);
+                var fullColumns=fullSchema.Columns.Select(col=>new TableLayoutColumn(Guid.NewGuid(),
+                    TableLayoutField.From(col),120,"end")).ToArray();
+                var fullTable=new ReportTableLayout(1,Guid.NewGuid(),fullSchema.DatasetGuid,fullColumns,
+                    fullColumns.Select(col=>new TableHeaderNode(Guid.NewGuid(),"عنوان",col.ColumnGuid,Array.Empty<TableHeaderNode>())).ToArray(),true);
+                var fullFooter=new ReportTableFooter(1,fullTable.TableGuid,fullTable.DatasetGuid,"dataset",null,new[]{
+                    new TableFooterRow(new[]{
+                        new TableFooterCell(Guid.NewGuid(),fullColumns[0].ColumnGuid,1,"aggregate",Operation:"sum",ValueColumnGuid:fullColumns[0].ColumnGuid),
+                        new TableFooterCell(Guid.NewGuid(),fullColumns[1].ColumnGuid,1,"aggregate",Operation:"count",ValueColumnGuid:fullColumns[1].ColumnGuid)
+                    })
+                });
+                Assert.Equal(new[]{"1283.36","0"},ReportTableFooterContract.Evaluate(fullTable,fullSchema,fullFooter,
+                    new TableFooterSnapshot(fullSchema.DatasetGuid,"dataset",null,true,fullTwo.Rows)).Cells.Select(cell=>cell.Value));
+                projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedComposition.Guid,runtime));}
+                finally{projectGrants[1].IsDelete=false;await db.SaveChangesAsync();}
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));}
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                await source.ExecuteAsync("ALTER TABLE dbo.LabProjects ALTER COLUMN Title nvarchar(60) NOT NULL");
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedComposition.Guid,runtime));}
+                finally{await source.ExecuteAsync("ALTER TABLE dbo.LabProjects ALTER COLUMN Title nvarchar(50) NOT NULL");}
+                using(var canceled=new CancellationTokenSource())
+                {
+                    canceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime,canceled.Token));
+                }
+                try
+                {
+                    await source.ExecuteAsync("""
+                        WITH digits(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
+                        INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted)
+                        SELECT 20000+a.n*1000+b.n*100+c.n*10+d.n,12.34,99,@org,0
+                        FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d;
+                        """,new{org});
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));
+                    var unchangedPreview=await composedDesigns.Preview(savedTwo.Guid,twoRuntime);
+                    Assert.Equal(100,unchangedPreview.Rows.Count);Assert.True(unchangedPreview.HasMore);
+                }
+                finally{await source.ExecuteAsync("DELETE FROM dbo.LabRows WHERE Id>=20000 AND Id<30000");}
+            }
+            finally{config["Report:EnableTableFooterDatasetTotals"]="false";}
+            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));
+
             // One report-level parameter supplies both pinned query instances through the actual restricted preview.
             var parameterTargets=ReportParameterContract.SqlTargets(aId,first.RevisionGuid,first.Draft)
                 .Concat(ReportParameterContract.SqlTargets(bId,first.RevisionGuid,first.Draft)).ToArray();
