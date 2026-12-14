@@ -21,6 +21,8 @@ public sealed record ComposedReportDesignPreview(ComposedReportDesignDto Design,
     public int PreviewLimit=>100;
 }
 
+public sealed record ComposedReportDesignCompleteData(ComposedReportDesignDto Design,IReadOnlyList<IReadOnlyList<string?>> Rows);
+
 // Immutable author design; no runtime values, source SQL, or preview rows are persisted.
 public sealed class ComposedReportDesignService(IApplicationDbContext db,CustomQueryCompositionService composition,
     CustomQueryDraftStore store,ReportFieldPolicy policy,ExternalService external,IConfiguration configuration)
@@ -136,4 +138,29 @@ public sealed class ComposedReportDesignService(IApplicationDbContext db,CustomQ
         if(!r.Design.Columns.SequenceEqual(result.Columns))throw Denied();
         return new(r.Design,result.Rows,result.HasMore);
     }
+    // Internal source for future footer orchestration. Never exposed as an unbounded preview.
+    public async Task<ComposedReportDesignCompleteData> ReadComplete(Guid id,CompositionRuntimeValues values,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var token=budget.Token;
+            token.ThrowIfCancellationRequested();
+            var scope=await Scope();
+            var r=await Resolve(id,values,token);
+            var result=await composition.ReadComplete(r.Request,r.Design.Columns,token);
+            if(!r.Design.Columns.SequenceEqual(result.Columns))throw Denied();
+            // Re-bind the frozen runtime dictionaries, not caller-owned mutable dictionaries.
+            var refreshed=await Resolve(id,new CompositionRuntimeValues(r.Request.Left.Values,r.Request.Right.Values),token);
+            if(!refreshed.Design.Columns.SequenceEqual(r.Design.Columns)||
+                JsonSerializer.Serialize(refreshed.Design.Definition,Json)!=JsonSerializer.Serialize(r.Design.Definition,Json)||
+                await Scope()!=scope||!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+            token.ThrowIfCancellationRequested();
+            return new(r.Design,Array.AsReadOnly(result.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(row.ToArray())).ToArray()));
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }
