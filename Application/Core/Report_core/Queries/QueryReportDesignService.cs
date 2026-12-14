@@ -15,6 +15,8 @@ public sealed record QueryReportDesignPreview(QueryReportDesignDto Design,IReadO
     public int PreviewLimit=>100;
 }
 
+public sealed record QueryReportDesignCompleteData(QueryReportDesignDto Design,IReadOnlyList<IReadOnlyList<string?>> Rows);
+
 // Deliberately separate from the legacy physical-report compiler.
 public sealed class QueryReportDesignService(IApplicationDbContext db,CustomQueryMetadataService metadata,IConfiguration configuration)
 {
@@ -100,4 +102,27 @@ public sealed class QueryReportDesignService(IApplicationDbContext db,CustomQuer
         var rows=verified.Rows.Select(row=>(IReadOnlyList<string?>)r.Selected.Select(n=>row[n-1]).ToArray()).ToArray();
         return new(Describe(r.Entity,r.QueryGuid,r.Columns,r.Selected),rows,verified.HasMore);
     }
+    // Internal source for future footer orchestration. Not exposed as a preview or download endpoint.
+    public async Task<QueryReportDesignCompleteData> ReadComplete(Guid id,IReadOnlyDictionary<string,string?> values,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var token=budget.Token;
+            var r=await Resolve(id,token);
+            var complete=await metadata.ReadComplete(r.QueryGuid,r.Entity.RevisionGuid,values,r.Columns,token);
+            RequireSchema(r.Columns,complete.Columns);
+            var refreshed=await Resolve(id,token);
+            if(refreshed.QueryGuid!=r.QueryGuid||refreshed.Entity.RevisionGuid!=r.Entity.RevisionGuid||
+                !refreshed.Columns.SequenceEqual(r.Columns)||!refreshed.Selected.SequenceEqual(r.Selected)||
+                !configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+            token.ThrowIfCancellationRequested();
+            var rows=complete.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(r.Selected.Select(n=>row[n-1]).ToArray())).ToArray();
+            return new(Describe(r.Entity,r.QueryGuid,r.Columns,r.Selected),Array.AsReadOnly(rows));
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }

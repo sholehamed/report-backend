@@ -13,6 +13,8 @@ public sealed record CustomQueryVerifiedMetadata(Guid QueryGuid,Guid RevisionGui
     public bool ExecutionAllowed=>false;
 }
 
+// Internal complete result: successful construction by the trusted verifier means no truncation.
+public sealed record CustomQueryCompleteData(IReadOnlyList<CustomQueryVerifiedColumn> Columns,IReadOnlyList<IReadOnlyList<string?>> Rows);
 public sealed record CustomQueryPreviewData(IReadOnlyList<CustomQueryVerifiedColumn> Columns,IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore);
 public sealed record CustomQueryPreviewResult(Guid QueryGuid,Guid RevisionGuid,IReadOnlyList<CustomQueryVerifiedColumn> Columns,
     IReadOnlyList<IReadOnlyList<string?>> Rows,bool HasMore)
@@ -28,6 +30,10 @@ public interface ICustomQueryMetadataVerifier
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct);
     Task<CustomQueryPreviewData> Preview(CustomQueryDraft draft,string catalogName,Table registered,
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct);
+    Task<CustomQueryCompleteData> ReadComplete(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+        =>throw new ServiceExeption("دریافت کامل مجموعه داده در دسترس نیست.");
 }
 
 // A caller must pin a saved revision, not supply raw SQL or a connection.
@@ -90,4 +96,39 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
 
     }
+    internal async Task<CustomQueryCompleteData> ReadComplete(Guid queryGuid,Guid revisionGuid,
+        IReadOnlyDictionary<string,string?> values,IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+    {
+        void RequireEnabled()
+        {
+            if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata"))throw Denied();
+        }
+        RequireEnabled();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var token=budget.Token;
+            token.ThrowIfCancellationRequested();
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty||expectedSchema==null||
+                expectedSchema.Count is <1 or >64)throw Denied();
+            var r=await Resolve(queryGuid,revisionGuid,values,token);
+            if(r.Organization!=org)throw Denied();
+            var result=await verifier.ReadComplete(r.Snapshot.Draft,r.Catalog,r.Registered,r.Allowed,r.Organization,values,expectedSchema,token);
+            if(!expectedSchema.SequenceEqual(result.Columns)||result.Rows.Count>ReportTableFooterContract.MaxRows||
+                result.Rows.Any(row=>row==null||row.Count!=result.Columns.Count))throw Denied();
+            var refreshed=await Resolve(queryGuid,revisionGuid,values,token);
+            if(refreshed.Organization!=org||refreshed.Registered.GUID!=r.Registered.GUID||
+                !refreshed.Allowed.Select(f=>f.GUID).OrderBy(x=>x).SequenceEqual(r.Allowed.Select(f=>f.GUID).OrderBy(x=>x))||
+                policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+            RequireEnabled();token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }
