@@ -161,6 +161,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                     rows.Any(r=>r==null||r.Count!=columns.Count))throw Denied();
                 if(complete){completeRows+=rows.Count;if(completeRows>20_000)throw Denied();}
                 var sample=Array.AsReadOnly(rows.Take(100).Select(r=>(IReadOnlyList<string?>)Array.AsReadOnly(r.ToArray())).ToArray());
+                if(complete&&sample.Sum(row=>row.Sum(value=>(long)(value?.Length??0)))>250_000)throw Denied();
                 totalRows+=sample.Count;
                 if(totalRows>800)throw Denied();
                 results.Add(new(dataset.DatasetGuid,dataset.Label,expected.Columns,sample,hasMore));
