@@ -24,6 +24,12 @@ namespace Report.Engine.Tests;
 
 public class CustomQueryMetadataTests
 {
+    private sealed class IndependentDraftTestClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }=new(2026,1,1,0,0,0,TimeSpan.Zero);
+        public override DateTimeOffset GetUtcNow()=>Now;
+    }
+
     [Fact]
     public async Task VerifiesSavedRevisionWithRestrictedLoginAndLiveMetadata()
     {
@@ -2456,6 +2462,79 @@ public class CustomQueryMetadataTests
                 }
                 Assert.Equal("105",Assert.Single((await independentOptions.SavedOptions(
                     independentCascadeSaved.Guid,childParameter.Id,1,independentParents)).Options).Value);
+                // RPT-35F.1a: client receives an opaque draft handle, not a trusted routing map.
+                var p35DraftClock=new IndependentDraftTestClock();
+                var p35DraftRegistry=new IndependentReportDraftRegistry(p35DraftClock);
+                var p35Authoring=new IndependentReportDraftService(p35DraftRegistry,independentResolver,independentPreflight,
+                    independentStore,store,policy,external,config,lookup,queryLookup);
+                var p35Captured=await p35Authoring.Capture(independentManifest);
+                Assert.False(p35Captured.MetadataVerified);Assert.False(p35Captured.ExecutionAllowed);
+                Assert.Equal(p35DraftClock.Now.AddMinutes(15),p35Captured.ExpiresAt);
+                Assert.Equal(catalog.GUID,p35Captured.CatalogGuid);
+                Assert.Equal(independentManifest.Datasets.Select(d=>d.DatasetGuid),p35Captured.Targets.Select(t=>t.DatasetGuid));
+                Assert.Equal(3,p35Captured.Targets.Select(t=>t.Target.Binding.DatasetGuid).Distinct().Count());
+                Assert.Equal(p35Captured.Targets.ToArray(),(await p35Authoring.Read(p35Captured.DraftGuid)).Targets.ToArray());
+                var p35CapturedParameter=independentParam with{Bindings=p35Captured.Targets.Select(t=>t.Target.Binding).ToArray()};
+                var p35CapturedDocument=new ReportParameterDocument(1,new[]{p35CapturedParameter});
+                Assert.True((await p35Authoring.Validate(p35Captured.DraftGuid,p35CapturedDocument,null)).MetadataVerified);
+                var p35Recaptured=await p35Authoring.Capture(independentManifest);
+                Assert.NotEqual(p35Captured.DraftGuid,p35Recaptured.DraftGuid);
+                Assert.NotEqual(p35Captured.Targets[1].Target.Binding.DatasetGuid,p35Recaptured.Targets[1].Target.Binding.DatasetGuid);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Validate(p35Recaptured.DraftGuid,p35CapturedDocument,null));
+                var p35CreatedFromDraft=await p35Authoring.Create(p35Captured.DraftGuid,"گزارش از پیش‌نویس",p35CapturedDocument,null);
+                Assert.All((await independentPreview.Preview(p35CreatedFromDraft.Guid,null)).Datasets,
+                    d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                var p35DraftStored=await independentStore.Open(p35CreatedFromDraft.Guid,null);
+                Assert.Equal(p35CapturedParameter.Bindings.ToArray(),Assert.Single(p35DraftStored.Parameters.Parameters).Bindings.ToArray());
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(Guid.NewGuid()));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Capture(new(1,new[]{independentQuery with{DesignGuid=Guid.NewGuid()}})));
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try
+                {
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(p35Captured.DraftGuid));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Create(p35Captured.DraftGuid,"غیرمجاز",p35CapturedDocument,null));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Discard(p35Captured.DraftGuid));
+                }
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(p35Captured.DraftGuid));}
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(p35Captured.DraftGuid));}
+                finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                var p35CascadeDraft=await p35Authoring.Capture(independentCascade.Identity.Manifest);
+                var p35CascadeDraftDoc=new ReportParameterDocument(1,boundDocument.Parameters.Select(p=>p with{
+                    Bindings=p35CascadeDraft.Targets.Select(t=>t.Target).Where(t=>string.Equals(t.Binding.SqlParameter,
+                        p.Bindings.Single().SqlParameter,StringComparison.OrdinalIgnoreCase)).Select(t=>t.Binding).ToArray()}).ToArray());
+                Assert.Equal("105",Assert.Single((await p35Authoring.Options(p35CascadeDraft.DraftGuid,p35CascadeDraftDoc,
+                    childParameter.Id,1,independentParents,"نهایی")).Options).Value);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Options(p35CascadeDraft.DraftGuid,p35CascadeDraftDoc,
+                    childParameter.Id,1,ParentInputs("5","2")));
+                config["Report:EnableIndependentDatasetLookups"]="false";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Options(p35CascadeDraft.DraftGuid,p35CascadeDraftDoc,
+                    childParameter.Id,1,independentParents));}
+                finally{config["Report:EnableIndependentDatasetLookups"]="true";}
+                Assert.True(await p35Authoring.Discard(p35Recaptured.DraftGuid));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(p35Recaptured.DraftGuid));
+                using(var p35DraftCanceled=new CancellationTokenSource())
+                {
+                    p35DraftCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>p35Authoring.Read(p35Captured.DraftGuid,p35DraftCanceled.Token));
+                }
+                // Two active drafts remain. Scope capacity is fixed and expired entries are reclaimed.
+                var p35ExtraDrafts=new List<Guid>();
+                for(var i=2;i<IndependentReportDraftRegistry.ScopeCapacity;i++)
+                    p35ExtraDrafts.Add((await p35Authoring.Capture(new(1,new[]{independentQuery}))).DraftGuid);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Capture(new(1,new[]{independentQuery})));
+                p35DraftClock.Now=p35Captured.ExpiresAt;
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Read(p35Captured.DraftGuid));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.Validate(p35CascadeDraft.DraftGuid,p35CascadeDraftDoc,null));
+                var p35AfterExpiry=await p35Authoring.Capture(new(1,new[]{independentQuery}));
+                Assert.True(p35AfterExpiry.ExpiresAt>p35DraftClock.Now);
+                Assert.True(await p35Authoring.Discard(p35AfterExpiry.DraftGuid));
+                // Durable report survives expiry of the in-memory authoring draft.
+                Assert.Equal(p35CreatedFromDraft.Guid,(await independentStore.Open(p35CreatedFromDraft.Guid,null)).Guid);
                 // The independent gate must not change existing profile behavior.
                 config["Report:EnableIndependentDatasetLookups"]="false";
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));
