@@ -1760,6 +1760,28 @@ public class CustomQueryMetadataTests
                 parentGrant.IsDelete=false;viewTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
                 viewTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
+                // A column-level SQL denial must not be bypassed by executing the base table.
+                foreach(var deniedColumn in new[]{"NumberValue","LabelValue","ParentValue","OrgLocationGUID","IsDeleted"})
+                {
+                    var column=SqlSourceMetadata.Quote(deniedColumn);
+                    await source.ExecuteAsync("DENY SELECT ON OBJECT::dbo.LabLookupView ("+column+") TO "+principal);
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource,conditions:viewCondition));
+                    using(var denied=await http.PostAsJsonAsync(profileRoot+"/SavedOptions",new ParameterProfileSavedOptionsQuery(savedViewProfile.Guid,viewParameter.Id)))
+                        Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                    using(var denied=await http.PostAsJsonAsync(profileRoot+"/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null)))
+                        Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                    // A column REVOKE can remain an exception to the object-level GRANT.
+                    // Restore effective permission explicitly rather than weakening the verifier.
+                    await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupView ("+column+") TO "+principal);
+                    await using(var restoredReader=new SqlConnection(reader.ConnectionString))
+                    {
+                        await restoredReader.OpenAsync();
+                        Assert.Equal(1,await restoredReader.ExecuteScalarAsync<int>(
+                            "SELECT HAS_PERMS_BY_NAME(N'dbo.LabLookupView',N'OBJECT',N'SELECT',@column,N'COLUMN')",
+                            new{column=deniedColumn}));
+                    }
+                    Assert.Equal("105",Assert.Single((await lookup.Options(catalog.GUID,viewSource,conditions:viewCondition)).Options).Value);
+                }
                 await source.ExecuteAsync("REVOKE VIEW DEFINITION ON OBJECT::dbo.LabLookupView FROM "+principal);
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));
                 await source.ExecuteAsync("GRANT VIEW DEFINITION ON OBJECT::dbo.LabLookupView TO "+principal);
@@ -1927,12 +1949,35 @@ public class CustomQueryMetadataTests
                     var targetsForBrowser=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery("query",scalar.designGuid));
                     Assert.Equal(scalar.type,Assert.Single(targetsForBrowser.Targets).Type);
                 }
+                config["Report:EnableParameterViewLookups"]="true";
+                config["Report:EnableParameterFkSuggestions"]="true";
+                var relationAccess=(await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!;
+                Assert.True(relationAccess.CanUseViewOptions&&relationAccess.CanUseFkSuggestions);
+                var viewBrowserPage=await ProfilePost<ReportParameterLookupPage>("/Options",
+                    new ParameterProfileOptionsQuery("query",viewDesign.Guid,viewSource,1,"نهایی"));
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single(viewBrowserPage.Options));
+                Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(savedViewProfile.Guid,null)).Rows)));
+                var relations=new[]{
+                    new{kind="query",designGuid=fkDesign.Guid,selected="1"},
+                    new{kind="composition",designGuid=fkComposition.Guid,selected="1"}
+                };
+                foreach(var relation in relations)
+                {
+                    var targetsForBrowser=await ProfilePost<ReportParameterTargetCatalog>("/Targets",new ParameterProfileTargetsQuery(relation.kind,relation.designGuid));
+                    var binding=Assert.Single(targetsForBrowser.Targets).Binding;
+                    var suggestion=Assert.Single((await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",
+                        new ParameterProfileFkSuggestionsQuery(relation.kind,relation.designGuid,binding))).Suggestions);
+                    Assert.Equal(fkSuggestion,suggestion);
+                    Assert.Equal(relation.selected,Assert.Single((await ProfilePost<ReportParameterLookupPage>("/Options",
+                        new ParameterProfileOptionsQuery(relation.kind,relation.designGuid,suggestion.Source))).Options).Value);
+                }
                 if(extended)
                 {
                     // Only disposable semantic identities and exact test values reach the browser.
                     await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                         designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
-                        revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id,scalars});
+                        revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id,scalars,view=new{designGuid=viewDesign.Guid,tableSource=viewSource,selected="105",label="پروژه نهایی",search="نهایی"},
+                        foreignKeys=new{cases=relations,source=fkDestination,sourceLabel=fkSuggestion.SourceLabel,valueLabel=fkSuggestion.ValueLabel,emptyDesignGuid=fkNextDesign.Guid}});
                 }
                 await app.StopAsync();
             }
