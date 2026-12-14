@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Mvc.ApiExplorer;
+using Microsoft.AspNetCore.Mvc.Abstractions;
 using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Web.Endpoints;
@@ -6,8 +7,9 @@ namespace Web.Endpoints;
 // Deliberately not IAcceptsMetadata: the manual HTTP boundary must own content-type errors.
 public sealed record IndependentReportRequestMetadata(Type RequestType);
 
-public sealed class IndependentReportApiDescription(IModelMetadataProvider modelMetadata):IApiDescriptionProvider
+public sealed class IndependentReportApiDescription:IApiDescriptionProvider
 {
+    private static readonly EmptyModelMetadataProvider ModelMetadata=new();
     public int Order=>0;
     public void OnProvidersExecuting(ApiDescriptionProviderContext context){}
 
@@ -22,7 +24,9 @@ public sealed class IndependentReportApiDescription(IModelMetadataProvider model
             description.ParameterDescriptions.Add(new ApiParameterDescription
             {
                 Name="request",Type=metadata.RequestType,Source=BindingSource.Body,
-                ModelMetadata=modelMetadata.GetMetadataForType(metadata.RequestType),IsRequired=true
+                ModelMetadata=ModelMetadata.GetMetadataForType(metadata.RequestType),IsRequired=true,
+                ParameterDescriptor=new ParameterDescriptor{Name="request",ParameterType=metadata.RequestType,
+                    BindingInfo=new BindingInfo{BindingSource=BindingSource.Body}}
             });
             description.SupportedRequestFormats.Add(new ApiRequestFormat{MediaType="application/json"});
         }
