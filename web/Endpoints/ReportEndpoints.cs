@@ -200,10 +200,21 @@ public class Report : EndpointGroupBase
     public async Task<Ok<IReadOnlyList<ChartData>>> ReadCharts(ISender sender,Guid reportGuid,Guid? chartGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new ReadReportChartsQuery(reportGuid,chartGuid),ct));
     public async Task<Ok<ChartData>> PreviewChart(ISender sender,Guid reportGuid,ChartDefinition chart,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new PreviewChartCommand(reportGuid,chart),ct));
 
-    public async Task<Ok<IReadOnlyList<DesignerItem>>> DesignerCatalogs(ISender sender,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerCatalogsQuery(),ct));
-    public async Task<Ok<IReadOnlyList<DesignerItem>>> ReportDesignerSources(ISender sender,Guid catalogGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerSourcesQuery(catalogGuid),ct));
-    public async Task<Ok<SemanticSourceDescriptor>> ReportDesignerSourceDescriptor(ISender sender,Guid sourceGuid,CancellationToken ct)
-        =>TypedResults.Ok(await sender.Send(new SemanticSourceDescriptorQuery(sourceGuid),ct));
+    public async Task<Ok<IReadOnlyList<DesignerItem>>> DesignerCatalogs(ISender sender,HttpContext context,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new DesignerCatalogsQuery(),ct));
+    }
+    public async Task<Ok<IReadOnlyList<DesignerItem>>> ReportDesignerSources(ISender sender,HttpContext context,Guid catalogGuid,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new DesignerSourcesQuery(catalogGuid),ct));
+    }
+    public async Task<Ok<SemanticSourceDescriptor>> ReportDesignerSourceDescriptor(ISender sender,HttpContext context,Guid sourceGuid,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new SemanticSourceDescriptorQuery(sourceGuid),ct));
+    }
     public async Task<Ok<IReadOnlyList<DesignerItem>>> ReportDesignerRelationFields(ISender sender,Guid reportGuid,Guid targetGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerRelationFieldsQuery(reportGuid,targetGuid),ct));
     public async Task<Ok<DesignerRelationMutationResult>> ReportDesignerRelationMutation(ISender sender,DesignerRelationMutationCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<RelatedSelectionDto>> ReportDesignerRelatedSelection(ISender sender,Guid reportGuid,Guid joinGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetRelatedSelectionQuery(reportGuid,joinGuid),ct));
