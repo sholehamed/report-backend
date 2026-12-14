@@ -4,7 +4,7 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record CustomQueryDraftItem(Guid QueryGuid,Guid RevisionGuid,int Version,string Title,DateTime Created);
 public sealed record CustomQueryDraftPage(int Page,bool HasMore,IReadOnlyList<CustomQueryDraftItem> Items);
-public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false,bool CanDesign=false,bool CanCompose=false,bool CanManageParameters=false,bool CanUseTableOptions=false,bool CanUseParameterCascades=false,bool CanUseQueryOptions=false,bool CanUseQueryInputBindings=false,bool CanUseViewOptions=false)
+public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false,bool CanDesign=false,bool CanCompose=false,bool CanManageParameters=false,bool CanUseTableOptions=false,bool CanUseParameterCascades=false,bool CanUseQueryOptions=false,bool CanUseQueryInputBindings=false,bool CanUseViewOptions=false,bool CanUseFkSuggestions=false)
 {
     public bool ExecutionAllowed=>false;
 }
@@ -37,7 +37,8 @@ public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store,IConfig
             canAuthor&&ReportParameterProfileHandler.CascadesEnabled(configuration),
             canAuthor&&ReportParameterProfileHandler.QueryOptionsEnabled(configuration),
             canAuthor&&ReportParameterProfileHandler.QueryInputBindingsEnabled(configuration),
-            canAuthor&&ReportParameterProfileHandler.ViewOptionsEnabled(configuration));
+            canAuthor&&ReportParameterProfileHandler.ViewOptionsEnabled(configuration),
+            canAuthor&&ReportParameterProfileHandler.FkSuggestionsEnabled(configuration));
     }
     public Task<CustomQueryDraftPage> Handle(CustomQueryListQuery request,CancellationToken ct)
         =>store.List(request.CatalogGuid,request.Page,ct);

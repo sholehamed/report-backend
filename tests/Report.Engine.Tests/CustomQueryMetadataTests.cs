@@ -1802,7 +1802,53 @@ public class CustomQueryMetadataTests
                 Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
                 await source.ExecuteAsync("ALTER TABLE dbo.LabFkChild WITH CHECK CHECK CONSTRAINT FK_LabFkChild_Parent;");
                 Assert.Equal(fkDestination,Assert.Single(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin)).Source);
+                // The public endpoint accepts only a binding belonging to the authorized pinned design.
+                var fkDraft=new CustomQueryDraft(1,catalog.GUID,"گزارش رابطه",
+                    "SELECT ParentId FROM dbo.LabFkChild WHERE ParentId = @chosen",
+                    new[]{new CustomQueryParameter("@chosen","پروژه","integer",true,"user")});
+                var fkQuery=await store.Create(fkDraft);
+                var fkValues=new Dictionary<string,string?>{{"@chosen","1"}};
+                var fkDesign=await designs.Create("طرح رابطه",fkQuery.QueryGuid,fkQuery.RevisionGuid,new[]{1},fkValues);
+                var fkBinding=Assert.Single(await profiles.Targets("query",fkDesign.Guid)).Binding;
+                var fkRequest=new ParameterProfileFkSuggestionsQuery("query",fkDesign.Guid,fkBinding);
+                Assert.True((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseFkSuggestions);
+                var fkResult=await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",fkRequest);
+                Assert.False(fkResult.ExecutionAllowed);
+                Assert.Equal(fkBinding,fkResult.Binding);Assert.Equal(fkDesign.Guid,fkResult.DesignGuid);
+                Assert.Equal(fkSuggestion,Assert.Single(fkResult.Suggestions));
+                foreach(var forged in new[]{fkBinding with{DatasetGuid=Guid.NewGuid()},fkBinding with{RevisionGuid=Guid.NewGuid()},
+                    fkBinding with{SqlParameter="@missing"},fkBinding with{FieldGuid=fkOtherField.GUID}})
+                    using(var denied=await http.PostAsJsonAsync(profileRoot+"/FkSuggestions",fkRequest with{Binding=forged}))
+                        Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                var fkNext=await store.Save(fkQuery.QueryGuid,fkQuery.RevisionGuid,fkDraft with{Sql="SELECT ParentId FROM dbo.LabFkChild WHERE OtherId = @chosen"});
+                Assert.Equal(fkSuggestion,Assert.Single((await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",fkRequest)).Suggestions));
+                var fkNextDesign=await designs.Create("طرح بدون پیشنهاد",fkNext.QueryGuid,fkNext.RevisionGuid,new[]{1},fkValues);
+                var fkNextBinding=Assert.Single(await profiles.Targets("query",fkNextDesign.Guid)).Binding;
+                Assert.Empty((await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",new ParameterProfileFkSuggestionsQuery("query",fkNextDesign.Guid,fkNextBinding))).Suggestions);
+                var fkLeftId=Guid.NewGuid();var fkRightId=Guid.NewGuid();
+                var fkLeft=new CompositionSourceRef(fkLeftId,"table",fkParentTable.GUID,null,null,new[]{fkParentField.GUID},new Dictionary<string,string?>());
+                var fkRight=new CompositionSourceRef(fkRightId,"query",null,fkQuery.QueryGuid,fkQuery.RevisionGuid,Array.Empty<Guid>(),fkValues);
+                var fkComposition=await composedDesigns.Create("طرح ترکیبی رابطه",new CompositionDefinition(1,DefinitionOf(fkLeft),DefinitionOf(fkRight),"inner",
+                    new[]{new DatasetJoinKey(new(fkLeftId,1),new(fkRightId,1))},new[]{new DatasetColumnRef(fkRightId,1)}),
+                    new CompositionRuntimeValues(fkLeft.Values,fkRight.Values));
+                var fkCompositionBinding=Assert.Single(await profiles.Targets("composition",fkComposition.Guid)).Binding;
+                Assert.Equal(fkRightId,fkCompositionBinding.DatasetGuid);
+                Assert.Equal(fkSuggestion,Assert.Single((await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",
+                    new ParameterProfileFkSuggestionsQuery("composition",fkComposition.Guid,fkCompositionBinding))).Suggestions));
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                Assert.Empty((await ProfilePost<ReportParameterFkSuggestionResult>("/FkSuggestions",fkRequest)).Suggestions);
+                fkGrants[0].IsDelete=false;fkGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/FkSuggestions",fkRequest))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                fkGrants[1].IsDelete=false;await db.SaveChangesAsync();
+                config["Report:DemoOrganizationGuid"]=Guid.NewGuid().ToString();
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/FkSuggestions",fkRequest))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                config["Report:DemoOrganizationGuid"]=org.ToString();
                 config["Report:EnableParameterFkSuggestions"]="false";
+                Assert.False((await http.GetFromJsonAsync<CustomQueryAuthorAccess>(root+"/Access"))!.CanUseFkSuggestions);
+                using(var denied=await http.PostAsJsonAsync(profileRoot+"/FkSuggestions",fkRequest))
+                    Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
                 await lookup.RequireValue(catalog.GUID,fkDestination,"1");
                 await app.StopAsync();
