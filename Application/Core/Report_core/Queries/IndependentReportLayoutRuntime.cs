@@ -1,0 +1,58 @@
+using System.Text;
+using System.Text.Json;
+using Application.Common.Exceptions;
+using Application.Core.Permission_core;
+using Application.Repository;
+using Microsoft.Extensions.Configuration;
+
+namespace Application.Core.Report_core.Queries;
+
+// Only server-owned persisted layouts reach the renderer. The same logical values
+// are used for authoring preflight, execution and final revision validation.
+public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore layouts,
+    IndependentReportPreviewService previews,ReportFieldPolicy policy,ExternalService external,IConfiguration configuration)
+{
+    private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
+    private static ServiceExeption Denied()=>new("پیش‌نمایش طرح گزارش در دسترس نیست یا نسخه آن تغییر کرده است.");
+
+    public async Task<IndependentLayoutPreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        CancellationToken ct=default)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if(id==Guid.Empty||supplied?.Count>100)throw Denied();
+            var json=JsonSerializer.Serialize(supplied,Json);
+            if(Encoding.UTF8.GetByteCount(json)>1_000_000)throw Denied();
+            var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(json,Json);
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            async Task CheckScope(bool complete=false)
+            {
+                if(!configuration.GetValue<bool>("Report:EnableIndependentTableLayouts")||
+                    (complete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))||
+                    policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+                token.ThrowIfCancellationRequested();
+            }
+            await CheckScope();
+            var saved=await layouts.Open(id,inputs,token);
+            var complete=saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+            await CheckScope(complete);
+            var result=await previews.PreviewSavedLayout(id,inputs,saved,token);
+            // Bound the new response separately from the legacy preview. Complete rows
+            // never leave the service, and excessive repeated group labels fail closed.
+            if(Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result,Json))>16_000_000)throw Denied();
+            var refreshed=await layouts.Open(id,inputs,token);
+            if(result.ReportGuid!=id||result.RevisionGuid!=saved?.RevisionGuid||
+                JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
+            await CheckScope(complete);
+            return result;
+        }
+        catch(JsonException){throw Denied();}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+}
