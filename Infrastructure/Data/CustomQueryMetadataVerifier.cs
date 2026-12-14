@@ -80,10 +80,28 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
     }
 
     // Internal composed path: both inputs are resolved by the application and verified on this session.
-    public async Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
+    public Task<CustomQueryPreviewData> PreviewComposition(string catalogName,ResolvedCompositionSource left,
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
         IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview=true,
         IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null)
+        =>RunComposition(catalogName,left,right,joinKind,keys,projection,organization,ct,preview,expectedSchema,false);
+
+    public async Task<CustomQueryCompleteData> ReadCompleteComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||expectedSchema==null)throw Denied();
+        var result=await RunComposition(catalogName,left,right,joinKind,keys,projection,organization,ct,true,expectedSchema,true);
+        if(result.HasMore||!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+        return new(Array.AsReadOnly(result.Columns.ToArray()),
+            Array.AsReadOnly(result.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(row.ToArray())).ToArray()));
+    }
+
+    private async Task<CustomQueryPreviewData> RunComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema,bool complete)
     {
         if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
             !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
@@ -99,7 +117,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                 :new ScopedTableDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.FieldGuids);
             var plan=ScopedDatasetComposition.Compile(Bind(left,a),Bind(right,b),joinKind,keys,projection,organization);
             var outputs=plan.Outputs.Select(o=>new ScopedQueryOutput(o.Ordinal,"c"+o.Ordinal,o.Label,o.SqlType)).ToArray();
-            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema);
+            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema,complete);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
