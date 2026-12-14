@@ -50,8 +50,12 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
         IndependentSavedLayout? layout,CancellationToken ct)
         =>ReadPreview(id,supplied,layout,ct);
 
+    internal Task<IndependentLayoutPreview> ReadForExport(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+        IndependentSavedLayout? layout,List<IndependentExportDataset> datasets,CancellationToken ct)
+        =>ReadPreview(id,supplied,layout,ct,datasets);
+
     private async Task<IndependentLayoutPreview> ReadPreview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
-        IndependentSavedLayout? layout,CancellationToken ct)
+        IndependentSavedLayout? layout,CancellationToken ct,List<IndependentExportDataset>? export=null)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -75,7 +79,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var saved=await store.Open(id,inputs,token);
             if(layout!=null&&(layout.ReportGuid!=id||layout.RevisionGuid==Guid.Empty))throw Denied();
             var document=layout==null?null:IndependentReportLayoutContract.Freeze(saved,layout.Document);
-            var needsComplete=document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+            var needsComplete=export!=null||document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
             void RequireComplete()
             {
                 if(needsComplete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
@@ -93,6 +97,8 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var totalRows=0;
             var completeRows=0;
             var groupCells=0;
+            long exportBytes=0;
+            long exportCells=0;
             var rendered=new Dictionary<Guid,IndependentRenderedTable>();
             foreach(var dataset in source.Identity.Manifest.Datasets)
             {
@@ -101,7 +107,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 var local=routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
                 var expected=saved.Schemas.Single(s=>s.DatasetGuid==dataset.DatasetGuid);
                 var table=document?.Tables.SingleOrDefault(t=>t.Table.DatasetGuid==dataset.DatasetGuid);
-                var complete=table?.Footer?.Scope is "dataset" or "group";
+                var complete=export!=null||table?.Footer?.Scope is "dataset" or "group";
                 RequireComplete();
                 IReadOnlyList<CustomQueryVerifiedColumn> columns;
                 IReadOnlyList<IReadOnlyList<string?>> rows;
@@ -181,9 +187,32 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                         }
                         else cells=ReportTableFooterContract.Evaluate(header.Layout,expected,footer,
                             new TableFooterSnapshot(dataset.DatasetGuid,footer.Scope,null,complete||!hasMore,
-                                complete?rows:sample)).Cells;
+                                footer.Scope=="visibleRows"?sample:complete?rows:sample)).Cells;
                     }
                     rendered.Add(table.Table.TableGuid,new(header,table.Footer,table.Grouping,cells,groups));
+                }
+                if(export!=null)
+                {
+                    var presentation=table==null?null:rendered[table.Table.TableGuid];
+                    var ordinals=presentation==null?columns.Select(c=>c.Ordinal).ToArray():
+                        presentation.Header.Layout.Columns.Select(c=>c.Field.Ordinal).ToArray();
+                    var projectedColumns=Array.AsReadOnly(ordinals.Select(n=>columns[n-1]).ToArray());
+                    exportCells+=(long)rows.Count*ordinals.Length;
+                    if(exportCells>500_000)throw Denied();
+                    var projected=new List<IReadOnlyList<string?>>(rows.Count);
+                    foreach(var row in rows)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var values=ordinals.Select(n=>row[n-1]).ToArray();
+                        // Bound the retained payload even across multiple datasets.
+                        foreach(var value in values)
+                        {
+                            exportBytes+=value==null?4:Encoding.UTF8.GetByteCount(value)+2L;
+                            if(exportBytes>8_000_000)throw Denied();
+                        }
+                        projected.Add(Array.AsReadOnly(values));
+                    }
+                    export.Add(new(dataset.DatasetGuid,dataset.Label,projectedColumns,projected.AsReadOnly(),presentation,sample.Count));
                 }
             }
             token.ThrowIfCancellationRequested();
