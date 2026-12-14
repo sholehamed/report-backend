@@ -4,3 +4,6 @@ Frontend #65 exact head f9d240eafcf061cde79a0b7b774666661c4d177d passed 49269959
 - Bound metadata samples limited to eight; freeze before verification, do not persist or treat as runtime values. Recheck draft lifetime, source targets and flags after metadata work. No changes to existing profile routes or default feature flags.
 - Update actual ApiExplorer/NSwag contract tests and restricted SQL HTTP fixture for root columns, bound declarations/columns, invalid revision/type, scope, disabled flags and discarded draft. Production static OpenAPI artifact remains deferred; exact-head full CI required.
 - Next: connect Angular query lookup controls to these endpoints, then saved inventory/reopen and independent preview. Independent FK suggestions remain separate.
+
+## CI follow-up
+Initial head 09eca3b8cd41d22c712c4272a655a6c7f51221d6, workflow 49272907120/job 151595497000: Release web build succeeded; test project compilation failed (CS0128 and consequent CS1061) because the newly introduced metadata response local `independentInputs` collided with an existing input array. Rename the response local to `independentInputCatalog` without changing assertions, production code or coverage. Full exact-head CI remains required.
