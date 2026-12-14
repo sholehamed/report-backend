@@ -13,7 +13,7 @@ public static class IndependentReportPrintHtml
     private static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
     private static ServiceExeption Denied()=>new("ساخت سند چاپی گزارش امکان‌پذیر نیست.");
 
-    public static void Write(IndependentPdfDocument document,TextWriter output,CancellationToken ct=default)
+    public static void Write(IndependentPdfDocument document,TextWriter output,CancellationToken ct=default,IndependentPrintFont? font=null)
     {
         ct.ThrowIfCancellationRequested();
         if(document==null||output==null||document.Datasets==null||document.Datasets.Count==0)throw Denied();
@@ -47,8 +47,15 @@ th {background:#e1eaf1;text-align:center;print-color-adjust:exact;-webkit-print-
 td.start {text-align:start} td.center {text-align:center} td.end {text-align:end}
 td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .meta {color:#465560;font-size:9pt}
-</style></head><body>
+</style>
 """);
+        if(font!=null)
+        {
+            W("<style>@font-face{font-family:ReportBundled;src:url(data:font/woff2;base64,");W(font.RegularBase64);
+            W(") format('woff2');font-weight:400;font-style:normal}@font-face{font-family:ReportBundled;src:url(data:font/woff2;base64,");W(font.BoldBase64);
+            W(") format('woff2');font-weight:700;font-style:normal}html{font-family:ReportBundled,sans-serif}</style>");
+        }
+        W("</head><body>");
         foreach(var d in document.Datasets)
         {
             ct.ThrowIfCancellationRequested();
