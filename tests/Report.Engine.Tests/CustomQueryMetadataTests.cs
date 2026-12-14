@@ -1899,6 +1899,14 @@ public class CustomQueryMetadataTests
                 ExpectHint(textFields[0],"text",true);ExpectHint(textFields[1],"text",true);
                 ExpectHint(textFields[2],null,true);ExpectHint(textFields[3],null);
                 ExpectHint(labelField,"text",true);ExpectHint(longLabelField,null);
+                // All role-filtered metadata used by the lookup designer must be non-cacheable.
+                foreach(var metadataRoute in new[]{"/Report/Report/Designer/Catalogs",
+                    "/Report/Report/Designer/Sources/"+catalog.GUID,descriptorRoute})
+                {
+                    using var metadataResponse=await http.GetAsync(metadataRoute);
+                    metadataResponse.EnsureSuccessStatusCode();
+                    Assert.True(metadataResponse.Headers.CacheControl?.NoStore==true);
+                }
                 var semanticJson=await http.GetStringAsync(descriptorRoute);
                 foreach(var forbidden in new[]{"LabLookupOptions","NumberValue","WideValue","InstantValue","maxLength","precision","scale","systemTypeId"})
                     Assert.DoesNotContain(forbidden,semanticJson);
@@ -1971,6 +1979,47 @@ public class CustomQueryMetadataTests
                     Assert.Equal(relation.selected,Assert.Single((await ProfilePost<ReportParameterLookupPage>("/Options",
                         new ParameterProfileOptionsQuery(relation.kind,relation.designGuid,suggestion.Source))).Options).Value);
                 }
+                // An authorized lookup/profile must not become usable under another organization or role.
+                // All error responses must be non-cacheable too; do not disclose SQL or protected option values.
+                var scopedRequests=new (string Route,object Body)[]{
+                    ("/Targets",new ParameterProfileTargetsQuery("query",viewDesign.Guid)),
+                    ("/Open",new ParameterProfileOpenQuery(savedViewProfile.Guid)),
+                    ("/Preview",new ParameterProfilePreviewQuery(savedViewProfile.Guid,null)),
+                    ("/SavedOptions",new ParameterProfileSavedOptionsQuery(savedViewProfile.Guid,viewParameter.Id,1,"نهایی")),
+                    ("/Options",new ParameterProfileOptionsQuery("query",viewDesign.Guid,viewSource)),
+                    ("/FkSuggestions",fkRequest),
+                    ("/QueryOptions",queryOptionRequest),
+                    ("/QuerySourceColumns",querySourceRequest),
+                    ("/QuerySourceInputs",boundDeclarationRequest),
+                    ("/BoundQuerySourceColumns",boundColumnRequest),
+                    ("/DependentOptions",draftOptionRequest),
+                    ("/DependentOptions",boundOptionRequest),
+                    ("/Validate",new ParameterProfileValidateCommand("query",viewDesign.Guid,viewDocument,null))
+                };
+                async Task AssertScopedDenials()
+                {
+                    foreach(var request in scopedRequests)
+                    {
+                        using var denied=await http.PostAsJsonAsync(profileRoot+request.Route,request.Body);
+                        Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
+                        Assert.True(denied.Headers.CacheControl?.NoStore==true);
+                        using var error=JsonDocument.Parse(await denied.Content.ReadAsStringAsync());
+                        Assert.Equal(JsonValueKind.Object,error.RootElement.ValueKind);
+                        Assert.Equal("message",Assert.Single(error.RootElement.EnumerateObject()).Name);
+                        var message=error.RootElement.GetProperty("message").GetString();
+                        Assert.False(string.IsNullOrWhiteSpace(message));
+                        foreach(var forbidden in new[]{"LabLookupOptions","LabLookupView","LabFkParent","پروژه نهایی",password})
+                            Assert.DoesNotContain(forbidden,message!);
+                    }
+                }
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await AssertScopedDenials();}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                try{await AssertScopedDenials();}
+                finally{http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");}
+                Assert.Equal("105",Assert.Single(Assert.Single((await ProfilePost<ReportParameterProfilePreview>("/Preview",
+                    new ParameterProfilePreviewQuery(savedViewProfile.Guid,null))).Rows)));
                 if(extended)
                 {
                     // Only disposable semantic identities and exact test values reach the browser.
