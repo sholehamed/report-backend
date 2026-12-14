@@ -15,6 +15,15 @@ public sealed class SourceColumn
     public bool IsPrimaryKey { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool? IsNullable { get; set; }
+    // Internal physical metadata; semantic APIs expose only derived compatibility.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public short? MaxLength { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte? Precision { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public byte? Scale { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool? LookupUnsupported { get; set; }
 }
 public sealed record RegisteredSourceField(Guid Guid, string ColumnName, string Label);
 public sealed record SqlSourceInfo(string ObjectType, string Schema, string Name, IReadOnlyList<SourceColumn> Columns)
@@ -59,6 +68,9 @@ public sealed class SqlSourceMetadata(DapperRepository repository)
                       CASE WHEN o.type = 'V' THEN 'View' ELSE 'Table' END AS ObjectType,
                       c.name AS ColumnName, ty.name AS DataType, CONVERT(int,c.system_type_id) AS SystemTypeId,
                       c.is_nullable AS IsNullable,
+                      c.max_length AS MaxLength, c.[precision] AS [Precision], c.scale AS Scale,
+                      CAST(CASE WHEN c.is_computed=1 OR c.is_hidden=1 OR c.is_masked=1 OR c.encryption_type IS NOT NULL
+                        OR c.user_type_id<>c.system_type_id THEN 1 ELSE 0 END AS bit) AS LookupUnsupported,
                       CAST(CASE WHEN EXISTS (
                         SELECT 1 FROM {db}.sys.indexes i
                         JOIN {db}.sys.index_columns ic ON i.object_id=ic.object_id AND i.index_id=ic.index_id
