@@ -156,4 +156,97 @@ public class IndependentDatasetContractTests
         var empty=IndependentDatasetContract.ResolveTargets(Manifest(a),new[]{source with{SqlInstances=Array.Empty<ResolvedIndependentSqlInstance>()}});
         Assert.Empty(empty.Targets);Assert.Empty(empty.Routes);
     }
+
+    [Fact]
+    public void IdentityRoundTripsAndRevalidatesWithoutPersistingSqlOrRuntimeTargets()
+    {
+        var a=Reference("اول");var b=Reference("دوم","composition");
+        var catalog=Guid.NewGuid();
+        var query=Resolve(a,catalog,Guid.NewGuid());
+        var left=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Draft(catalog,"@left"));
+        var right=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Draft(catalog,"@right"));
+        var composed=new ResolvedIndependentDataset(b.DatasetGuid,b.SourceKind,b.DesignGuid,catalog,new[]{left,right});
+        var saved=IndependentDatasetContract.CaptureIdentity(Manifest(a,b),new[]{query,composed});
+        var json=System.Text.Json.JsonSerializer.Serialize(saved);
+        Assert.DoesNotContain("SELECT",json);
+        Assert.DoesNotContain("dbo.Lab",json);
+        Assert.DoesNotContain("@left",json);
+        Assert.DoesNotContain("Targets",json);
+        var reopened=System.Text.Json.JsonSerializer.Deserialize<IndependentDatasetIdentity>(json)!;
+        var refreshed=IndependentDatasetContract.RevalidateIdentity(reopened,new[]{
+            composed with{SqlInstances=new[]{right,left}},query});
+        Assert.Equal(saved.Routes.OrderBy(r=>r.TargetInstanceGuid),refreshed.Routes.OrderBy(r=>r.TargetInstanceGuid));
+        Assert.Equal(catalog,refreshed.CatalogGuid);
+        var reordered=IndependentDatasetContract.RevalidateIdentity(reopened with{Routes=reopened.Routes.Reverse().ToArray()},
+            new[]{query,composed});
+        Assert.Equal(saved.Routes.ToArray(),reordered.Routes.ToArray());
+        var shared=Param("shared","42",refreshed.Targets.Select(t=>t.Binding).ToArray());
+        var bound=ReportParameterContract.Bind(new(1,new[]{shared}),refreshed.Targets,null,Guid.NewGuid());
+        Assert.Equal("42",bound.SqlValues[a.DatasetGuid]["@id"]);
+        Assert.Equal("42",bound.SqlValues[left.TargetInstanceGuid]["@left"]);
+        Assert.Equal("42",bound.SqlValues[right.TargetInstanceGuid]["@right"]);
+    }
+
+    [Fact]
+    public void RevalidationRejectsMissingDuplicatedSwappedAndStaleRoutes()
+    {
+        var a=Reference("ترکیب","composition");var catalog=Guid.NewGuid();
+        var left=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Draft(catalog));
+        var right=left with{SourceInstanceGuid=Guid.NewGuid(),TargetInstanceGuid=Guid.NewGuid(),RevisionGuid=Guid.NewGuid()};
+        var source=new ResolvedIndependentDataset(a.DatasetGuid,a.SourceKind,a.DesignGuid,catalog,new[]{left,right});
+        var saved=IndependentDatasetContract.CaptureIdentity(Manifest(a),new[]{source});
+        var l=saved.Routes[0];var r=saved.Routes[1];
+        foreach(var bad in new[]{
+            saved with{ContractVersion=2},saved with{CatalogGuid=Guid.Empty},saved with{CatalogGuid=Guid.NewGuid()},
+            saved with{Routes=Array.Empty<IndependentDatasetTargetRoute>()},saved with{Routes=null!},
+            saved with{Routes=new[]{l,l}},saved with{Routes=new[]{l,null!}},
+            saved with{Routes=new[]{l with{DatasetGuid=Guid.NewGuid()},r}},
+            saved with{Routes=new[]{l with{SourceInstanceGuid=Guid.NewGuid()},r}},
+            saved with{Routes=new[]{l with{TargetInstanceGuid=r.TargetInstanceGuid},r with{TargetInstanceGuid=l.TargetInstanceGuid}}},
+            saved with{Routes=new[]{l with{RevisionGuid=Guid.NewGuid()},r}},
+            saved with{Routes=new[]{l,r,r with{SourceInstanceGuid=Guid.NewGuid()}}}
+        })Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.RevalidateIdentity(bad,new[]{source}));
+        foreach(var changed in new[]{
+            source with{SqlInstances=new[]{left}},
+            source with{SqlInstances=new[]{left with{RevisionGuid=Guid.NewGuid()},right}},
+            source with{SqlInstances=new[]{left with{TargetInstanceGuid=Guid.NewGuid()},right}},
+            source with{SqlInstances=new[]{left with{TargetInstanceGuid=right.TargetInstanceGuid},right with{TargetInstanceGuid=left.TargetInstanceGuid}}},
+            source with{SqlInstances=new[]{left with{SourceInstanceGuid=Guid.NewGuid()},right}}
+        })Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.RevalidateIdentity(saved,new[]{changed}));
+    }
+
+    [Fact]
+    public void RepeatedImmutableDesignCannotResolveDifferentPinnedRevisionsOrInnerSources()
+    {
+        var a=Reference("اول");var b=Reference("دوم",design:a.DesignGuid);
+        var catalog=Guid.NewGuid();var x=Resolve(a,catalog,Guid.NewGuid());var y=Resolve(b,catalog,Guid.NewGuid());
+        Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.ResolveTargets(Manifest(a,b),new[]{x,y}));
+        var c=Reference("ترکیب اول","composition");var d=Reference("ترکیب دوم","composition",c.DesignGuid);
+        var inner=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid(),Draft(catalog));
+        var p=new ResolvedIndependentDataset(c.DatasetGuid,c.SourceKind,c.DesignGuid,catalog,new[]{inner});
+        var q=new ResolvedIndependentDataset(d.DatasetGuid,d.SourceKind,d.DesignGuid,catalog,
+            new[]{inner with{TargetInstanceGuid=Guid.NewGuid()}});
+        Assert.Equal(2,IndependentDatasetContract.ResolveTargets(Manifest(c,d),new[]{p,q}).Routes.Count);
+        Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.ResolveTargets(Manifest(c,d),
+            new[]{p,q with{SqlInstances=Array.Empty<ResolvedIndependentSqlInstance>()}}));
+        Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.ResolveTargets(Manifest(c,d),
+            new[]{p,q with{SqlInstances=new[]{q.SqlInstances[0] with{SourceInstanceGuid=Guid.NewGuid()}}}}));
+    }
+
+    [Fact]
+    public void EnforcesCombinedTargetBudgetAcrossIndependentlyValidSources()
+    {
+        var catalog=Guid.NewGuid();
+        var a=Reference("اول");var b=Reference("دوم");var c=Reference("سوم");
+        var names=Enumerable.Range(1,100).Select(i=>"@p"+i).ToArray();
+        var many=new CustomQueryDraft(1,catalog,"گزارش",
+            "SELECT Id FROM dbo.Lab WHERE "+string.Join(" AND ",names.Select(n=>"Id = "+n)),
+            names.Select(n=>new CustomQueryParameter(n,"عدد","integer",true,"user")).ToArray());
+        ResolvedIndependentDataset Many(IndependentDatasetReference d)
+            =>new(d.DatasetGuid,d.SourceKind,d.DesignGuid,catalog,
+                new[]{new ResolvedIndependentSqlInstance(d.DesignGuid,d.DatasetGuid,Guid.NewGuid(),many)});
+        var x=Many(a);var y=Many(b);var z=Resolve(c,catalog,Guid.NewGuid());
+        Assert.Equal(200,IndependentDatasetContract.ResolveTargets(Manifest(a,b),new[]{x,y}).Targets.Count);
+        Assert.Throws<ServiceExeption>(()=>IndependentDatasetContract.ResolveTargets(Manifest(a,b,c),new[]{x,y,z}));
+    }
 }
