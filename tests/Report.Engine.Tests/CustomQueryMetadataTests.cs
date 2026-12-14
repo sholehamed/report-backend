@@ -2467,6 +2467,43 @@ public class CustomQueryMetadataTests
                 var p35DraftRegistry=new IndependentReportDraftRegistry(p35DraftClock);
                 var p35Authoring=new IndependentReportDraftService(p35DraftRegistry,independentResolver,independentPreflight,
                     independentStore,store,policy,external,config,lookup,queryLookup);
+                // RPT-35F.1b: the saved authoring definition is readable without runtime samples.
+                var p35Definition=await p35Authoring.SavedDefinition(independentCascadeSaved.Guid);
+                Assert.Equal(independentCascadeSaved.Guid,p35Definition.Guid);
+                Assert.Equal(independentCascadeSaved.Name,p35Definition.Name);
+                Assert.False(p35Definition.MetadataVerified);
+                Assert.False(p35Definition.ExecutionAllowed);
+                Assert.Equal(catalog.GUID,p35Definition.CatalogGuid);
+                Assert.Equal(independentCascade.Identity.Manifest.Datasets.ToArray(),p35Definition.Manifest.Datasets.ToArray());
+                Assert.Equal(independentCascade.TargetCatalog.Targets.ToArray(),p35Definition.Targets.Select(t=>t.Target).ToArray());
+                Assert.Equal(independentCascadeDocument.Parameters.SelectMany(p=>p.Bindings).ToArray(),
+                    p35Definition.Parameters.Parameters.SelectMany(p=>p.Bindings).ToArray());
+                using(var p35DefinitionJson=System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(p35Definition)))
+                {
+                    var p35Root=p35DefinitionJson.RootElement;
+                    foreach(var hidden in new[]{"Identity","Routes","Schemas","Rows","Samples","SampleInputs","OwnerRoleGuid","OrganizationGuid"})
+                        Assert.False(p35Root.TryGetProperty(hidden,out _));
+                }
+                await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.SavedDefinition(Guid.NewGuid()));
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.SavedDefinition(independentCascadeSaved.Guid));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.SavedDefinition(independentCascadeSaved.Guid));}
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                config["Report:EnableIndependentDatasetDesigns"]="false";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.SavedDefinition(independentCascadeSaved.Guid));}
+                finally{config["Report:EnableIndependentDatasetDesigns"]="true";}
+                fkGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>p35Authoring.SavedDefinition(savedIndependent.Guid));}
+                finally{fkGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                using(var p35DefinitionCanceled=new CancellationTokenSource())
+                {
+                    p35DefinitionCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>p35Authoring.SavedDefinition(
+                        independentCascadeSaved.Guid,p35DefinitionCanceled.Token));
+                }
                 var p35Captured=await p35Authoring.Capture(independentManifest);
                 Assert.False(p35Captured.MetadataVerified);Assert.False(p35Captured.ExecutionAllowed);
                 Assert.Equal(p35DraftClock.Now.AddMinutes(15),p35Captured.ExpiresAt);
