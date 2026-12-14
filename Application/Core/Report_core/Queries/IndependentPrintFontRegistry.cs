@@ -35,6 +35,7 @@ public static class IndependentPrintFontRegistryContract
     // Hash both faces in a fixed order using their binary hashes, not names or paths.
     public static PrintFontAsset CreateBuiltIn(string family,string displayName,IndependentPrintFont font)
     {
+        if(font==null||!font.HasBold||font.RegularFormat!="woff2"||font.BoldFormat!="woff2")throw Denied();
         var regular=SHA256.HashData(Convert.FromBase64String(font.RegularBase64));
         var bold=SHA256.HashData(Convert.FromBase64String(font.BoldBase64));
         var version=Convert.ToHexString(SHA256.HashData(regular.Concat(bold).ToArray())).ToLowerInvariant();
