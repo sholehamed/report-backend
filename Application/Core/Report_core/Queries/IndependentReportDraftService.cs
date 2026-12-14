@@ -14,6 +14,14 @@ public sealed record IndependentReportDraftDto(Guid DraftGuid,DateTimeOffset Exp
     public bool MetadataVerified=>false;
     public bool ExecutionAllowed=>false;
 }
+// Saved authoring metadata only; does not establish live schema or execution permission.
+public sealed record IndependentReportSavedDefinition(Guid Guid,string Name,Guid CatalogGuid,
+    IndependentDatasetManifest Manifest,IReadOnlyList<IndependentReportDraftTarget> Targets,
+    ReportParameterDocument Parameters)
+{
+    public bool MetadataVerified=>false;
+    public bool ExecutionAllowed=>false;
+}
 public sealed record IndependentReportDraftValidation(IReadOnlyList<IndependentDatasetSchema> Schemas)
 {
     public bool MetadataVerified=>true;
@@ -68,13 +76,30 @@ public sealed class IndependentReportDraftService(IndependentReportDraftRegistry
         return JsonSerializer.Deserialize<T>(json,Json)??throw Denied();
     }
 
-    private static IndependentReportDraftDto Describe(IndependentReportDraftRegistry.Entry entry,IndependentDatasetSourceResolution resolved)
+    private static IReadOnlyList<IndependentReportDraftTarget> DescribeTargets(IndependentDatasetSourceResolution resolved)
     {
         var routes=resolved.TargetCatalog.Routes.ToDictionary(r=>r.TargetInstanceGuid);
-        var targets=resolved.TargetCatalog.Targets.Select(t=>new IndependentReportDraftTarget(
-            routes[t.Binding.DatasetGuid].DatasetGuid,t)).ToArray();
-        return new(entry.Id,entry.ExpiresAt,resolved.Identity.CatalogGuid,resolved.Identity.Manifest,Array.AsReadOnly(targets));
+        return Array.AsReadOnly(resolved.TargetCatalog.Targets.Select(t=>new IndependentReportDraftTarget(
+            routes[t.Binding.DatasetGuid].DatasetGuid,t)).ToArray());
     }
+
+    private static IndependentReportDraftDto Describe(IndependentReportDraftRegistry.Entry entry,IndependentDatasetSourceResolution resolved)
+        =>new(entry.Id,entry.ExpiresAt,resolved.Identity.CatalogGuid,resolved.Identity.Manifest,DescribeTargets(resolved));
+
+    // No sample values, output schemas, raw identity or route maps cross this boundary.
+    public Task<IndependentReportSavedDefinition> SavedDefinition(Guid id,CancellationToken ct=default)
+        =>Run(async(scope,token)=>
+        {
+            var saved=await store.ReadDefinition(id,token);
+            if(saved.Row.OwnerRoleGuid!=scope.Role||saved.Row.OrganizationGuid!=scope.Org||
+                saved.Parameters.ContractVersion!=1||saved.Parameters.Parameters==null||
+                saved.Parameters.Parameters.Count>100)throw Denied();
+            var source=await resolver.Reopen(saved.Identity,token);
+            if(await Scope()!=scope)throw Denied();
+            token.ThrowIfCancellationRequested();
+            return new IndependentReportSavedDefinition(saved.Row.GUID,saved.Row.Name,source.Identity.CatalogGuid,
+                source.Identity.Manifest,DescribeTargets(source),saved.Parameters);
+        },ct);
 
     public Task<IndependentReportDraftDto> Capture(IndependentDatasetManifest manifest,CancellationToken ct=default)
         =>Run(async(scope,token)=>
