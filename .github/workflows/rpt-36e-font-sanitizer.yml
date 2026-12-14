@@ -1,0 +1,30 @@
+name: RPT-36E font sanitizer
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
+      - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
+      - 'tests/Report.Engine.Tests/PrintFontSanitizerTests.cs'
+      - '.github/workflows/rpt-36e-font-sanitizer.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  sanitize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Provision test sanitizer and static font
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends opentype-sanitizer fonts-dejavu-core
+          echo "REPORT_FONT_OTS=$(command -v ots-sanitize)" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_SAMPLE=$(fc-match -f '%{file}' 'DejaVu Sans')" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+      - name: Run real font sanitizer acceptance
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter FullyQualifiedName~PrintFontSanitizerTests
