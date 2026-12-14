@@ -119,6 +119,21 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
                 if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION")||
                     permissions.Any(p=>p is not ("SELECT" or "VIEW DEFINITION")))throw Denied();
                 var projection=LookupViewProjection.Parse(view.Definition,registered.Schema,registered.EnName);
+                // Base projection execution must never bypass a column-level denial on the view.
+                // Require the actual projected columns, in order, and read-only permissions on every one.
+                var viewColumns=(await connection.QueryAsync<LookupViewColumnPermission>(Command("""
+                    SELECT c.name AS ColumnName,
+                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','SELECT',c.name,'COLUMN') AS CanSelect,
+                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','UPDATE',c.name,'COLUMN') AS CanUpdate
+                    FROM sys.views v
+                    JOIN sys.schemas s ON s.schema_id=v.schema_id
+                    JOIN sys.columns c ON c.object_id=v.object_id
+                    WHERE s.name COLLATE Latin1_General_100_BIN2=@schema
+                        AND v.name COLLATE Latin1_General_100_BIN2=@name
+                    ORDER BY c.column_id;
+                    """,new{objectName,schema=registered.Schema,name=registered.EnName},ct))).ToArray();
+                if(!viewColumns.Select(c=>c.ColumnName).SequenceEqual(projection.Columns,StringComparer.Ordinal)||
+                    viewColumns.Any(c=>c.CanSelect!=1||c.CanUpdate!=0))throw Denied();
                 var resolved=await source.ResolveViewBase(projection.BaseSchema,projection.BaseName,ct)??throw Denied();
                 if(resolved.Registered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||resolved.Registered.GUID==registered.GUID||
                     resolved.Registered.Schema!=projection.BaseSchema||resolved.Registered.EnName!=projection.BaseName)throw Denied();
@@ -141,6 +156,13 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         }
         var table=await ReadPhysical(connection,source.Registered,ct);
         return new(Guid.NewGuid(),source.Registered,table,source.Allowed,fields);
+    }
+
+    private sealed class LookupViewColumnPermission
+    {
+        public string ColumnName {get;set;}="";
+        public int? CanSelect {get;set;}
+        public int? CanUpdate {get;set;}
     }
 
     private sealed class LookupViewMetadata
