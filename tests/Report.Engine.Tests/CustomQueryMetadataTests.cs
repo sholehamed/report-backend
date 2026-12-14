@@ -2394,8 +2394,71 @@ public class CustomQueryMetadataTests
                 config["Report:EnableParameterViewLookups"]="false";
                 try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentViewSaved.Guid,null));}
                 finally{config["Report:EnableParameterViewLookups"]="true";}
+                // RPT-35E.2: discover options from the stored definition without requiring unrelated runtime inputs.
+                var independentOptions=new IndependentReportOptionsService(independentStore,independentResolver,policy,external,config,lookup,queryLookup);
+                var independentRootPage=await independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1);
+                Assert.Equal((await profiles.SavedOptions(boundProfile.Guid,regionParameter.Id,1)).Options.ToArray(),independentRootPage.Options.ToArray());
+                Assert.Equal(new[]{"2","5"},(await independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1,boundEmptyContext)).Options.Select(o=>o.Value));
+                Assert.Equal("6",Assert.Single((await independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1,BoundRegion("2"))).Options).Value);
+                Assert.Equal("5",Assert.Single((await independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1,boundEmptyContext,"5")).Options).Value);
+                var independentParents=new[]{new ReportParameterInput(boundArea.Id,new("value",new[]{"5"}))};
+                Assert.Equal(new ReportParameterOption("105","پروژه نهایی"),Assert.Single((await independentOptions.SavedOptions(
+                    independentCascadeSaved.Guid,childParameter.Id,1,independentParents,"نهایی")).Options));
+                Assert.Empty((await independentOptions.SavedOptions(independentCascadeSaved.Guid,childParameter.Id,1,boundEmptyContext)).Options);
+                Assert.Equal("100",Assert.Single((await independentOptions.SavedOptions(independentCascadeSaved.Guid,
+                    childParameter.Id,1,ParentInputs("6","2"))).Options).Value);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1,BoundRegion("900")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,boundArea.Id,1,CascadeInputs("5","105")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1,independentParents));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,childParameter.Id,1,ParentInputs("5","2")));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,Guid.NewGuid(),1));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,0));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1,search:new string('a',129)));
+                Assert.Equal("1",Assert.Single((await independentOptions.SavedOptions(independentLookupSaved.Guid,independentLookupParam.Id,1)).Options).Value);
+                Assert.Equal("105",Assert.Single((await independentOptions.SavedOptions(independentViewSaved.Guid,independentViewParam.Id,1,search:"نهایی")).Options).Value);
+                var independentRootQueryRef=new IndependentDatasetReference(Guid.NewGuid(),"گزینه کوئری مستقل","query",integerDesign.Guid);
+                var independentRootQuery=await independentResolver.Capture(new(1,new[]{independentRootQueryRef}));
+                var independentRootQueryParam=queryParameter with{Bindings=independentRootQuery.TargetCatalog.Targets.Select(t=>t.Binding).ToArray()};
+                var independentRootQuerySaved=await independentStore.Create("گزینه‌های کوئری مستقل",independentRootQuery.Identity,
+                    new(1,new[]{independentRootQueryParam}),null);
+                var independentQueryOptions=await independentOptions.SavedOptions(independentRootQuerySaved.Guid,independentRootQueryParam.Id,1,search:"نهایی");
+                Assert.Equal("105",Assert.Single(independentQueryOptions.Options).Value);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(savedIndependent.Guid,independentParam.Id,1));
+                foreach(var independentOptionFlag in new[]{"EnableParameterTableLookups","EnableParameterCascades","EnableParameterQueryLookups",
+                    "EnableParameterQueryInputBindings","EnableReportParameterProfiles","EnableIndependentDatasetLookups"})
+                {
+                    config["Report:"+independentOptionFlag]="false";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(
+                        independentCascadeSaved.Guid,childParameter.Id,1,independentParents));}
+                    finally{config["Report:"+independentOptionFlag]="true";}
+                }
+                parentGrant.IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(
+                    independentCascadeSaved.Guid,childParameter.Id,1,independentParents));}
+                finally{parentGrant.IsDelete=false;await db.SaveChangesAsync();}
+                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));}
+                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));}
+                finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                var independentOptionRef=await db.IndependentReportDataset.AsNoTracking().SingleAsync(r=>r.ReportDesignGuid==independentCascadeSaved.Guid&&r.Position==0);
+                await source.ExecuteAsync("UPDATE dbo.IndependentReportDataset SET Position=7 WHERE GUID=@id",new{id=independentOptionRef.GUID});
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));}
+                finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportDataset SET Position=0 WHERE GUID=@id",new{id=independentOptionRef.GUID});}
+                using(var independentOptionsCanceled=new CancellationTokenSource())
+                {
+                    independentOptionsCanceled.Cancel();
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>independentOptions.SavedOptions(
+                        independentCascadeSaved.Guid,regionParameter.Id,1,ct:independentOptionsCanceled.Token));
+                }
+                Assert.Equal("105",Assert.Single((await independentOptions.SavedOptions(
+                    independentCascadeSaved.Guid,childParameter.Id,1,independentParents)).Options).Value);
                 // The independent gate must not change existing profile behavior.
                 config["Report:EnableIndependentDatasetLookups"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>independentOptions.SavedOptions(independentCascadeSaved.Guid,regionParameter.Id,1));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.Preview(independentCascadeSaved.Guid,CascadeInputs("5","105")));
                 Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(boundProfile.Guid,CascadeInputs("5","105"))).Rows)));
                 config["Report:EnableIndependentDatasetDesigns"]="false";
