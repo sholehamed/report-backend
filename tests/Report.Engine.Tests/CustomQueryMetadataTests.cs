@@ -2829,11 +2829,54 @@ public class CustomQueryMetadataTests
                 Assert.Equal("105",Assert.Single(Assert.Single((await profiles.Preview(savedViewProfile.Guid,null)).Rows)));
                 if(extended)
                 {
-                    // Only disposable semantic identities and exact test values reach the browser.
-                    await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
-                        designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
-                        revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id,scalars,view=new{designGuid=viewDesign.Guid,tableSource=viewSource,selected="105",label="پروژه نهایی",search="نهایی"},
-                        foreignKeys=new{cases=relations,source=fkDestination,sourceLabel=fkSuggestion.SourceLabel,valueLabel=fkSuggestion.ValueLabel,emptyDesignGuid=fkNextDesign.Guid}});
+                    // All negative tests above ran with their original feature gates. Re-enable
+                    // independent authoring only for this disposable extended browser session.
+                    config["Report:EnableIndependentDatasetDesigns"]="true";
+                    config["Report:EnableIndependentDatasetLookups"]="true";
+                    try
+                    {
+                        var independentBrowserAccess=await IndependentAccess();
+                        Assert.True(independentBrowserAccess.CanUseIndependentReports&&independentBrowserAccess.CanUseIndependentLookups&&
+                            independentBrowserAccess.CanDesign&&independentBrowserAccess.CanCompose&&
+                            independentBrowserAccess.CanUseTableOptions&&independentBrowserAccess.CanUseParameterCascades&&
+                            independentBrowserAccess.CanUseQueryOptions&&independentBrowserAccess.CanUseQueryInputBindings);
+                        var browserCascade=await IndependentPost<IndependentReportSavedDefinition>("Definition",
+                            new IndependentReportDefinitionQuery(httpCascadeSaved.Guid));
+                        var browserMixed=await IndependentPost<IndependentReportSavedDefinition>("Definition",
+                            new IndependentReportDefinitionQuery(httpSaved.Guid));
+                        Assert.Equal(catalog.GUID,browserCascade.CatalogGuid);
+                        Assert.Equal(catalog.GUID,browserMixed.CatalogGuid);
+                        Assert.Equal(2,browserCascade.Manifest.Datasets.Count);
+                        Assert.All(browserCascade.Manifest.Datasets,d=>Assert.Equal(cascadeDesign.Guid,d.DesignGuid));
+                        Assert.Equal(3,browserMixed.Manifest.Datasets.Count);
+                        Assert.Contains(browserMixed.Manifest.Datasets,d=>d.SourceKind=="query");
+                        Assert.Contains(browserMixed.Manifest.Datasets,d=>d.SourceKind=="composition");
+                        Assert.All((await IndependentPost<IndependentReportPreview>("Preview",
+                            new IndependentReportPreviewQuery(browserCascade.Guid,CascadeInputs("5","105")))).Datasets,
+                            d=>Assert.Equal("105",Assert.Single(Assert.Single(d.Rows))));
+                        Assert.All((await IndependentPost<IndependentReportPreview>("Preview",
+                            new IndependentReportPreviewQuery(browserMixed.Guid))).Datasets,
+                            d=>Assert.Equal("1",Assert.Single(Assert.Single(d.Rows))));
+                        // Publish only semantic identities and known disposable test values.
+                        await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
+                            designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
+                            revisionGuid=areaLookupQuery.RevisionGuid,regionId=regionParameter.Id,areaId=boundArea.Id,childId=childParameter.Id,scalars,view=new{designGuid=viewDesign.Guid,tableSource=viewSource,selected="105",label="پروژه نهایی",search="نهایی"},
+                            foreignKeys=new{cases=relations,source=fkDestination,sourceLabel=fkSuggestion.SourceLabel,valueLabel=fkSuggestion.ValueLabel,emptyDesignGuid=fkNextDesign.Guid},
+                            independent=new{
+                                cascadeReportGuid=browserCascade.Guid,cascadeReportName=browserCascade.Name,
+                                cascadeDesignGuid=cascadeDesign.Guid,
+                                mixedReportGuid=browserMixed.Guid,mixedReportName=browserMixed.Name,
+                                mixedSources=browserMixed.Manifest.Datasets.Select(d=>new{d.Label,d.SourceKind,d.DesignGuid}).ToArray(),
+                                first=new{region="1",area="5",child="105"},
+                                alternate=new{region="2",area="6",child="100"},
+                                deniedChild="900"
+                            }});
+                    }
+                    finally
+                    {
+                        config["Report:EnableIndependentDatasetLookups"]="false";
+                        config["Report:EnableIndependentDatasetDesigns"]="false";
+                    }
                 }
                 await app.StopAsync();
             }
