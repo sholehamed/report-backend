@@ -5,8 +5,8 @@ using Application.Common.Exceptions;
 namespace Application.Core.Report_core.Queries;
 
 // PDF-specific presentation DTO: no source identities, SQL metadata, GUIDs or runtime inputs.
-// The browser paginates and shapes Persian text using the same offline-capable PDF engine
-// as legacy report exports. It does not evaluate totals or authorize any rows.
+// Internal printable model for server-side HTML and headless Chromium.
+// Rendering does not evaluate totals or authorize any rows. No public raw-data endpoint.
 public sealed record IndependentPdfColumn(int Width,string Alignment);
 public sealed record IndependentPdfCell(int Row,int Column,int RowSpan,int ColSpan,string? Text);
 public sealed record IndependentPdfKey(string Label,string? Value);
@@ -97,7 +97,7 @@ public static class IndependentReportPdfDocument
                 h?.Layout.RepeatHeader??true,rows.AsReadOnly(),footer,d.PreviewSampleRowCount));
         }
         var document=new IndependentPdfDocument(snapshot.Name,result.AsReadOnly());
-        // Bound the actual response representation (including JSON escaping).
+        // Preserve the existing buffered-document budget until the streaming/spool path replaces it.
         if(JsonSerializer.SerializeToUtf8Bytes(document,Json).Length>24_000_000)throw Denied();
         ct.ThrowIfCancellationRequested();
         return document;
