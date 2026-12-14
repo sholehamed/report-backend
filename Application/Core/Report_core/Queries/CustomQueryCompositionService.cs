@@ -32,6 +32,11 @@ public interface ICustomQueryCompositionVerifier
         ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
         IReadOnlyList<DatasetColumnRef> projection,Guid organization,CancellationToken ct,bool preview=true,
         IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null);
+    Task<CustomQueryCompleteData> ReadCompleteComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+        =>throw new ServiceExeption("دریافت کامل مجموعه داده در دسترس نیست.");
 }
 
 // No public endpoint in this phase. The server resolves all catalog/source metadata and grants.
@@ -102,8 +107,7 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
     public async Task<IReadOnlyList<CustomQueryVerifiedColumn>> Verify(CompositionPreviewRequest request,CancellationToken ct=default)
         =>(await Run(request,false,null,ct)).Columns;
 
-    private async Task<CompositionPreviewResult> Run(CompositionPreviewRequest request,bool preview,
-        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema,CancellationToken ct)
+    private void RequireRequest(CompositionPreviewRequest request)
     {
         if(!configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
             !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
@@ -113,6 +117,12 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
             (request.Left.Kind!="query"&&request.Right.Kind!="query")||
             request.JoinKind is not ("inner" or "left")||request.Keys==null||request.Keys.Count is <1 or >8||
             request.Projection==null||request.Projection.Count is <1 or >64)throw Denied();
+    }
+
+    private async Task<CompositionPreviewResult> Run(CompositionPreviewRequest request,bool preview,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema,CancellationToken ct)
+    {
+        RequireRequest(request);
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
         try
@@ -133,4 +143,50 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
+    internal async Task<CustomQueryCompleteData> ReadComplete(CompositionPreviewRequest request,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+    {
+        void RequireComplete()
+        {
+            RequireRequest(request);
+            if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+                expectedSchema==null||expectedSchema.Count!=request.Projection.Count)throw Denied();
+        }
+        RequireComplete();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        try
+        {
+            var token=budget.Token;
+            token.ThrowIfCancellationRequested();
+            if(!await store.CanAuthor())throw Denied();
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            var left=await Resolve(request.Left,role.Value,token);
+            var right=await Resolve(request.Right,role.Value,token);
+            if(left.Registered.SqlDatabaseGUID!=right.Registered.SqlDatabaseGUID)throw Denied();
+            var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==left.Registered.SqlDatabaseGUID,token);
+            if(catalog==null||catalog.IsDelete||string.IsNullOrWhiteSpace(catalog.EnName))throw Denied();
+            var result=await verifier.ReadCompleteComposition(catalog.EnName,left,right,request.JoinKind,request.Keys,
+                request.Projection,org,expectedSchema,token);
+            if(!expectedSchema.SequenceEqual(result.Columns)||result.Rows.Count>ReportTableFooterContract.MaxRows||
+                result.Rows.Any(row=>row==null||row.Count!=result.Columns.Count))throw Denied();
+
+            static bool SameSource(ResolvedCompositionSource first,ResolvedCompositionSource second)
+                =>first.Registered.GUID==second.Registered.GUID&&
+                    first.Registered.SqlDatabaseGUID==second.Registered.SqlDatabaseGUID&&
+                    first.Registered.Schema==second.Registered.Schema&&first.Registered.EnName==second.Registered.EnName&&
+                    first.Allowed.Select(f=>f.GUID).OrderBy(x=>x).SequenceEqual(second.Allowed.Select(f=>f.GUID).OrderBy(x=>x));
+            if(!SameSource(left,await Resolve(request.Left,role.Value,token))||
+                !SameSource(right,await Resolve(request.Right,role.Value,token)))throw Denied();
+            var refreshedCatalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==catalog.GUID,token);
+            if(refreshedCatalog==null||refreshedCatalog.IsDelete||refreshedCatalog.EnName!=catalog.EnName||
+                policy.Role!=role||await external.GetCurrentOrgLocation()!=org||!await store.CanAuthor())throw Denied();
+            RequireComplete();token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
 }
