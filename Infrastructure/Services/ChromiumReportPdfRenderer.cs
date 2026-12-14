@@ -50,7 +50,7 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled"))throw Unavailable();
         ReportPdfBundle? assets;
         try{assets=bundle.Value;}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         {throw Unavailable();}
         var executable=string.IsNullOrWhiteSpace(configuredExecutable)?assets?.Executable:configuredExecutable;
         if(string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw Unavailable();
