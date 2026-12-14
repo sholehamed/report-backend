@@ -4,7 +4,7 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record CustomQueryDraftItem(Guid QueryGuid,Guid RevisionGuid,int Version,string Title,DateTime Created);
 public sealed record CustomQueryDraftPage(int Page,bool HasMore,IReadOnlyList<CustomQueryDraftItem> Items);
-public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false,bool CanDesign=false,bool CanCompose=false,bool CanManageParameters=false,bool CanUseTableOptions=false,bool CanUseParameterCascades=false,bool CanUseQueryOptions=false,bool CanUseQueryInputBindings=false,bool CanUseViewOptions=false,bool CanUseFkSuggestions=false,bool CanUseIndependentReports=false,bool CanUseIndependentLookups=false)
+public sealed record CustomQueryAuthorAccess(bool CanAuthor,bool CanPreview=false,bool CanDesign=false,bool CanCompose=false,bool CanManageParameters=false,bool CanUseTableOptions=false,bool CanUseParameterCascades=false,bool CanUseQueryOptions=false,bool CanUseQueryInputBindings=false,bool CanUseViewOptions=false,bool CanUseFkSuggestions=false,bool CanUseIndependentReports=false,bool CanUseIndependentLookups=false,bool CanUseIndependentTableLayouts=false)
 {
     public bool ExecutionAllowed=>false;
 }
@@ -47,7 +47,8 @@ public sealed class CustomQueryAuthorHandler(CustomQueryDraftStore store,IConfig
             canAuthor&&ReportParameterProfileHandler.QueryInputBindingsEnabled(configuration),
             canAuthor&&ReportParameterProfileHandler.ViewOptionsEnabled(configuration),
             canAuthor&&ReportParameterProfileHandler.FkSuggestionsEnabled(configuration),
-            canUseIndependentReports,canUseIndependentLookups);
+            canUseIndependentReports,canUseIndependentLookups,
+            canUseIndependentReports&&configuration.GetValue<bool>("Report:EnableIndependentTableLayouts"));
     }
     public Task<CustomQueryDraftPage> Handle(CustomQueryListQuery request,CancellationToken ct)
         =>store.List(request.CatalogGuid,request.Page,ct);
