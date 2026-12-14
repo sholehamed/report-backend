@@ -1,0 +1,13 @@
+# RPT-35C.3a — Independent report storage schema
+
+RPT-35C.2 (#74) merged after exact-head workflow 49229847999, job 151450947964: 293/293, zero failures or skips. Merge 026a2186cf7fbc296803f30010171e2209bc07fc.
+
+## Storage
+- Add IndependentReportDesign (owner role, organization, catalog FK, name, created timestamp, versioned identity/parameter/schema JSON) and IndependentReportDataset (relational reference index). Each occurrence has a separate row GUID and container-local DatasetGuid, position 0–7, and exactly one saved QueryReportDesign or ComposedReportDesign FK. Unique container/dataset and container/position indexes, restrictive foreign keys for catalog, parent and saved source designs. Repeated source designs remain allowed. Existing entities and execution paths unchanged.
+- The next store service must create parent and reference rows atomically after live preflight, enforce scoped access, verify JSON against relational references and revalidate source identity/schema on reopen. Only server-owned identities and verified schema may be persisted. No sample runtime values or result rows; parameter definitions may include configured defaults. SQL constraints do not validate JSON content, role/org membership, contiguous positions or require at least one child; the store must enforce those invariants. No public endpoint or runtime activation in this slice.
+
+## Upgrade / rollback
+- Follow the repository's existing manual additive upgrade pattern: docs/sql/RPT-35C3-independent-report.sql (SQL Server) or RPT-35C3-independent-report.postgresql.sql (PostgreSQL), on the report metadata database after RPT-33B.1. Not on a source data database. Both scripts are transactional and rerunnable for the intended schema; they do not repair arbitrary existing schema drift. Backup and review before deployment.
+- No existing tables/data modified. If rollback is necessary, disable the feature, back up/export any new designs, then drop IndependentReportDataset before IndependentReportDesign; do not remove upstream tables. Rollback would delete new definitions. No migration executed against production.
+- Real SQL fixture rewinds the dependent tables in FK order, replays the upgrade twice, inserts the verified identity/parameters/schema through EF, reads them in a fresh context and checks duplicate occurrence/position, invalid position, missing/both sources, missing FK references and restrictive deletion. Existing custom-query upgrade fixture also replays the new script. SQL Server CI pending; PostgreSQL script supplied but not executed by the current CI.
+- RPT-35C.3b: implement scoped persistence service and safe reopen/metadata revalidation. RPT-35D: independent preview execution and shared parameter routing.
