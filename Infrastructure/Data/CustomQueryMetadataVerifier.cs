@@ -25,8 +25,21 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         return Run(draft,catalogName,registered,allowed,organization,values,true,ct);
     }
 
+    public async Task<CustomQueryCompleteData> ReadComplete(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||expectedSchema==null)throw Denied();
+        var result=await Run(draft,catalogName,registered,allowed,organization,values,true,ct,expectedSchema,true);
+        if(result.HasMore||!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
+        return new(Array.AsReadOnly(result.Columns.ToArray()),
+            Array.AsReadOnly(result.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(row.ToArray())).ToArray()));
+    }
+
     private async Task<CustomQueryPreviewData> Run(CustomQueryDraft draft,string catalogName,Table registered,
-        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,bool preview,CancellationToken ct)
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,bool preview,CancellationToken ct,
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null,bool complete=false)
     {
         if(!configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||draft.CatalogGuid!=registered.SqlDatabaseGUID||
             string.IsNullOrWhiteSpace(catalogName))throw Denied();
@@ -36,7 +49,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var physical=await ReadPhysical(connection,registered,ct);
             var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
             var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
-            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct);
+            return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema,complete);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
@@ -491,7 +504,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     private static async Task<CustomQueryPreviewData> DescribeAndRead(SqlConnection connection,string statement,
         DynamicParameters parameters,string declarations,IReadOnlyList<ScopedQueryOutput> outputs,bool preview,CancellationToken ct,
-        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null)
+        IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null,bool complete=false)
     {
         CommandDefinition Cmd(string sql,object? args=null)=>Command(sql,args,ct);
             // SQL Server describes the generated SELECT without executing its result rows.
@@ -519,7 +532,10 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             if(!preview)return new(result,Array.Empty<IReadOnlyList<string?>>(),false);
             if(result.Count>64||result.Any(c=>c.MaxLength<0||c.MaxLength>8000))throw Denied();
             // The input SQL is never sent. Bound the generated result, not the underlying aggregate.
-            var sql="SELECT TOP (101) * FROM ("+statement+") AS [preview]";
+            var limit=complete?ReportTableFooterContract.MaxRows:100;
+            var maxChars=complete?4_000_000:250_000;
+            // Both bounds are server constants. The sentinel row detects overflow, not a page.
+            var sql="SELECT TOP ("+(limit+1).ToString(CultureInfo.InvariantCulture)+") * FROM ("+statement+") AS [preview]";
             await using var reader=await connection.ExecuteReaderAsync(Cmd(sql,parameters));
             if(reader.FieldCount!=result.Count)throw Denied();
             for(var i=0;i<reader.FieldCount;i++)
@@ -529,14 +545,14 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var hasMore=false;
             while(await reader.ReadAsync(ct))
             {
-                if(data.Count==100){hasMore=true;break;}
+                if(data.Count==limit){if(complete)throw Denied();hasMore=true;break;}
                 var row=new string?[result.Count];
                 for(var i=0;i<row.Length;i++)
                 {
                     if(await reader.IsDBNullAsync(i,ct))continue;
                     row[i]=Cell(reader.GetValue(i));
                     totalChars+=row[i]!.Length;
-                    if(row[i]!.Length>8000||totalChars>250000)throw Denied();
+                    if(row[i]!.Length>8000||totalChars>maxChars)throw Denied();
                 }
                 data.Add(row);
             }
