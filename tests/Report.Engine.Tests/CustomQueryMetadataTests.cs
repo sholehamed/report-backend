@@ -2590,6 +2590,21 @@ public class CustomQueryMetadataTests
                         Assert.Empty(rendered.Tables[0].Cells);
                         Assert.Empty(rendered.Tables[1].Groups);
                         Assert.Equal(new[]{"104","1283.36","104"},rendered.Tables[1].Cells.Select(cell=>cell.Value));
+                        config["Report:EnableIndependentLayoutExport"]="true";
+                        try
+                        {
+                            var snapshot=await layoutRuntime.CaptureExport(wideSaved.Guid,savedLayout.RevisionGuid,null);
+                            var grouped=Assert.Single(snapshot.Datasets.Where(d=>d.Table?.Footer?.Scope=="group"));
+                            Assert.Equal(104,grouped.Rows.Count);
+                            Assert.Equal(100,grouped.PreviewSampleRowCount);
+                            Assert.Equal(group.RowCount,Assert.Single(grouped.Table!.Groups).RowCount);
+                            Assert.Equal(group.Cells.Select(c=>c.Value),Assert.Single(grouped.Table.Groups).Cells.Select(c=>c.Value));
+                            var emptyExport=await layoutRuntime.CaptureExport(wideSaved.Guid,savedLayout.RevisionGuid,
+                                new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                            Assert.All(emptyExport.Datasets,d=>Assert.Empty(d.Rows));
+                            Assert.All(emptyExport.Datasets,d=>Assert.Equal(0,d.PreviewSampleRowCount));
+                        }
+                        finally{config["Report:EnableIndependentLayoutExport"]="false";}
                         var changed=await layoutRuntime.Preview(wideSaved.Guid,
                             new[]{new ReportParameterInput(rightDecimal.Id,new("value",new[]{"0.1"}))});
                         Assert.Equal(new[]{"1283.36","1283.36","104"},Assert.Single(changed.Tables[0].Groups).Cells.Select(cell=>cell.Value));
