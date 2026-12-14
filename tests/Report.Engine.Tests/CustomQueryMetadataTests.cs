@@ -110,13 +110,15 @@ public class CustomQueryMetadataTests
             loginCreated=true;
             await using var source=new SqlConnection(admin.ConnectionString);
             await source.OpenAsync();
-            await source.ExecuteAsync("DROP TABLE dbo.IndependentReportDataset; DROP TABLE dbo.IndependentReportDesign; DROP TABLE dbo.ReportParameterProfile; DROP TABLE dbo.QueryReportDesign;");
+            await source.ExecuteAsync("DROP TABLE dbo.IndependentReportLayout; DROP TABLE dbo.IndependentReportDataset; DROP TABLE dbo.IndependentReportDesign; DROP TABLE dbo.ReportParameterProfile; DROP TABLE dbo.QueryReportDesign;");
             var upgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-32A-query-report-design.sql"));
             await source.ExecuteAsync(upgrade);await source.ExecuteAsync(upgrade);
             var parameterUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-33B1-parameter-profile.sql"));
             await source.ExecuteAsync(parameterUpgrade);await source.ExecuteAsync(parameterUpgrade);
             var independentUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-35C3-independent-report.sql"));
             await source.ExecuteAsync(independentUpgrade);await source.ExecuteAsync(independentUpgrade);
+                var layoutUpgrade=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-36D1-independent-layout.sql"));
+                await source.ExecuteAsync(layoutUpgrade);await source.ExecuteAsync(layoutUpgrade);
             await source.ExecuteAsync("""
                 CREATE TABLE dbo.LabRows(Id int NOT NULL, Score decimal(12,2) NULL,
                   ComputedScore AS (Score+1), Secret int NULL, OrgLocationGUID uniqueidentifier NOT NULL, IsDeleted bit NOT NULL);
@@ -2536,6 +2538,82 @@ public class CustomQueryMetadataTests
                     }));
                 }
                 var wideFooters=wideSaved.Schemas.Select(FooterRequestFor).Reverse().ToArray();
+
+                // RPT-36D.1: independent layout persistence, without modifying saved data sources.
+                var layoutStore=new IndependentReportLayoutStore(db,independentStore,policy,external,config);
+                var layoutDocument=new IndependentLayoutDocument(1,wideFooters.Select((req,i)=>{
+                    if(i==0)
+                    {
+                        var grouping=new TableGrouping(1,Guid.NewGuid(),new[]{req.Table.Columns[0].ColumnGuid});
+                        return new IndependentTableDesign(req.Table,req.Footer with{Scope="group",GroupGuid=grouping.GroupingGuid},grouping);
+                    }
+                    return new IndependentTableDesign(req.Table,req.Footer);
+                }).ToArray());
+                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,layoutDocument,null));
+                config["Report:EnableIndependentTableLayouts"]="true";
+                try
+                {
+                    Assert.Null(await layoutStore.Open(wideSaved.Guid,null));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,Guid.NewGuid(),layoutDocument,null));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,
+                        layoutDocument with{Tables=new[]{layoutDocument.Tables[0],layoutDocument.Tables[0]}},null));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,
+                        layoutDocument with{Tables=new[]{layoutDocument.Tables[0] with{Grouping=null}}},null));
+                    var savedLayout=await layoutStore.Save(wideSaved.Guid,null,layoutDocument,null);
+                    Assert.Equal(wideSaved.Guid,savedLayout.ReportGuid);Assert.NotEqual(Guid.Empty,savedLayout.RevisionGuid);
+                    Assert.Equal(layoutDocument.Tables.Select(t=>t.Table.TableGuid),savedLayout.Document.Tables.Select(t=>t.Table.TableGuid));
+                    Assert.Equal(layoutDocument.Tables[0].Grouping!.GroupingGuid,savedLayout.Document.Tables[0].Grouping!.GroupingGuid);
+                    await using(var freshLayoutDb=new ApplicationDbContext(options,new AuthService(accessor)))
+                    {
+                        var freshLayout=await freshLayoutDb.IndependentReportLayout.AsNoTracking().SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
+                        Assert.Equal(savedLayout.RevisionGuid,freshLayout.RevisionGuid);
+                        Assert.Equal(64,freshLayout.SourceStamp.Length);
+                        Assert.Equal(JsonSerializer.Serialize(savedLayout.Document,new JsonSerializerOptions(JsonSerializerDefaults.Web)),freshLayout.DocumentJson);
+                    }
+                    var reopenedLayout=await layoutStore.Open(wideSaved.Guid,null);
+                    Assert.NotNull(reopenedLayout);Assert.Equal(savedLayout.RevisionGuid,reopenedLayout!.RevisionGuid);
+                    Assert.Equal(JsonSerializer.Serialize(savedLayout.Document),JsonSerializer.Serialize(reopenedLayout.Document));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,null,layoutDocument,null));
+                    var replacementLayout=await layoutStore.Save(wideSaved.Guid,savedLayout.RevisionGuid,layoutDocument with{
+                        Tables=layoutDocument.Tables.Select(t=>t with{Table=t.Table with{RepeatHeader=false}}).ToArray()},null);
+                    Assert.NotEqual(savedLayout.RevisionGuid,replacementLayout.RevisionGuid);
+                    Assert.All(replacementLayout.Document.Tables,t=>Assert.False(t.Table.RepeatHeader));
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,savedLayout.RevisionGuid,layoutDocument,null));
+                    Assert.Equal(replacementLayout.RevisionGuid,(await layoutStore.Open(wideSaved.Guid,null))!.RevisionGuid);
+                    var storedLayout=await db.IndependentReportLayout.AsNoTracking().SingleAsync(r=>r.ReportDesignGuid==wideSaved.Guid);
+                    await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET SourceStamp=@stamp WHERE GUID=@id",new{stamp=new string('0',64),id=storedLayout.GUID});
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));}
+                    finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET SourceStamp=@stamp WHERE GUID=@id",new{stamp=storedLayout.SourceStamp,id=storedLayout.GUID});}
+                    await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET DocumentJson=N'{}' WHERE GUID=@id",new{id=storedLayout.GUID});
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));}
+                    finally{await source.ExecuteAsync("UPDATE dbo.IndependentReportLayout SET DocumentJson=@json WHERE GUID=@id",new{json=storedLayout.DocumentJson,id=storedLayout.GUID});}
+                    config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));}
+                    finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                    accessor.HttpContext!.Request.Headers["UserRole"]="102";
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,replacementLayout.RevisionGuid,layoutDocument,null));}
+                    finally{accessor.HttpContext.Request.Headers["UserRole"]="101";config["Report:CustomQueryAuthorRoles:1"]=null;}
+                    grants[1].IsDelete=true;await db.SaveChangesAsync();
+                    try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));}
+                    finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                    using(var layoutCanceled=new CancellationTokenSource())
+                    {
+                        layoutCanceled.Cancel();
+                        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>layoutStore.Open(wideSaved.Guid,null,layoutCanceled.Token));
+                    }
+                    var clearedLayout=await layoutStore.Save(wideSaved.Guid,replacementLayout.RevisionGuid,
+                        new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>()),null);
+                    Assert.Empty((await layoutStore.Open(wideSaved.Guid,null))!.Document.Tables);
+                    Assert.Equal(clearedLayout.RevisionGuid,(await layoutStore.Open(wideSaved.Guid,null))!.RevisionGuid);
+                    Assert.Equal(1,await db.IndependentReportLayout.CountAsync(r=>r.ReportDesignGuid==wideSaved.Guid));
+                    Assert.Equal(widePreview.Datasets.SelectMany(d=>d.Rows).SelectMany(row=>row),
+                        (await independentPreview.Preview(wideSaved.Guid,null)).Datasets.SelectMany(d=>d.Rows).SelectMany(row=>row));
+                }
+                finally{config["Report:EnableIndependentTableLayouts"]="false";}
+                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Open(wideSaved.Guid,null));
+
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.EvaluateDatasetFooters(wideSaved.Guid,null,wideFooters));
                 config["Report:EnableTableFooterDatasetTotals"]="true";
                 try
