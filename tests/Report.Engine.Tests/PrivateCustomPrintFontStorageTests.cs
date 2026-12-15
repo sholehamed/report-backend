@@ -186,4 +186,46 @@ public class PrivateCustomPrintFontStorageTests
         }
         finally{if(Directory.Exists(root))Directory.Delete(root,true);}
     }
+
+    [Fact]
+    public void ListsOnlyOwnedImmutableVersionsWithStableOrderEvenAfterQuotaReduction()
+    {
+        var root=Root();var org=Guid.NewGuid();var other=Guid.NewGuid();var role=Guid.NewGuid();var family=Guid.NewGuid();
+        try
+        {
+            var store=Store(root);
+            Assert.Empty(store.List(org));
+            Assert.False(Directory.Exists(root));
+            var first=store.Retain(org,role,family,"Z","rights",Face(1),null);
+            var second=store.Retain(org,role,family,"A","rights",Face(2),Face(3));
+            var foreign=store.Retain(other,role,Guid.NewGuid(),"Other","rights",Face(1),null);
+            var reopened=Store(root,families:1,versions:1,bytes:1);
+            Assert.Equal(new[]{second,first},reopened.List(org));
+            Assert.Equal(new[]{foreign},reopened.List(other));
+            Assert.Empty(reopened.List(Guid.NewGuid()));
+            Assert.Throws<ServiceExeption>(()=>reopened.List(Guid.Empty));
+            Assert.Throws<ServiceExeption>(()=>Store(root,false).List(org));
+            using var cancelled=new CancellationTokenSource();cancelled.Cancel();
+            Assert.Throws<OperationCanceledException>(()=>reopened.List(org,cancelled.Token));
+        }
+        finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
+
+    [Fact]
+    public void CatalogRequiresCompleteFaceFilesAndResolveChecksActualBytes()
+    {
+        var root=Root();var org=Guid.NewGuid();var role=Guid.NewGuid();
+        try
+        {
+            var store=Store(root);
+            var saved=store.Retain(org,role,Guid.NewGuid(),"Name","rights",Face(1),Face(2));
+            var dir=Path.Combine(root,org.ToString("N"),saved.Reference.FamilyId,saved.Reference.VersionId);
+            File.WriteAllBytes(Path.Combine(dir,"regular.sfnt"),Face(3).Bytes);
+            Assert.Equal(saved,Assert.Single(store.List(org)));
+            Assert.Throws<ServiceExeption>(()=>store.Resolve(org,saved.Reference));
+            File.Delete(Path.Combine(dir,"bold.sfnt"));
+            Assert.Throws<ServiceExeption>(()=>store.List(org));
+        }
+        finally{if(Directory.Exists(root))Directory.Delete(root,true);}
+    }
 }
