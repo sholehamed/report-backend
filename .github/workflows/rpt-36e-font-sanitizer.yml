@@ -10,6 +10,8 @@ on:
       - 'Infrastructure/Services/FontSanitizerProcess.cs'
       - 'tests/Report.Engine.Tests/FontSanitizerProcessTests.cs'
       - 'scripts/package-offline-ots.ps1'
+      - 'scripts/run-ots-isolated-linux.sh'
+      - 'tests/fixtures/ots-isolation-probe.c'
       - 'tests/Report.Engine.Tests/FontSanitizerBundleTests.cs'
       - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
       - 'tests/Report.Engine.Tests/PrivateCustomPrintFontStorageTests.cs'
@@ -59,3 +61,43 @@ jobs:
           echo "REPORT_FONT_REQUIRE_BUNDLE=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
         run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests|FullyQualifiedName~FontSanitizerProcessTests'
+
+  isolate:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Provision Linux isolation and real font sanitizer
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux opentype-sanitizer fonts-dejavu-core gcc libc6-dev
+          mkdir -p "$RUNNER_TEMP/ots-source"
+          cp -L "$(command -v ots-sanitize)" "$RUNNER_TEMP/ots-source/ots-sanitize"
+          cp /usr/share/doc/opentype-sanitizer/copyright "$RUNNER_TEMP/ots-source/LICENSE.txt"
+          install -m 0755 scripts/run-ots-isolated-linux.sh "$RUNNER_TEMP/ots-launcher"
+          echo "REPORT_FONT_SAMPLE=$(fc-match -f '%{file}' 'DejaVu Sans')" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_OTS_LAUNCHER=$RUNNER_TEMP/ots-launcher" >> "$GITHUB_ENV"
+      - name: Verify namespace support and isolation policy without privileged fallback
+        run: |
+          mkdir -p "$RUNNER_TEMP/probe-bundle" "$RUNNER_TEMP/probe-work"
+          gcc -Wall -Wextra -Werror tests/fixtures/ots-isolation-probe.c -o "$RUNNER_TEMP/probe-bundle/ots-sanitize"
+          printf '{}' > "$RUNNER_TEMP/probe-bundle/ots-bundle.json"
+          printf 'probe' > "$RUNNER_TEMP/probe-work/input.font"
+          (
+            cd "$RUNNER_TEMP/probe-work"
+            "$REPORT_FONT_OTS_LAUNCHER" "$RUNNER_TEMP/probe-bundle/ots-sanitize" "$PWD/input.font" "$PWD/output.sfnt"
+            test "$(cat output.sfnt)" = isolation-ok
+          )
+      - name: Package OTS
+        shell: pwsh
+        run: |
+          ./scripts/package-offline-ots.ps1 -Source (Join-Path $env:RUNNER_TEMP 'ots-source') -Output (Join-Path $env:RUNNER_TEMP 'ots-bundle')
+      - name: Execute verified packaged OTS inside mandatory isolation launcher
+        run: |
+          export REPORT_FONT_OTS_BUNDLE="$RUNNER_TEMP/ots-bundle"
+          export REPORT_FONT_REQUIRE_BUNDLE=true
+          export REPORT_FONT_REQUIRE_ISOLATION=true
+          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter FullyQualifiedName~FontSanitizerBundleTests
