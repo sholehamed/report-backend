@@ -125,4 +125,23 @@ public sealed class QueryReportDesignService(IApplicationDbContext db,CustomQuer
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
+    // Private export sink. No HTTP endpoint; the caller must discard its
+    // incomplete spool on any error, including the final design recheck.
+    public async Task<long> StreamRows(Guid id,IReadOnlyDictionary<string,string?> values,
+        Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct=default)
+    {
+        RequireEnabled();
+        if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||sink==null||values==null)throw Denied();
+        var r=await Resolve(id,ct);
+        var frozenValues=new Dictionary<string,string?>(values,StringComparer.Ordinal);
+        var count=await metadata.StreamRows(r.QueryGuid,r.Entity.RevisionGuid,frozenValues,r.Columns,
+            (row,token)=>sink(Array.AsReadOnly(r.Selected.Select(n=>row[n-1]).ToArray()),token),ct);
+        var refreshed=await Resolve(id,ct);
+        if(refreshed.QueryGuid!=r.QueryGuid||refreshed.Entity.RevisionGuid!=r.Entity.RevisionGuid||
+            !refreshed.Columns.SequenceEqual(r.Columns)||!refreshed.Selected.SequenceEqual(r.Selected)||
+            !configuration.GetValue<bool>("Report:EnableIndependentStreaming"))throw Denied();
+        ct.ThrowIfCancellationRequested();
+        return count;
+    }
+
 }
