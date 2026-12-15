@@ -37,6 +37,11 @@ public interface ICustomQueryCompositionVerifier
         IReadOnlyList<DatasetColumnRef> projection,Guid organization,
         IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
         =>throw new ServiceExeption("دریافت کامل مجموعه داده در دسترس نیست.");
+    Task<long> StreamComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        =>throw new ServiceExeption("خواندن جریانی مجموعه داده در دسترس نیست.");
 }
 
 // No public endpoint in this phase. The server resolves all catalog/source metadata and grants.
@@ -185,6 +190,57 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
                 policy.Role!=role||await external.GetCurrentOrgLocation()!=org||!await store.CanAuthor())throw Denied();
             RequireComplete();token.ThrowIfCancellationRequested();
             return result;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    // Trusted private sink only; no result is valid before all post-read checks.
+    internal async Task<long> StreamRows(CompositionPreviewRequest request,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+    {
+        void RequireStreaming()
+        {
+            RequireRequest(request);
+            if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||
+                expectedSchema==null||expectedSchema.Count!=request.Projection.Count||sink==null)throw Denied();
+        }
+        RequireStreaming();
+        var seconds=configuration.GetValue("ReportExport:Jobs:DatasetTimeoutSeconds",120);
+        if(seconds is <10 or >600)throw Denied();
+        var schema=expectedSchema.ToArray();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(seconds));
+        try
+        {
+            var token=budget.Token;
+            token.ThrowIfCancellationRequested();
+            if(!await store.CanAuthor())throw Denied();
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            var left=await Resolve(request.Left,role.Value,token);
+            var right=await Resolve(request.Right,role.Value,token);
+            if(left.Registered.SqlDatabaseGUID!=right.Registered.SqlDatabaseGUID)throw Denied();
+            var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==left.Registered.SqlDatabaseGUID,token);
+            if(catalog==null||catalog.IsDelete||string.IsNullOrWhiteSpace(catalog.EnName)||
+                policy.Role!=role||await external.GetCurrentOrgLocation()!=org||!await store.CanAuthor())throw Denied();
+            var count=await verifier.StreamComposition(catalog.EnName,left,right,request.JoinKind,request.Keys,
+                request.Projection,org,schema,sink,token);
+            static bool SameSource(ResolvedCompositionSource a,ResolvedCompositionSource b)
+                =>a.Registered.GUID==b.Registered.GUID&&a.Registered.SqlDatabaseGUID==b.Registered.SqlDatabaseGUID&&
+                    a.Registered.Schema==b.Registered.Schema&&a.Registered.EnName==b.Registered.EnName&&
+                    a.Allowed.Select(f=>f.GUID).OrderBy(x=>x).SequenceEqual(b.Allowed.Select(f=>f.GUID).OrderBy(x=>x));
+            var refreshedLeft=await Resolve(request.Left,role.Value,token);
+            var refreshedRight=await Resolve(request.Right,role.Value,token);
+            if(!SameSource(left,refreshedLeft)||!SameSource(right,refreshedRight))throw Denied();
+            var refreshedCatalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==catalog.GUID,token);
+            if(refreshedCatalog==null||refreshedCatalog.IsDelete||refreshedCatalog.EnName!=catalog.EnName)throw Denied();
+            var verified=await verifier.PreviewComposition(refreshedCatalog.EnName,refreshedLeft,refreshedRight,
+                request.JoinKind,request.Keys,request.Projection,org,token,false,schema);
+            if(count<0||!schema.SequenceEqual(verified.Columns)||policy.Role!=role||
+                await external.GetCurrentOrgLocation()!=org||!await store.CanAuthor())throw Denied();
+            RequireStreaming();token.ThrowIfCancellationRequested();
+            return count;
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
