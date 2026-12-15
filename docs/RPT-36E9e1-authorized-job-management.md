@@ -1,0 +1,9 @@
+# RPT-36E.9e1 — authorized job management
+
+- Backend #151 passed all three workflows at head d5b16e9c4f697718e6e51fc5e9afc84696e36719 and merged 59d4b163a90955eb1e2bb48ba916d8486205f78b.
+- Add an internal, request-scoped management facade for status, exact-revision cancellation, and verified private download. Both Jobs:Enabled and Jobs:Management:Enabled must be true; absent flags deny access. Do not register this service or expose routes yet.
+- IIndependentExportAuthenticatedCaller must derive current owner from authenticated server-side identity; never from an HTTP payload, unvalidated headers, or queued metadata. There is deliberately no implementation until the company contract is confirmed.
+- Owner-scoped lookup precedes a fresh verified scope; current access is checked against the pinned report. Status and cancellation use the existing Execute policy, so revoked membership, changed definition or disabled format deny management as well. Cancellation uses exact revision CAS; a caller must explicitly refresh after a conflict. Download additionally checks Download access before and after integrity verification and refuses changed owner or changed durable artifact. The returned stream belongs to the caller.
+- Status projection excludes identity, frozen parameters, definition and artifact hashes, lease and storage paths. CanDownload reflects durable success, not a guarantee of future access.
+- SQL fixture tests cover default-off, unauthenticated/wrong-owner denial, safe status, private verified download, caller change during verification, stale revision, revocation and cancellation, and disposal. Probe identity is test only.
+- Remaining: server-derived enqueue and definition pinning, actual company Identity adapter, HTTP contracts and production DI, hosted worker/maintenance, Angular job UX, native offline and full load acceptance. No existing public API, schema, or production activation changes.
