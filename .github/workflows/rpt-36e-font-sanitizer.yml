@@ -7,6 +7,8 @@ on:
       - 'Application/Core/Report_core/Queries/PersianPrintFontCoverage.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
       - 'Infrastructure/Services/FontSanitizerBundle.cs'
+      - 'Infrastructure/Services/FontSanitizerProcess.cs'
+      - 'tests/Report.Engine.Tests/FontSanitizerProcessTests.cs'
       - 'scripts/package-offline-ots.ps1'
       - 'tests/Report.Engine.Tests/FontSanitizerBundleTests.cs'
       - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
@@ -56,4 +58,4 @@ jobs:
           echo "REPORT_FONT_OTS_BUNDLE=$RUNNER_TEMP/ots-bundle" >> "$GITHUB_ENV"
           echo "REPORT_FONT_REQUIRE_BUNDLE=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
-        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests'
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests|FullyQualifiedName~FontSanitizerProcessTests'
