@@ -21,7 +21,7 @@ public static class IndependentReportPrintHtml
         if(document.PrintSettings?.Font!=null&&font==null)throw Denied();
         void W(string value)=>output.Write(value);
         void T(string? value)=>W(WebUtility.HtmlEncode(value??""));
-        void Number(int value)=>W(value.ToString(Inv));
+        void Number(long value)=>W(value.ToString(Inv));
         W("""
 <!DOCTYPE html>
 <html lang="fa" dir="rtl"><head><meta charset="utf-8"/>
@@ -135,7 +135,15 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
                     }
                 }
                 W("<section class=\"band\"><h1>");T(document.Title);W("</h1><h2>");T(d.Label);
-                W("</h2><p class=\"meta\">تعداد ردیف خروجی: ");Number(d.Rows.Count);
+                W("</h2><p class=\"meta\">تعداد ردیف خروجی: ");Number(d.Chunk?.DatasetRows??d.Rows.Count);
+                if(d.Chunk is { } chunk)
+                {
+                    if(chunk.SummaryOnly)W(" | خلاصه محاسبات");
+                    else if(d.Rows.Count>0)
+                    {
+                        W(" | ردیف ");Number(chunk.FirstRow);W(" تا ");Number(chunk.LastRow);
+                    }
+                }
                 W(" | بخش ستون‌ها: ");Number(b+1);W(" از ");Number(bands.Count);
                 W(" | ستون ");Number(start+1);W(" تا ");Number(end);W("</p><table class=\"data\">");
                 ColGroup();
@@ -150,7 +158,7 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
                     }
                     W("</tr>");
                 }
-                if(d.Rows.Count==0)
+                if(d.Rows.Count==0&&d.Chunk?.SummaryOnly!=true)
                 {
                     W("<tr><td colspan=\"");Number(end-start);W("\">هیچ رکوردی مطابق فیلترها یافت نشد.</td></tr>");
                 }
