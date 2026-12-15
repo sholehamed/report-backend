@@ -16,6 +16,13 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         return CustomPrintFontAuthorization.RequireScope(configuration,role,organization);
     }
 
+    public async Task Authorize(CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        _=await CurrentScope();
+        ct.ThrowIfCancellationRequested();
+    }
+
     public async Task<CustomPrintFontDescriptor> Create(string displayName,string licenseDeclaration,
         bool confirmsEmbeddingRights,Stream regular,Stream? bold,CancellationToken ct=default)
         =>await Save(null,displayName,licenseDeclaration,confirmsEmbeddingRights,regular,bold,ct);
