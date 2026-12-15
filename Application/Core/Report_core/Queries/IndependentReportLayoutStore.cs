@@ -12,7 +12,8 @@ public sealed record IndependentSavedLayout(Guid ReportGuid,Guid RevisionGuid,In
 
 // Internal authoring store; layout revisions do not mutate saved report sources or parameters.
 public sealed class IndependentReportLayoutStore(IApplicationDbContext db,IndependentReportDesignStore reports,
-    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration)
+    ReportFieldPolicy policy,ExternalService external,IConfiguration configuration,
+    IndependentReportFontPdfService? fontService=null)
 {
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private const int MaxBytes=1_000_000;
@@ -95,8 +96,21 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
-    public async Task<IndependentSavedLayout> Save(Guid id,Guid? expectedRevision,IndependentLayoutDocument document,
+    public Task<IndependentSavedLayout> Save(Guid id,Guid? expectedRevision,IndependentLayoutDocument document,
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        if(document==null)throw Denied();
+        return SaveCore(id,expectedRevision,document,null,false,supplied,ct);
+    }
+
+    // Separate operation: table-only clients cannot erase or change print settings.
+    // Passing null explicitly resets print settings to legacy defaults.
+    public Task<IndependentSavedLayout> SavePrintSettings(Guid id,Guid? expectedRevision,
+        IndependentPrintSettings? settings,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+        =>SaveCore(id,expectedRevision,null,settings,true,supplied,ct);
+
+    private async Task<IndependentSavedLayout> SaveCore(Guid id,Guid? expectedRevision,IndependentLayoutDocument? document,
+        IndependentPrintSettings? settings,bool printOnly,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -104,20 +118,41 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         try
         {
             token.ThrowIfCancellationRequested();
-            if(id==Guid.Empty||expectedRevision==Guid.Empty||document==null||document.Tables==null||
-                document.Tables.Count>IndependentDatasetContract.MaxDatasets)throw Denied();
+            if(id==Guid.Empty||expectedRevision==Guid.Empty||
+                (!printOnly&&(document==null||document.Tables==null||
+                document.Tables.Count>IndependentDatasetContract.MaxDatasets))||
+                (printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings")))throw Denied();
             var scope=await Scope();
             var inputs=FreezeInputs(supplied,out var inputBytes);
-            var json=Encode(document);
+            var json=printOnly?Encode(settings):Encode(document);
             if((long)inputBytes+Encoding.UTF8.GetByteCount(json)>MaxBytes)throw Denied();
-            var proposed=Decode<IndependentLayoutDocument>(json);
             var (report,stamp)=await Verify(id,inputs,scope,token);
-            var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
-            var canonical=Encode(frozen);
             var row=await db.IndependentReportLayout.AsNoTracking().SingleOrDefaultAsync(r=>r.ReportDesignGuid==id,token);
             if(row==null?expectedRevision.HasValue:expectedRevision!=row.RevisionGuid)throw Denied();
-            if(row!=null)_=ReadRow(row,report,stamp);
+            var current=row==null?null:ReadRow(row,report,stamp).Document;
+            IndependentLayoutDocument proposed;
+            if(printOnly)
+            {
+                var chosen=settings==null?null:IndependentPrintSettingsContract.Resolve(Decode<IndependentPrintSettings>(json)).Settings;
+                if(chosen?.Font is { } reference)
+                {
+                    if(fontService==null)throw Denied();
+                    _=await fontService.ResolveAsync(reference,token);
+                }
+                proposed=(current??new IndependentLayoutDocument(IndependentReportLayoutContract.Version,
+                    Array.Empty<IndependentTableDesign>())) with{PrintSettings=chosen};
+            }
+            else
+            {
+                proposed=Decode<IndependentLayoutDocument>(json);
+                if(proposed.PrintSettings!=null&&proposed.PrintSettings!=current?.PrintSettings)throw Denied();
+                proposed=proposed with{PrintSettings=current?.PrintSettings};
+            }
+            var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
+            var canonical=Encode(frozen);
+            if((long)inputBytes+Encoding.UTF8.GetByteCount(canonical)>MaxBytes)throw Denied();
             await Recheck(id,stamp,scope,token);
+            if(printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))throw Denied();
             var revision=Guid.NewGuid();
             if(row==null)
             {
