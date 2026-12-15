@@ -124,4 +124,41 @@ public class IndependentReportHttpTests
         Assert.NotNull(saved.RevisionGuid);Assert.Empty(saved.Document!.Tables);
     }
 
+
+    [Theory]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"settings\":null}")]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null}")]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"settings\":{\"css\":\"body{color:red}\"}}")]
+    [InlineData("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"settings\":null,\"organizationGuid\":\"00000000-0000-0000-0000-000000000001\"}")]
+    public async Task PrintSaveRequiresExplicitRevisionAndSettingsAndRejectsUnknownFields(string body)
+    {
+        var ctx=Context(body);
+        var called=false;
+        var result=await IndependentReportHttp.Run<IndependentPrintSettingsSaveCommand,int>(ctx,(r,ct)=>
+        {
+            called=true;return Task.FromResult(0);
+        },default);
+        Assert.False(called);Check(ctx,result,400);
+    }
+
+    [Fact]
+    public async Task PrintSaveAcceptsExplicitReset()
+    {
+        var ctx=Context("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"settings\":null}");
+        var result=await IndependentReportHttp.Run<IndependentPrintSettingsSaveCommand,int>(ctx,(r,ct)=>
+        {
+            Assert.Null(r.Settings);Assert.Null(r.ExpectedRevisionGuid);
+            return Task.FromResult(42);
+        },default);
+        Check(ctx,result,200);
+    }
+
+    [Fact]
+    public async Task FontPreviewRejectsClientScopeAndPathsBeforeInvokingWork()
+    {
+        var ctx=Context("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"reference\":{\"familyId\":\"vazirmatn\",\"versionId\":\"x\",\"path\":\"local\"}}");
+        var result=await IndependentReportHttp.Run<IndependentPrintFontPreviewQuery,int>(ctx,(r,ct)=>
+            throw new InvalidOperationException("must not invoke work"),default);
+        Check(ctx,result,400);
+    }
 }
