@@ -16,6 +16,50 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         return CustomPrintFontAuthorization.RequireScope(configuration,role,organization);
     }
 
+    private async Task<CustomPrintFontScope?> ReportScope()
+    {
+        if(!CustomPrintFontReportPolicy.Enabled(configuration))return null;
+        var role=policy.Role;
+        if(!CustomPrintFontReportPolicy.AllowsRole(configuration,role))return null;
+        var organization=await external.GetCurrentOrgLocation();
+        return CustomPrintFontReportPolicy.RequireScope(configuration,role,organization);
+    }
+
+    private async Task<CustomPrintFontScope> RequireReportScope()
+        =>await ReportScope()??throw CustomPrintFontContract.Denied();
+
+    public async Task AuthorizeReportUse(CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        _=await RequireReportScope();
+        ct.ThrowIfCancellationRequested();
+    }
+
+    // Only the report-authorized orchestration may call these read-only methods.
+    public async Task<IReadOnlyList<PrintFontDescriptor>> ListForReport(CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var scope=await ReportScope();
+        if(scope==null)return Array.Empty<PrintFontDescriptor>();
+        var result=storage.List(scope.Organization,ct)
+            .Select(d=>CustomPrintFontReportPolicy.Project(scope.Organization,d)).ToArray();
+        CustomPrintFontAuthorization.RequireUnchanged(scope,await RequireReportScope());
+        ct.ThrowIfCancellationRequested();
+        return result;
+    }
+
+    public async Task<CustomPrintFontAsset> ResolveForReport(PrintFontReference reference,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        CustomPrintFontContract.CheckReference(reference);
+        var scope=await RequireReportScope();
+        var result=storage.Resolve(scope.Organization,reference);
+        CustomPrintFontContract.CheckDescriptor(scope.Organization,reference,result.Descriptor);
+        CustomPrintFontAuthorization.RequireUnchanged(scope,await RequireReportScope());
+        ct.ThrowIfCancellationRequested();
+        return result;
+    }
+
     public async Task Authorize(CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
