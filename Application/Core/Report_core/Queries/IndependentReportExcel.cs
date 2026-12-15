@@ -45,16 +45,7 @@ public static class IndependentReportExcel
                     if(value.Length>32767)throw Denied();
                     textBytes+=Encoding.UTF8.GetByteCount(value)+32L;
                     if(textBytes>24_000_000)throw Denied();
-                    if(numeric&&SafeNumber(value))x.WriteElementString("v",Ns,value);
-                    else
-                    {
-                        Attr(x,"t","inlineStr");Start(x,"is");Start(x,"t");
-                        x.WriteAttributeString("xml","space","http://www.w3.org/XML/1998/namespace","preserve");
-                        // Prevent literal _xNNNN_ from being interpreted by Excel; encode XML controls.
-                        x.WriteString(EscapedText.Replace(value,m=>m.Value.Length==1?
-                            "_x"+((int)m.Value[0]).ToString("X4",Inv)+"_":"_x005F_"+m.Value[1..]));
-                        x.WriteEndElement();x.WriteEndElement();
-                    }
+                    WriteValue(x,value,numeric);
                 }
                 x.WriteEndElement();
             }
@@ -230,6 +221,21 @@ public static class IndependentReportExcel
         if(buffer.Length>24_000_000)throw Denied();
         return buffer.ToArray();
     }
+    // Shared native Open XML value encoding for buffered and private streaming output.
+    public static void WriteValue(XmlWriter x,string value,bool numeric)
+    {
+        if(value.Length>32767)throw Denied();
+        if(numeric&&SafeNumber(value))x.WriteElementString("v",Ns,value);
+        else
+        {
+            Attr(x,"t","inlineStr");Start(x,"is");Start(x,"t");
+            x.WriteAttributeString("xml","space","http://www.w3.org/XML/1998/namespace","preserve");
+            x.WriteString(EscapedText.Replace(value,m=>m.Value.Length==1?
+                "_x"+((int)m.Value[0]).ToString("X4",Inv)+"_":"_x005F_"+m.Value[1..]));
+            x.WriteEndElement();x.WriteEndElement();
+        }
+    }
+
     private static bool SafeNumber(string value)=>value.Length<=32&&ExactNumber.IsMatch(value)&&
         value.Count(c=>c is >= '0' and <= '9')<=15;
     private static string Scope(string? scope)=>scope switch
@@ -252,7 +258,7 @@ public static class IndependentReportExcel
     private static void Row(XmlWriter x,int number,Action cells)
     {Start(x,"row");Attr(x,"r",number.ToString(Inv));cells();x.WriteEndElement();}
 
-    private static void WriteStyles(XmlWriter x)
+    public static void WriteStyles(XmlWriter x)
     {
         // Standard built-in styles plus RTL logical alignment, wrapped header and summary.
         System.Xml.Linq.XElement.Parse("""

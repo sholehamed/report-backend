@@ -2907,6 +2907,39 @@ public class CustomQueryMetadataTests
                                             using var expectedCsvReader=new StreamReader(bufferedCsvZip.GetEntry(csvEntry.FullName)!.Open());
                                             Assert.Equal(await expectedCsvReader.ReadToEndAsync(),await csvReader.ReadToEndAsync());
                                         }
+                                        config["ReportExport:Jobs:StreamingExcel:Enabled"]="true";
+                                        try
+                                        {
+                                            var excelRenderer=new IndependentStreamingExcel(new IndependentExternalGroupEvaluator(
+                                                new IndependentExportExternalSort(new IndependentExportRowSpoolStorage(config),config),config),config);
+                                            using var excelStream=new MemoryStream();
+                                            await excelRenderer.Render(spooled,excelStream);
+                                            using var excelZip=new System.IO.Compression.ZipArchive(excelStream,System.IO.Compression.ZipArchiveMode.Read,true);
+                                            System.Xml.Linq.XNamespace excelNs="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                                            System.Xml.Linq.XDocument ExcelPart(string name)
+                                            {
+                                                using var entry=excelZip.GetEntry(name)!.Open();
+                                                return System.Xml.Linq.XDocument.Load(entry);
+                                            }
+                                            var workbook=ExcelPart("xl/workbook.xml");
+                                            var sheetNames=workbook.Descendants(excelNs+"sheet").ToArray();
+                                            for(var di=0;di<snapshot.Datasets.Count;di++)
+                                            {
+                                                var dataName="داده "+(di+1).ToString("D2",System.Globalization.CultureInfo.InvariantCulture)+"-1";
+                                                var sheetId=(string?)Assert.Single(sheetNames.Where(s=>(string?)s.Attribute("name")==dataName)).Attribute("sheetId");
+                                                var sheet=ExcelPart("xl/worksheets/sheet"+sheetId+".xml");
+                                                var exported=snapshot.Datasets[di];
+                                                var body=sheet.Descendants(excelNs+"row").Skip(exported.Table?.Header.HeaderRows??1).ToArray();
+                                                Assert.Equal(exported.Rows.Count,body.Length);
+                                                for(var ri=0;ri<body.Length;ri++)
+                                                {
+                                                    var excelRowValues=body[ri].Elements(excelNs+"c").Select(c=>
+                                                        c.Element(excelNs+"v")?.Value??c.Element(excelNs+"is")?.Element(excelNs+"t")?.Value).ToArray();
+                                                    Assert.Equal(exported.Rows[ri].ToArray(),excelRowValues);
+                                                }
+                                            }
+                                        }
+                                        finally{config["ReportExport:Jobs:StreamingExcel:Enabled"]="false";}
                                     }
                                     finally
                                     {
