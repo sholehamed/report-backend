@@ -99,7 +99,8 @@ public static class IndependentReportPdfDocument
             result.Add(new(d.Label,Array.AsReadOnly(columns),headerRows,Array.AsReadOnly(headers),
                 h?.Layout.RepeatHeader??true,rows.AsReadOnly(),footer,d.PreviewSampleRowCount));
         }
-        var document=new IndependentPdfDocument(snapshot.Name,result.AsReadOnly());
+        var document=new IndependentPdfDocument(snapshot.Name,result.AsReadOnly()){
+            PrintSettings=snapshot.PrintSettings==null?null:IndependentPrintSettingsContract.Resolve(snapshot.PrintSettings).Settings};
         // Preserve the existing buffered-document budget until the streaming/spool path replaces it.
         if(JsonSerializer.SerializeToUtf8Bytes(document,Json).Length>24_000_000)throw Denied();
         ct.ThrowIfCancellationRequested();

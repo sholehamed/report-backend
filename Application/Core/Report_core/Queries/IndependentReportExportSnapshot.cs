@@ -7,4 +7,7 @@ public sealed record IndependentExportDataset(Guid DatasetGuid,string Label,
     IndependentRenderedTable? Table,int PreviewSampleRowCount);
 
 public sealed record IndependentExportSnapshot(Guid ReportGuid,string Name,Guid? RevisionGuid,
-    IReadOnlyList<IndependentExportDataset> Datasets);
+    IReadOnlyList<IndependentExportDataset> Datasets)
+{
+    public IndependentPrintSettings? PrintSettings {get;init;}
+}

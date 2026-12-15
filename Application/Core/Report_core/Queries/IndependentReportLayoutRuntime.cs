@@ -15,20 +15,20 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
     private static readonly JsonSerializerOptions Json=new(JsonSerializerDefaults.Web);
     private static ServiceExeption Denied()=>new("پیش‌نمایش طرح گزارش در دسترس نیست یا نسخه آن تغییر کرده است.");
 
-    public Task<IndependentLayoutPreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+    public async Task<IndependentLayoutPreview> Preview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         CancellationToken ct=default)
-        =>Execute(id,supplied,null,null,ct);
+        =>(await Execute(id,supplied,null,null,ct)).Preview;
 
     // Not exposed as an HTTP endpoint. Callers must pin the layout revision observed by the user.
     public async Task<IndependentExportSnapshot> CaptureExport(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         var datasets=new List<IndependentExportDataset>();
-        var result=await Execute(id,supplied,datasets,expectedRevision,ct);
-        return new(result.ReportGuid,result.Preview.Name,result.RevisionGuid,datasets.AsReadOnly());
+        var (result,settings)=await Execute(id,supplied,datasets,expectedRevision,ct);
+        return new(result.ReportGuid,result.Preview.Name,result.RevisionGuid,datasets.AsReadOnly()){PrintSettings=settings};
     }
 
-    private async Task<IndependentLayoutPreview> Execute(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
+    private async Task<(IndependentLayoutPreview Preview,IndependentPrintSettings? PrintSettings)> Execute(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         List<IndependentExportDataset>? export,Guid? expectedRevision,CancellationToken ct)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -66,7 +66,7 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             if(result.ReportGuid!=id||result.RevisionGuid!=saved?.RevisionGuid||
                 JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
             await CheckScope(complete);
-            return result;
+            return (result,saved?.Document.PrintSettings);
         }
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}

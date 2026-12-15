@@ -2729,6 +2729,33 @@ public class CustomQueryMetadataTests
                         grants[1].IsDelete=true;await db.SaveChangesAsync();
                         try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,projectedLayout.RevisionGuid,null));}
                         finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                        // Print settings share the layout concurrency token without allowing table-only saves to clear them.
+                        var printSettings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait",BodySizePt=12};
+                        config["Report:EnableIndependentPrintSettings"]="false";
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePrintSettings(wideSaved.Guid,visibleLayout.RevisionGuid,printSettings,null));
+                        config["Report:EnableIndependentPrintSettings"]="true";
+                        try
+                        {
+                            var beforePrint=visibleLayout;
+                            var printSaved=await layoutStore.SavePrintSettings(wideSaved.Guid,beforePrint.RevisionGuid,printSettings,null);
+                            Assert.NotEqual(beforePrint.RevisionGuid,printSaved.RevisionGuid);
+                            Assert.Equal(beforePrint.Document.Tables.Count,printSaved.Document.Tables.Count);
+                            Assert.Equal(printSettings,(await layoutStore.Open(wideSaved.Guid,null))!.Document.PrintSettings);
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePrintSettings(wideSaved.Guid,beforePrint.RevisionGuid,null,null));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,beforePrint.RevisionGuid,null));
+                            var tableOnly=await layoutStore.Save(wideSaved.Guid,printSaved.RevisionGuid,
+                                new(1,printSaved.Document.Tables),null);
+                            Assert.Equal(printSettings,tableOnly.Document.PrintSettings);
+                            var printSnapshot=await layoutRuntime.CaptureExport(wideSaved.Guid,tableOnly.RevisionGuid,null);
+                            Assert.Equal(printSettings,printSnapshot.PrintSettings);
+                            Assert.Equal(printSettings,IndependentReportPdfDocument.Build(printSnapshot).PrintSettings);
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,tableOnly.RevisionGuid,
+                                tableOnly.Document with{PrintSettings=printSettings with{BodySizePt=13}},null));
+                            visibleLayout=await layoutStore.SavePrintSettings(wideSaved.Guid,tableOnly.RevisionGuid,null,null);
+                            Assert.Null(visibleLayout.Document.PrintSettings);
+                            Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.PrintSettings);
+                        }
+                        finally{config["Report:EnableIndependentPrintSettings"]="false";}
                     }
                     finally
                     {
