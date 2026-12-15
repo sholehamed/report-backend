@@ -28,9 +28,9 @@ public sealed class IndependentExportArtifactCoordinator(IndependentExportJobRep
         return job;
     }
 
-    // Finalize a renderer-owned stream within the supplied current lease/revision.
-    // Renewal during this operation invalidates the snapshot; the future worker
-    // must coordinate heartbeat and finalization rather than retry stale writes.
+    // Existing fixed-lease entry point for callers that do not renew during
+    // this operation. Workers use the separate renewable staging path below.
+    // A concurrent renewal invalidates this exact-revision completion attempt.
     public async Task<IndependentExportJob> CompleteFromStream(IndependentExportOwner owner,Guid id,long revision,
         Guid lease,Stream source,CancellationToken ct=default)
     {
@@ -47,6 +47,51 @@ public sealed class IndependentExportArtifactCoordinator(IndependentExportJobRep
         var completed=await jobs.Complete(id,revision,lease,artifact,ct);
         if(completed==null)throw Denied();
         return completed;
+    }
+
+    // Internal candidate is bound to the exact claim, not a caller-supplied
+    // hash or path. It remains private until the latest revision CAS succeeds.
+    internal sealed record StagedCandidate(Guid Id,IndependentExportJobRequest Request,
+        Guid Lease,long MinimumRevision,IndependentExportArtifact Artifact);
+
+    // Heartbeat owns the metadata context throughout this operation. The
+    // supplied callback reads only its latest successfully renewed snapshot.
+    internal async Task<StagedCandidate> PrepareWhileRenewing(IndependentExportJob claimed,
+        Func<IndependentExportJob> current,Stream source,CancellationToken ct)
+    {
+        IndependentExportJob Require()
+        {
+            ct.ThrowIfCancellationRequested();
+            var job=current();
+            var now=clock.GetUtcNow();
+            if(job.Id!=claimed.Id||!job.Request.MatchesRetry(claimed.Request)||
+                job.Status!=IndependentExportJobStatus.Running||job.Lease!=claimed.Lease||
+                job.Lease==null||job.Lease==Guid.Empty||job.Revision<claimed.Revision||
+                job.LeaseUntil==null||now<job.Updated||now>=job.LeaseUntil.Value)throw Denied();
+            return job;
+        }
+        var initial=Require();
+        await access.RequireCurrent(initial.Request,IndependentExportAccessOperation.Publish,ct);
+        initial=Require();
+        var artifact=await storage.StageRenewable(initial,source,current,ct);
+        var staged=Require();
+        await access.RequireCurrent(staged.Request,IndependentExportAccessOperation.Publish,ct);
+        var latest=Require();
+        return new(latest.Id,latest.Request,latest.Lease!.Value,latest.Revision,artifact);
+    }
+
+    // Only after stopping and joining the heartbeat may the worker use the
+    // shared metadata context. Never retry a failed CAS against a newer lease.
+    internal async Task<IndependentExportJob> CommitStaged(IndependentExportJob latest,StagedCandidate candidate,
+        CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(latest.Id!=candidate.Id||latest.Lease!=candidate.Lease||latest.Revision<candidate.MinimumRevision||
+            !latest.Request.MatchesRetry(candidate.Request))throw Denied();
+        var job=await CurrentRunning(latest.Request.Owner,latest.Id,latest.Revision,candidate.Lease,ct);
+        if(!job.Request.MatchesRetry(candidate.Request))throw Denied();
+        var completed=await jobs.Complete(job.Id,job.Revision,candidate.Lease,candidate.Artifact,ct);
+        return completed??throw Denied();
     }
 
     // Return only a verified stream from current authorized, durable success.

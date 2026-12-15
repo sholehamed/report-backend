@@ -62,11 +62,29 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
     // Copy with bounded memory. A successful return is only a private candidate,
     // not a published download. Never remove an existing content-addressed file
     // on a lost CAS: another attempt may legitimately refer to the same bytes.
-    public async Task<IndependentExportArtifact> Stage(IndependentExportJob job,Guid lease,Stream source,
+    public Task<IndependentExportArtifact> Stage(IndependentExportJob job,Guid lease,Stream source,
         CancellationToken ct=default)
+        =>StageCore(job,lease,source,()=>job,ct);
+
+    // Only the owning worker may supply snapshots of its successfully committed
+    // heartbeat renewals. Storage never performs concurrent metadata queries.
+    internal Task<IndependentExportArtifact> StageRenewable(IndependentExportJob job,Stream source,
+        Func<IndependentExportJob> current,CancellationToken ct)
+        =>StageCore(job,job.Lease??Guid.Empty,source,current,ct);
+
+    private async Task<IndependentExportArtifact> StageCore(IndependentExportJob job,Guid lease,Stream source,
+        Func<IndependentExportJob> current,CancellationToken ct)
     {
-        ct.ThrowIfCancellationRequested();
-        CheckLease(job,lease);
+        void RequireLease()
+        {
+            ct.ThrowIfCancellationRequested();
+            var latest=current();
+            if(latest.Id!=job.Id||latest.Request.Owner!=job.Request.Owner||
+                latest.Request.Fingerprint!=job.Request.Fingerprint||latest.Revision<job.Revision)
+                throw Denied();
+            CheckLease(latest,lease);
+        }
+        RequireLease();
         if(source==null||!source.CanRead)throw Denied();
         var max=MaxBytes();
         var folder=Folder(job,true);
@@ -84,8 +102,9 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
                 var buffer=new byte[65536];
                 while(true)
                 {
-                    ct.ThrowIfCancellationRequested();
+                    RequireLease();
                     var read=await source.ReadAsync(buffer.AsMemory(),ct);
+                    RequireLease();
                     if(read==0)break;
                     if(read>max-length)throw Denied();
                     await target.WriteAsync(buffer.AsMemory(0,read),ct);
@@ -96,8 +115,7 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
                 target.Flush(true);
                 digest=Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
             }
-            ct.ThrowIfCancellationRequested();
-            CheckLease(job,lease);
+            RequireLease();
             var artifact=new IndependentExportArtifact(length,digest);
             var final=ArtifactPath(folder,artifact);
             try{File.Move(stage,final,overwrite:false);created=false;}
@@ -107,6 +125,7 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
                 // the exact bytes instead of replacing or trusting that file.
                 await using var verified=await OpenVerified(final,artifact,ct);
             }
+            RequireLease();
             return artifact;
         }
         finally
