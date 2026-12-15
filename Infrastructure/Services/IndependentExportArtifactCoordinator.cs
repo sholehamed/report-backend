@@ -28,9 +28,9 @@ public sealed class IndependentExportArtifactCoordinator(IndependentExportJobRep
         return job;
     }
 
-    // Finalize a renderer-owned stream within the supplied current lease/revision.
-    // Renewal during this operation invalidates the snapshot; the future worker
-    // must coordinate heartbeat and finalization rather than retry stale writes.
+    // Existing fixed-lease entry point for callers that do not renew during
+    // this operation. Workers use the separate renewable staging path below.
+    // A concurrent renewal invalidates this exact-revision completion attempt.
     public async Task<IndependentExportJob> CompleteFromStream(IndependentExportOwner owner,Guid id,long revision,
         Guid lease,Stream source,CancellationToken ct=default)
     {
