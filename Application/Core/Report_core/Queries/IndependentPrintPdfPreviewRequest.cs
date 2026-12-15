@@ -31,8 +31,7 @@ public sealed class IndependentPrintPdfPreviewHandler(IndependentReportLayoutSto
         ct.ThrowIfCancellationRequested();
         if(r.ReportGuid==Guid.Empty||r.ExpectedRevisionGuid==Guid.Empty)throw Denied();
         var settings=r.Settings==null?null:IndependentPrintSettingsContract.Resolve(r.Settings).Settings;
-        // Only licensed bundled/archived fonts until custom-font publication is approved.
-        if(settings?.Font?.FamilyId.StartsWith("custom-",StringComparison.Ordinal)==true)throw Denied();
+        await fonts.RequireReportFontAccess(settings?.Font,ct);
         var role=policy.Role;
         var org=await external.GetCurrentOrgLocation();
         if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
@@ -57,6 +56,7 @@ public sealed class IndependentPrintPdfPreviewHandler(IndependentReportLayoutSto
         if(max is <1024 or >32_000_000||pdf.Length>max||pdf.Length<5||!pdf.AsSpan(0,5).SequenceEqual("%PDF-"u8))
             throw Denied();
         await Check();
+        await fonts.RequireReportFontAccess(settings?.Font,ct);
         return new(r.ReportGuid,r.ExpectedRevisionGuid,Convert.ToBase64String(pdf),true);
     }
 }
