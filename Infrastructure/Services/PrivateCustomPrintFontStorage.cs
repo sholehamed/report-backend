@@ -156,15 +156,78 @@ public sealed class PrivateCustomPrintFontStorage : ICustomPrintFontStorage
         {throw CustomPrintFontContract.Denied();}
     }
 
+    private static CustomPrintFontDescriptor ReadDescriptor(string folder,Guid organization,PrintFontReference reference)
+    {
+        var descriptor=JsonSerializer.Deserialize<CustomPrintFontDescriptor>(
+            Read(Path.Combine(folder,"descriptor.json"),32_768),Json)??throw CustomPrintFontContract.Denied();
+        CustomPrintFontContract.CheckDescriptor(organization,reference,descriptor);
+        return descriptor;
+    }
+
+    private static void CheckFaceFile(string path)
+    {
+        if((File.GetAttributes(path)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0||
+            new FileInfo(path).Length is <1 or >CustomPrintFontContract.MaxFaceBytes)
+            throw CustomPrintFontContract.Denied();
+    }
+
+    // List all retained versions, not an arbitrary "latest" inferred from a hash.
+    // The catalog reads bounded metadata only; exact bytes are verified on Resolve.
+    public IReadOnlyList<CustomPrintFontDescriptor> List(Guid organization,CancellationToken ct=default)
+    {
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if(organization==Guid.Empty)throw CustomPrintFontContract.Denied();
+            var root=Root();
+            if(!Directory.Exists(root)&&!File.Exists(root))return Array.Empty<CustomPrintFontDescriptor>();
+            _=DirectoryPath(root,false);
+            var org=Path.Combine(root,organization.ToString("N"));
+            if(!Directory.Exists(org)&&!File.Exists(org))return Array.Empty<CustomPrintFontDescriptor>();
+            _=DirectoryPath(org,false);
+            using var publication=LockOrganization(org);
+            var result=new List<CustomPrintFontDescriptor>();
+            var families=0;
+            foreach(var family in Directory.EnumerateFileSystemEntries(org))
+            {
+                ct.ThrowIfCancellationRequested();
+                var name=Path.GetFileName(family);
+                if(name==PublicationLock)continue;
+                if(++families>1024||!name.StartsWith("custom-",StringComparison.Ordinal)||
+                    !Guid.TryParseExact(name[7..],"N",out var id)||CustomPrintFontContract.FamilyId(id)!=name)
+                    throw CustomPrintFontContract.Denied();
+                _=DirectoryPath(family,false);
+                foreach(var version in Directory.EnumerateFileSystemEntries(family))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    if(result.Count>=4096)throw CustomPrintFontContract.Denied();
+                    var reference=new PrintFontReference(name,Path.GetFileName(version));
+                    CustomPrintFontContract.CheckReference(reference);
+                    _=DirectoryPath(version,false);
+                    var descriptor=ReadDescriptor(version,organization,reference);
+                    CheckFaceFile(Path.Combine(version,"regular.sfnt"));
+                    if(descriptor.BoldSha256!=null)CheckFaceFile(Path.Combine(version,"bold.sfnt"));
+                    var expected=descriptor.BoldSha256==null?2:3;
+                    if(Directory.EnumerateFileSystemEntries(version).Take(expected+1).Count()!=expected)
+                        throw CustomPrintFontContract.Denied();
+                    result.Add(descriptor);
+                }
+            }
+            ct.ThrowIfCancellationRequested();
+            return result.OrderBy(x=>x.DisplayName,StringComparer.Ordinal)
+                .ThenBy(x=>x.Reference.FamilyId,StringComparer.Ordinal)
+                .ThenBy(x=>x.Reference.VersionId,StringComparer.Ordinal).ToArray();
+        }
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException or NotSupportedException)
+        {throw CustomPrintFontContract.Denied();}
+    }
+
     public CustomPrintFontAsset Resolve(Guid organization,PrintFontReference reference)
     {
         try
         {
             var folder=DirectoryPath(Path.Combine(Family(organization,reference,false),reference.VersionId),false);
-            var descriptor=JsonSerializer.Deserialize<CustomPrintFontDescriptor>(
-                Read(Path.Combine(folder,"descriptor.json"),32_768),Json)??throw CustomPrintFontContract.Denied();
-            if(descriptor.OrganizationGuid!=organization||descriptor.Reference!=reference||
-                (descriptor.BoldFormat==null)!=(descriptor.BoldSha256==null))throw CustomPrintFontContract.Denied();
+            var descriptor=ReadDescriptor(folder,organization,reference);
             var regular=PrintFontBinaryContract.ValidateSanitized(
                 Read(Path.Combine(folder,"regular.sfnt"),CustomPrintFontContract.MaxFaceBytes),CustomPrintFontContract.MaxFaceBytes);
             var bold=descriptor.BoldSha256==null?null:PrintFontBinaryContract.ValidateSanitized(

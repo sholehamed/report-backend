@@ -58,6 +58,16 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         return storage.Retain(scope.Organization,scope.Role,family,displayName,licenseDeclaration,r,b);
     }
 
+    public async Task<IReadOnlyList<CustomPrintFontDescriptor>> List(CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var scope=await CurrentScope();
+        var result=storage.List(scope.Organization,ct);
+        if(await CurrentScope()!=scope)throw CustomPrintFontContract.Denied();
+        ct.ThrowIfCancellationRequested();
+        return result;
+    }
+
     public async Task<CustomPrintFontAsset> Resolve(PrintFontReference reference,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
