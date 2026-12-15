@@ -48,6 +48,18 @@ public class CustomQueryMetadataTests
         }
     }
 
+    private sealed class PrintPreviewFixtureRenderer : IIndependentReportPdfRenderer
+    {
+        public IndependentPdfDocument? Document {get;private set;}
+        public Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();Document=document;
+            return Task.FromResult(System.Text.Encoding.ASCII.GetBytes("%PDF-fixture"));
+        }
+        public Task<byte[]> RenderWithFontAsync(IndependentPdfDocument document,IndependentPrintFont font,CancellationToken ct=default)
+            =>RenderAsync(document,ct);
+    }
+
     [Fact]
     public async Task VerifiesSavedRevisionWithRestrictedLoginAndLiveMetadata()
     {
@@ -2778,6 +2790,34 @@ public class CustomQueryMetadataTests
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(new IndependentPrintFontPreviewQuery(wideSaved.Guid,listed.Reference),default));
                             }
                             finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                            var fixtureRenderer=new PrintPreviewFixtureRenderer();
+                            var pdfPreview=new IndependentPrintPdfPreviewHandler(layoutStore,layoutRuntime,
+                                new IndependentReportFontPdfService(registry,null!,fixtureRenderer),policy,external,config);
+                            var previewRequest=new IndependentPrintPdfPreviewQuery(wideSaved.Guid,visibleLayout.RevisionGuid,
+                                printSettings with{Font=listed.Reference});
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>pdfPreview.Handle(previewRequest,default));
+                            config["Report:EnableIndependentPrintPdfPreview"]="true";
+                            config["ReportExport:Pdf:Enabled"]="true";
+                            try
+                            {
+                                var sample=await pdfPreview.Handle(previewRequest,default);
+                                Assert.True(sample.SampleOnly);
+                                Assert.Equal(visibleLayout.RevisionGuid,sample.RevisionGuid);
+                                Assert.Equal("%PDF-fixture",System.Text.Encoding.ASCII.GetString(Convert.FromBase64String(sample.PdfBase64)));
+                                Assert.Equal(previewRequest.Settings,fixtureRenderer.Document!.PrintSettings);
+                                Assert.All(fixtureRenderer.Document.Datasets,d=>Assert.Equal(100,d.Rows.Count));
+                                Assert.Equal(visibleLayout.RevisionGuid,(await layoutStore.Open(wideSaved.Guid,null))!.RevisionGuid);
+                                Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.PrintSettings);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>pdfPreview.Handle(previewRequest with{ExpectedRevisionGuid=Guid.NewGuid()},default));
+                                grants[1].IsDelete=true;await db.SaveChangesAsync();
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>pdfPreview.Handle(previewRequest,default));}
+                                finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                            }
+                            finally
+                            {
+                                config["Report:EnableIndependentPrintPdfPreview"]="false";
+                                config["ReportExport:Pdf:Enabled"]="false";
+                            }
                             var beforePrint=visibleLayout;
                             var printSaved=await printApi.Handle(new IndependentPrintSettingsSaveCommand(
                                 wideSaved.Guid,beforePrint.RevisionGuid,printSettings),default);
