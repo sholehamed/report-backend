@@ -37,6 +37,66 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             Array.AsReadOnly(result.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(row.ToArray())).ToArray()));
     }
 
+    public async Task<long> StreamRows(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+    {
+        void RequireEnabled()
+        {
+            if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        }
+        RequireEnabled();
+        var seconds=configuration.GetValue("ReportExport:Jobs:DatasetTimeoutSeconds",120);
+        if(seconds is <10 or >600||sink==null||expectedSchema==null||expectedSchema.Count is <1 or >64||
+            draft.CatalogGuid!=registered.SqlDatabaseGUID||string.IsNullOrWhiteSpace(catalogName))throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(seconds));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            await using var connection=await Open(draft.CatalogGuid,catalogName,token);
+            var physical=await ReadPhysical(connection,registered,token);
+            var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+            var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
+            var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,false,token,expectedSchema);
+            var columns=described.Columns;
+            if(columns.Count is <1 or >64||columns.Any(col=>col.MaxLength<0||col.MaxLength>8000))throw Denied();
+            // The authorized generated statement is the only data command.
+            // No TOP sentinel, no Dapper buffered Query and no accumulated rows.
+            var command=new CommandDefinition(plan.Sql,plan.Parameters,commandTimeout:seconds,cancellationToken:token);
+            long count=0;
+            await using(var reader=await connection.ExecuteReaderAsync(command))
+            {
+                if(reader.FieldCount!=columns.Count)throw Denied();
+                for(var i=0;i<columns.Count;i++)
+                    if(reader.GetName(i)!=outputs[i].Name)throw Denied();
+                while(await reader.ReadAsync(token))
+                {
+                    token.ThrowIfCancellationRequested();
+                    RequireEnabled();
+                    var row=new string?[columns.Count];
+                    for(var i=0;i<row.Length;i++)
+                    {
+                        if(await reader.IsDBNullAsync(i,token))continue;
+                        row[i]=Cell(reader.GetValue(i));
+                        if(row[i]!.Length>8000)throw Denied();
+                    }
+                    // Await each row before reading the next: consumer backpressure.
+                    await sink(Array.AsReadOnly(row),token);
+                    count=checked(count+1);
+                }
+                if(await reader.NextResultAsync(token))throw Denied();
+            }
+            RequireEnabled();token.ThrowIfCancellationRequested();
+            return count;
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
+    }
+
     private async Task<CustomQueryPreviewData> Run(CustomQueryDraft draft,string catalogName,Table registered,
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,bool preview,CancellationToken ct,
         IReadOnlyList<CustomQueryVerifiedColumn>? expectedSchema=null,bool complete=false)
