@@ -2790,6 +2790,11 @@ public class CustomQueryMetadataTests
                         {
                             var listed=Assert.Single((await printApi.Handle(new IndependentPrintFontListQuery(wideSaved.Guid),default)).Fonts);
                             Assert.Equal(registry.Default().Descriptor,listed);
+                            // Disabled custom fonts must not depend on custom-font infrastructure.
+                            var unavailableCustom=new PrintFontReference(CustomPrintFontContract.FamilyId(Guid.NewGuid()),new string('a',64));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(
+                                new IndependentPrintFontPreviewQuery(wideSaved.Guid,unavailableCustom),default));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>printFonts.ResolveAsync(unavailableCustom));
                             var selectedFont=await printApi.Handle(new IndependentPrintFontPreviewQuery(wideSaved.Guid,listed.Reference),default);
                             Assert.Equal(listed.Reference,selectedFont.Reference);
                             Assert.Equal("woff2",selectedFont.RegularFormat);
