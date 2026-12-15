@@ -6,6 +6,9 @@ on:
       - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
       - 'Application/Core/Report_core/Queries/PersianPrintFontCoverage.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
+      - 'Infrastructure/Services/FontSanitizerBundle.cs'
+      - 'scripts/package-offline-ots.ps1'
+      - 'tests/Report.Engine.Tests/FontSanitizerBundleTests.cs'
       - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
       - 'tests/Report.Engine.Tests/PrivateCustomPrintFontStorageTests.cs'
       - 'Application/Core/Report_core/Queries/CustomPrintFont*.cs'
@@ -39,5 +42,18 @@ jobs:
           test -x "$chrome"
           echo "REPORT_FONT_CHROME=$chrome" >> "$GITHUB_ENV"
           echo "REPORT_FONT_REQUIRE_RENDER=true" >> "$GITHUB_ENV"
+      - name: Stage installed OTS and distribution license
+        run: |
+          mkdir -p "$RUNNER_TEMP/ots-source"
+          cp -L "$REPORT_FONT_OTS" "$RUNNER_TEMP/ots-source/ots-sanitize"
+          cp /usr/share/doc/opentype-sanitizer/copyright "$RUNNER_TEMP/ots-source/LICENSE.txt"
+      - name: Package OTS for offline deployment
+        shell: pwsh
+        run: |
+          ./scripts/package-offline-ots.ps1 -Source (Join-Path $env:RUNNER_TEMP 'ots-source') -Output (Join-Path $env:RUNNER_TEMP 'ots-bundle')
+      - name: Require actual packaged OTS acceptance
+        run: |
+          echo "REPORT_FONT_OTS_BUNDLE=$RUNNER_TEMP/ots-bundle" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_REQUIRE_BUNDLE=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
-        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests'
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests'
