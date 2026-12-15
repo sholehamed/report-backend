@@ -217,7 +217,7 @@ public class ReportTableFooterContractTests
                 Assert.Equal(new[]{"617000","50000","100000","12.34","12.34","12.34","308.5","50000"},result.Cells.Select(c=>c.Value));
                 var visible=await dataset.EvaluateFooter(new(t,footer));
                 Assert.Equal(new[]{"617","50","100","12.34","12.34","12.34","308.5","50"},visible.Cells.Select(c=>c.Value));
-                Assert.Throws<ServiceExeption>(()=>dataset.EvaluateFooter(new(t with{DatasetGuid=Guid.NewGuid()},footer)));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>dataset.EvaluateFooter(new(t with{DatasetGuid=Guid.NewGuid()},footer)));
             }
             Assert.Empty(Directory.GetFileSystemEntries(root));
         }
