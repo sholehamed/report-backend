@@ -2853,6 +2853,20 @@ public class CustomQueryMetadataTests
                                             var buffered=Assert.Single(snapshot.Datasets.Where(d=>d.DatasetGuid==dataset.Dataset.DatasetGuid));
                                             Assert.Equal(buffered.Table!.Cells.ToArray(),streamingFooter.Cells.ToArray());
                                         }
+                                        else if(spoolTable.Footer?.Scope=="group")
+                                        {
+                                            var buffered=Assert.Single(snapshot.Datasets.Where(d=>d.DatasetGuid==dataset.Dataset.DatasetGuid));
+                                            var expectedGroups=buffered.Table!.Groups;
+                                            var streamedGroups=new List<TableStreamingGroupSubtotal>();
+                                            Assert.Equal((long)expectedGroups.Count,await dataset.EvaluateGroups(spoolTable,
+                                                (subtotal,token)=>{streamedGroups.Add(subtotal);return ValueTask.CompletedTask;},1));
+                                            for(var gi=0;gi<expectedGroups.Count;gi++)
+                                            {
+                                                Assert.Equal(expectedGroups[gi].Key.ToArray(),streamedGroups[gi].Key.ToArray());
+                                                Assert.Equal((long)expectedGroups[gi].RowCount,streamedGroups[gi].RowCount);
+                                                Assert.Equal(expectedGroups[gi].Cells.ToArray(),streamedGroups[gi].Cells.ToArray());
+                                            }
+                                        }
                                     }
                                 }
                                 Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
