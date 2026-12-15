@@ -47,7 +47,9 @@ public sealed class IndependentExportRetentionTests
                 ["ReportExport:Jobs:Storage:Enabled"]="true",
                 ["ReportExport:Jobs:Storage:Root"]=root,
                 ["ReportExport:Jobs:RetentionHours"]="1",
-                ["ReportExport:Jobs:CleanupGraceSeconds"]="30"
+                ["ReportExport:Jobs:CleanupGraceSeconds"]="30",
+                ["ReportExport:Jobs:MaintenanceBatchSize"]="1",
+                ["ReportExport:Jobs:RecoveryBatchSize"]="1"
             }).Build();
             var clock=new Clock();
             var storage=new IndependentExportArtifactStorage(config,clock);
@@ -117,6 +119,64 @@ public sealed class IndependentExportRetentionTests
             var retry=await Run((r,m)=>r.Enqueue(request));
             Assert.Equal(done.Id,retry.Id);
             Assert.Equal(IndependentExportJobStatus.Expired,retry.Status);
+
+            // Same-timestamp records exercise the UUID tie breaker in real SQL.
+            IndependentExportJobRequest NewRequest()=>IndependentExportJobRequest.Freeze(owner,Guid.NewGuid(),Guid.NewGuid(),
+                new string('a',64),"pdf",Guid.NewGuid(),null);
+            var cancelled=new List<IndependentExportJob>();
+            for(var i=0;i<3;i++)
+            {
+                var job=await Run((r,m)=>r.Enqueue(NewRequest()));
+                var terminal=await Run((r,m)=>r.Cancel(owner,job.Id,job.Revision));
+                Assert.NotNull(terminal);
+                cancelled.Add(terminal);
+            }
+            var queuedForRecovery=await Run((r,m)=>r.Enqueue(NewRequest()));
+            var abandoned=await Run((r,m)=>r.Claim(TimeSpan.FromSeconds(30),2));
+            Assert.Equal(queuedForRecovery.Id,abandoned!.Id);
+            clock.Value=clock.Value.AddHours(1);
+            // Simulate process recreation by constructing fresh scopes for every page.
+            IndependentExportMaintenanceCursor? cursor=null;
+            int recovered=0,expiredCount=0,scanned=0,incomplete=0;
+            for(var pageNumber=0;pageNumber<10;pageNumber++)
+            {
+                var page=await Run((r,m)=>new IndependentExportMaintenance(r,m,config,clock).RunPage(cursor,2));
+                recovered+=page.Recovered;expiredCount+=page.Expired;scanned+=page.Scanned;
+                incomplete+=page.IncompleteJobs;
+                Assert.Equal(0,page.Errors);
+                cursor=page.Next;
+                if(cursor==null)break;
+            }
+            Assert.Null(cursor);
+            Assert.Equal(1,recovered);
+            Assert.Equal(3,expiredCount);
+            Assert.Equal(4,scanned);
+            Assert.Equal(1,incomplete); // operator note is preserved
+            foreach(var terminal in cancelled)
+                Assert.Equal(IndependentExportJobStatus.Expired,(await Run((r,m)=>r.Find(owner,terminal.Id)))!.Status);
+            var recoveredJob=await Run((r,m)=>r.Find(owner,abandoned.Id));
+            Assert.Equal(IndependentExportJobStatus.Queued,recoveredJob!.Status);
+            Assert.Null(recoveredJob.Lease);
+            // A new cycle after restart safely revisits all due tombstones,
+            // including late leftovers; never expires the recovered queued job.
+            await File.WriteAllBytesAsync(orphan,new byte[]{8});
+            clock.Value=clock.Value.AddSeconds(30);
+            int cleanedFiles=0;scanned=0;
+            for(var pageNumber=0;pageNumber<10;pageNumber++)
+            {
+                var page=await Run((r,m)=>new IndependentExportMaintenance(r,m,config,clock).RunPage(cursor,2));
+                Assert.Equal(0,page.Recovered);Assert.Equal(0,page.Expired);
+                Assert.Equal(0,page.Errors);
+                cleanedFiles+=page.CleanedFiles;scanned+=page.Scanned;
+                cursor=page.Next;
+                if(cursor==null)break;
+            }
+            Assert.Null(cursor);
+            Assert.Equal(4,scanned);
+            Assert.Equal(1,cleanedFiles);
+            Assert.False(File.Exists(orphan));
+            Assert.True(File.Exists(unknown));
+            Assert.True(File.Exists(otherFile));
         }
         finally
         {

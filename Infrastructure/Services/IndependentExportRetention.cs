@@ -11,7 +11,7 @@ public sealed record IndependentExportCleanupResult(int Removed,int Deferred,boo
 public sealed class IndependentExportRetention(IndependentExportJobRepository jobs,
     IndependentExportArtifactStorage storage,IConfiguration configuration,TimeProvider clock)
 {
-    private (TimeSpan Retention,TimeSpan Grace,int BatchSize) Policy()
+    internal (TimeSpan Retention,TimeSpan Grace,int BatchSize) Policy()
     {
         var hours=configuration.GetValue("ReportExport:Jobs:RetentionHours",24);
         var grace=configuration.GetValue("ReportExport:Jobs:CleanupGraceSeconds",300);

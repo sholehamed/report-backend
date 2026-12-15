@@ -153,6 +153,31 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
         return await Write(job,next,ct)?next:null;
     }
 
+    // Internal maintenance discovery. Page by the database's own ordering,
+    // including the unique tie breaker; never compare UUID order in memory.
+    public async Task<IReadOnlyList<IndependentExportMaintenanceItem>> DiscoverMaintenance(
+        DateTimeOffset terminalCutoff,DateTimeOffset expiredCutoff,IndependentExportMaintenanceCursor? after,
+        int batchSize,CancellationToken ct=default)
+    {
+        if(batchSize is <1 or >256)throw Denied();
+        var terminalTicks=terminalCutoff.UtcTicks;
+        var expiredTicks=expiredCutoff.UtcTicks;
+        var query=Rows.Where(x=>((x.Status=="Succeeded"||x.Status=="Failed"||x.Status=="Cancelled")&&
+                x.UpdatedUtcTicks<=terminalTicks)||(x.Status=="Expired"&&x.UpdatedUtcTicks<=expiredTicks));
+        if(after!=null)
+        {
+            var ticks=after.UpdatedUtcTicks;var id=after.Id;
+            if(ticks<0||id==Guid.Empty)throw Denied();
+            query=query.Where(x=>x.UpdatedUtcTicks>ticks||(x.UpdatedUtcTicks==ticks&&x.GUID.CompareTo(id)>0));
+        }
+        // Do not load frozen input JSON for every candidate. Reload the exact
+        // owner-scoped record when applying a mutation or filesystem operation.
+        return await query.OrderBy(x=>x.UpdatedUtcTicks).ThenBy(x=>x.GUID).Take(batchSize)
+            .Select(x=>new IndependentExportMaintenanceItem(x.GUID,new IndependentExportOwner(
+                x.UserGuid,x.RoleGuid,x.OrganizationGuid),x.Revision,x.Status=="Expired",x.UpdatedUtcTicks))
+            .ToListAsync(ct);
+    }
+
     public async Task<IndependentExportJob?> RecoverOne(int maxAttempts,CancellationToken ct=default)
     {
         if(maxAttempts is <1 or >10)throw Denied();
