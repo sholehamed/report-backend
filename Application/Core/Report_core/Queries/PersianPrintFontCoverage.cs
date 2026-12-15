@@ -7,7 +7,7 @@ namespace Application.Core.Report_core.Queries;
 // but not sufficient to certify shaping, visual quality or all Unicode coverage.
 public static class PersianPrintFontCoverage
 {
-    private const string Required="آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیءأؤئإةيكةۀ۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz،؛؟";
+    private const string Required="آابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیءأؤئإةيكةَُِٔ ۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz،؛؟";
     private static readonly int[] Characters=Required.Distinct().Select(c=>(int)c).ToArray();
 
     private static ushort U16(ReadOnlySpan<byte> b,int offset)
