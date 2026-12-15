@@ -33,6 +33,29 @@ public sealed class IndependentExportWorkerTests
         public Task<Stream> Render(IndependentExportJobRequest request,CancellationToken ct=default)=>render(ct);
     }
 
+    private sealed class ScopeProbe(IIndependentExportAccess access,IIndependentExportRenderer renderer):IIndependentExportJobScope
+    {
+        public bool Disposed{get;private set;}
+        public IIndependentExportAccess Access=>Disposed?throw new ObjectDisposedException(nameof(ScopeProbe)):access;
+        public IIndependentExportRenderer Renderer=>Disposed?throw new ObjectDisposedException(nameof(ScopeProbe)):renderer;
+        public ValueTask DisposeAsync()
+        {
+            Assert.False(Disposed);Disposed=true;return ValueTask.CompletedTask;
+        }
+    }
+
+    private sealed class FactoryProbe(IIndependentExportAccess access,IIndependentExportRenderer renderer,
+        List<ScopeProbe> opened):IIndependentExportJobScopeFactory
+    {
+        public Task<IIndependentExportJobScope> Open(IndependentExportJobRequest request,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.All(opened,s=>Assert.True(s.Disposed));
+            var scope=new ScopeProbe(access,renderer);opened.Add(scope);
+            return Task.FromResult<IIndependentExportJobScope>(scope);
+        }
+    }
+
     private sealed class StagingProbe(byte[] bytes,Func<CancellationToken,Task> firstRead):MemoryStream(bytes)
     {
         private bool started;
@@ -76,6 +99,7 @@ public sealed class IndependentExportWorkerTests
             var clock=TimeProvider.System;
             var storage=new IndependentExportArtifactStorage(config,clock);
             var access=new AccessProbe();
+            var opened=new List<ScopeProbe>();
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(75));
             var ct=timeout.Token;
             async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action)
@@ -87,8 +111,8 @@ public sealed class IndependentExportWorkerTests
             {
                 await using var db=new ApplicationDbContext(options,null!);
                 var repo=new IndependentExportJobRepository(db,clock);
-                var coordinator=new IndependentExportArtifactCoordinator(repo,storage,access,clock);
-                return await new IndependentExportWorker(repo,coordinator,access,renderer,config,clock).RunOne(token);
+                var factory=new FactoryProbe(access,renderer,opened);
+                return await new IndependentExportWorker(repo,storage,factory,config,clock).RunOne(token);
             }
             var owner=new IndependentExportOwner(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
             IndependentExportJobRequest Request()=>IndependentExportJobRequest.Freeze(owner,Guid.NewGuid(),Guid.NewGuid(),
@@ -205,8 +229,12 @@ public sealed class IndependentExportWorkerTests
             Assert.Equal(IndependentExportJobStatus.Running,interrupted!.Status);
             Assert.Null(interrupted.Artifact);
             Assert.Single(Directory.GetFiles(root,"*.artifact",SearchOption.AllDirectories));
+            var openedBeforeIdle=opened.Count;
             Assert.Equal(IndependentExportWorkerResult.Idle,await Execute(new RendererProbe(token=>
                 throw new InvalidOperationException("no queued job")),ct));
+            Assert.Equal(6,openedBeforeIdle);
+            Assert.Equal(openedBeforeIdle,opened.Count);
+            Assert.All(opened,s=>Assert.True(s.Disposed));
         }
         finally
         {
