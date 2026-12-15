@@ -2933,9 +2933,9 @@ public class CustomQueryMetadataTests
                                                 Assert.Equal(exported.Rows.Count,body.Length);
                                                 for(var ri=0;ri<body.Length;ri++)
                                                 {
-                                                    var values=body[ri].Elements(excelNs+"c").Select(c=>
+                                                    var excelRowValues=body[ri].Elements(excelNs+"c").Select(c=>
                                                         c.Element(excelNs+"v")?.Value??c.Element(excelNs+"is")?.Element(excelNs+"t")?.Value).ToArray();
-                                                    Assert.Equal(exported.Rows[ri].ToArray(),values);
+                                                    Assert.Equal(exported.Rows[ri].ToArray(),excelRowValues);
                                                 }
                                             }
                                         }
