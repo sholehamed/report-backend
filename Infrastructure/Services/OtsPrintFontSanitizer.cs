@@ -100,7 +100,7 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
             return PrintFontBinaryContract.ValidateSanitized(output,maxExpanded);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw PrintFontBinaryContract.Denied();}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         {throw PrintFontBinaryContract.Denied();}
         finally
         {
