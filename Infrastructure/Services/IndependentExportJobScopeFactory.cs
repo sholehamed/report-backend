@@ -23,6 +23,14 @@ public interface IIndependentExportJobScopeFactory
     Task<IIndependentExportJobScope> Open(IndependentExportJobRequest request,CancellationToken ct=default);
 }
 
+// Server-side pinning boundary; the supplied revision is an optimistic client
+// expectation, never a trusted definition stamp.
+public interface IIndependentExportJobPinning
+{
+    Task<IndependentExportJobRequest> Pin(IndependentExportOwner owner,Guid report,Guid? expectedRevision,
+        string format,Guid key,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default);
+}
+
 // No DI registration or hosted activation yet. Supply non-request DbContext
 // options and the actual company authority. All report operations here are
 // read-only; never use the data context to mutate audit/business records.
@@ -30,7 +38,7 @@ public interface IIndependentExportJobScopeFactory
 public sealed class IndependentExportJobScopeFactory(DbContextOptions<ApplicationDbContext> dataOptions,
     IIndependentExportIdentityAuthority authority,IHostEnvironment environment,IConfiguration configuration,
     IIndependentPrintFontRegistry registry,IPrintFontSanitizer sanitizer,ICustomPrintFontStorage fontStorage,
-    IIndependentReportPdfRenderer pdfRenderer):IIndependentExportJobScopeFactory
+    IIndependentReportPdfRenderer pdfRenderer):IIndependentExportJobScopeFactory,IIndependentExportJobPinning
 {
     private sealed class NoHttpContext:IHttpContextAccessor
     {
@@ -42,7 +50,8 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
     }
 
     private sealed class Scope(ApplicationDbContext db,IndependentExportExecutionScope identity,
-        IIndependentExportAccess access,IIndependentExportRenderer renderer):IIndependentExportJobScope
+        IIndependentExportAccess access,IIndependentExportRenderer renderer,
+        IndependentReportDesignStore reports,IndependentReportLayoutStore layouts):IIndependentExportJobScope
     {
         private int disposed;
         private void RequireOpen()
@@ -51,6 +60,21 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
         }
         public IIndependentExportAccess Access{get{RequireOpen();return access;}}
         public IIndependentExportRenderer Renderer{get{RequireOpen();return renderer;}}
+        public async Task<IndependentExportJobRequest> Pin(Guid report,Guid? expectedRevision,string format,
+            Guid key,IReadOnlyList<ReportParameterInput> inputs,CancellationToken ct)
+        {
+            RequireOpen();
+            var definition=await reports.Open(report,inputs,ct);
+            var layout=await layouts.Open(report,inputs,ct);
+            if(definition.Guid!=report||layout?.RevisionGuid!=expectedRevision)
+                throw IndependentExportRowSpoolStorage.Denied();
+            var request=IndependentExportJobRequest.Freeze(identity.Owner,report,layout?.RevisionGuid,
+                IndependentExportDefinitionStamp.Compute(definition,layout),format,key,inputs);
+            // Re-read and reauthorize the pinned definition, inputs and layout.
+            await access.RequireCurrent(request,IndependentExportAccessOperation.Execute,ct);
+            return request;
+        }
+
         public async ValueTask DisposeAsync()
         {
             if(Interlocked.Exchange(ref disposed,1)!=0)return;
@@ -61,13 +85,30 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
 
     public async Task<IIndependentExportJobScope> Open(IndependentExportJobRequest request,CancellationToken ct=default)
     {
+        if(request==null)throw IndependentExportRowSpoolStorage.Denied();
+        return await OpenOwner(request.Owner,ct);
+    }
+
+    public async Task<IndependentExportJobRequest> Pin(IndependentExportOwner owner,Guid report,Guid? expectedRevision,
+        string format,Guid key,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
         ct.ThrowIfCancellationRequested();
-        if(request==null||!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
+        if(report==Guid.Empty||expectedRevision==Guid.Empty||key==Guid.Empty||
+            format is not ("csv" or "xlsx" or "pdf"))throw IndependentExportRowSpoolStorage.Denied();
+        var inputs=IndependentExportJobRequest.SnapshotInputs(supplied);
+        await using var scope=await OpenOwner(owner,ct);
+        return await scope.Pin(report,expectedRevision,format,key,inputs,ct);
+    }
+
+    private async Task<Scope> OpenOwner(IndependentExportOwner owner,CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
             !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled")||
             dataOptions==null||authority==null||registry==null||sanitizer==null||fontStorage==null||pdfRenderer==null)
             throw IndependentExportRowSpoolStorage.Denied();
 
-        var identity=await IndependentExportExecutionScope.Open(request.Owner,authority,
+        var identity=await IndependentExportExecutionScope.Open(owner,authority,
             IndependentExportAccessOperation.Execute,ct);
         ApplicationDbContext? db=null;
         try
@@ -105,7 +146,7 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
             ct.ThrowIfCancellationRequested();
             if(!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
                 !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled"))throw IndependentExportRowSpoolStorage.Denied();
-            return new Scope(db,identity,access,renderer);
+            return new Scope(db,identity,access,renderer,reports,layouts);
         }
         catch
         {
