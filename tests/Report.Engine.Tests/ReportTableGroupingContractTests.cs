@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
 using Xunit;
@@ -130,6 +131,142 @@ public class ReportTableGroupingContractTests
         Assert.Equal(248,ReportTableGroupingContract.Evaluate(table,x.Schema,grouping,footer,Snapshot(table,rows)).Count);
         Assert.Throws<ServiceExeption>(()=>ReportTableGroupingContract.Evaluate(table,x.Schema,grouping,footer,
             Snapshot(table,rows.Append(new[]{"overflow","1","2"}).ToArray())));
+    }
+
+    [Fact]
+    public async Task StreamingBatchesPreserveExactOrdinalKeysAndWeightedTotalsAcrossEvictions()
+    {
+        var x=Setup();
+        // Descending/disordered keys deliberately force eviction of previously
+        // accumulated keys. The later replay must recover every member.
+        var rows=new string?[][]{
+            new[]{"z","5","10"},new[]{"a","10","20"},new[]{"z","6","30"},
+            new[]{"A","1","2"},new string?[]{null,"5","0"},new[]{"","2","4"},
+            new[]{"a","9","180"},new string?[]{"a",null,null},new[]{"z","7","20"},
+            new[]{"x|1","3","6"},new[]{"x","12","24"},new[]{"x","2","8"}
+        };
+        var grouping=x.Grouping with{KeyColumnGuids=new[]{x.Table.Columns[0].ColumnGuid,x.Table.Columns[1].ColumnGuid}};
+        var expected=ReportTableGroupingContract.Evaluate(x.Table,x.Schema,grouping,x.Footer,Snapshot(x.Table,rows));
+        foreach(var batch in new[]{1,2,3,256})
+        {
+            int passes=0;
+            async Task<long> Replay(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+            {
+                passes++;
+                foreach(var row in rows)await sink(row,ct);
+                return rows.LongLength;
+            }
+            var actual=new List<TableStreamingGroupSubtotal>();
+            var count=await ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,grouping,x.Footer,rows.LongLength,Replay,
+                (group,ct)=>{actual.Add(group);return ValueTask.CompletedTask;},batch);
+            Assert.Equal((long)expected.Count,count);
+            Assert.Equal((expected.Count+batch-1)/batch,passes);
+            for(var i=0;i<expected.Count;i++)
+            {
+                Assert.Equal(expected[i].Key.ToArray(),actual[i].Key.ToArray());
+                Assert.Equal((long)expected[i].RowCount,actual[i].RowCount);
+                Assert.Equal(expected[i].Cells.ToArray(),actual[i].Cells.ToArray());
+            }
+        }
+        // Single-key aggregation exercises repeated keys and weighted ratios.
+        var singleExpected=ReportTableGroupingContract.Evaluate(x.Table,x.Schema,x.Grouping,x.Footer,Snapshot(x.Table,rows));
+        var singleActual=new List<TableStreamingGroupSubtotal>();
+        await ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,rows.LongLength,
+            async(sink,ct)=>{foreach(var row in rows)await sink(row,ct);return rows.LongLength;},
+            (group,ct)=>{singleActual.Add(group);return ValueTask.CompletedTask;},2);
+        Assert.Equal(singleExpected.SelectMany(g=>g.Cells).ToArray(),singleActual.SelectMany(g=>g.Cells).ToArray());
+        Assert.Equal(singleExpected.Select(g=>(long)g.RowCount),singleActual.Select(g=>g.RowCount));
+    }
+
+    [Fact]
+    public async Task StreamingRejectsIncompleteReplaysMalformedKeysAndCancellation()
+    {
+        var x=Setup();
+        ValueTask Ignore(TableStreamingGroupSubtotal group,CancellationToken ct)=>ValueTask.CompletedTask;
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,1,
+            (sink,ct)=>Task.FromResult(0L),Ignore));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,1,
+            async(sink,ct)=>{await sink(new[]{new string('x',257),"1","2"},ct);return 1;},Ignore));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,1,
+            async(sink,ct)=>{await sink(new[]{"x","NaN","2"},ct);return 1;},Ignore));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,0,
+            (sink,ct)=>Task.FromResult(0L),Ignore,0));
+        Assert.Equal(0L,await ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,0,
+            (sink,ct)=>Task.FromResult(0L),Ignore));
+        using var cancel=new CancellationTokenSource();
+        int delivered=0;
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,2,
+            async(sink,ct)=>{await sink(new[]{"a","1","2"},ct);await sink(new[]{"b","2","4"},ct);return 2;},
+            (group,ct)=>{delivered++;cancel.Cancel();return ValueTask.CompletedTask;},1,cancel.Token));
+        Assert.Equal(1,delivered);
+        // A later failure invalidates every earlier provisional subtotal.
+        int passes=0;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>ReportTableGroupingContract.EvaluateStreaming(x.Table,x.Schema,x.Grouping,x.Footer,2,
+            async(sink,ct)=>{
+                if(++passes==2)throw new InvalidOperationException("fixture replay failed");
+                await sink(new[]{"a","1","2"},ct);await sink(new[]{"b","2","4"},ct);return 2;
+            },Ignore,1));
+        Assert.Equal(2,passes);
+    }
+
+    [Fact]
+    public async Task StreamsLargeSpoolAndMoreDistinctGroupsThanLegacyLimit()
+    {
+        var root=Directory.CreateTempSubdirectory("report-group-spool-").FullName;
+        try
+        {
+            var config=new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string,string?>{
+                    ["ReportExport:Jobs:Spool:Enabled"]="true",
+                    ["ReportExport:Jobs:Spool:Root"]=root
+                }).Build();
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var x=Setup();
+            var table=new IndependentTableDesign(x.Table,x.Footer,x.Grouping);
+            // 100k rows across 5 keys, with batch size 2 to exercise multiple passes.
+            await using(var spool=await storage.Capture(3,async(sink,ct)=>{
+                for(var i=0;i<100_000;i++)
+                    await sink(new[]{(4-i%5).ToString(System.Globalization.CultureInfo.InvariantCulture),"3","12"},ct);
+                return 100_000;
+            }))
+            {
+                var dataset=new Infrastructure.Services.IndependentSpooledDataset(
+                    new IndependentStreamingDataset(x.Schema.DatasetGuid,"گروه‌ها",x.Schema.Columns),spool);
+                long next=0;
+                Assert.Equal(5L,await dataset.EvaluateGroups(table,(group,ct)=>{
+                    Assert.Equal(next.ToString(System.Globalization.CultureInfo.InvariantCulture),Assert.Single(group.Key));
+                    Assert.Equal(20_000L,group.RowCount);
+                    Assert.Equal(new[]{"20000","60000","25"},group.Cells.Select(c=>c.Value));
+                    next++;
+                    return ValueTask.CompletedTask;
+                },2));
+                Assert.Equal(5L,next);
+            }
+            // Distinct groups beyond the original 256-group guard. No full result
+            // population is retained: consume and verify one subtotal at a time.
+            await using(var spool=await storage.Capture(3,async(sink,ct)=>{
+                for(var i=599;i>=0;i--)
+                    await sink(new[]{i.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),"2","4"},ct);
+                for(var i=0;i<600;i++)
+                    await sink(new[]{i.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),"3","6"},ct);
+                return 1200;
+            }))
+            {
+                var dataset=new Infrastructure.Services.IndependentSpooledDataset(
+                    new IndependentStreamingDataset(x.Schema.DatasetGuid,"گروه‌ها",x.Schema.Columns),spool);
+                int next=0;
+                Assert.Equal(600L,await dataset.EvaluateGroups(table,(group,ct)=>{
+                    Assert.Equal(next.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),Assert.Single(group.Key));
+                    Assert.Equal(2L,group.RowCount);
+                    Assert.Equal(new[]{"2","5","50"},group.Cells.Select(c=>c.Value));
+                    next++;
+                    return ValueTask.CompletedTask;
+                }));
+                Assert.Equal(600,next);
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
     }
 
 }
