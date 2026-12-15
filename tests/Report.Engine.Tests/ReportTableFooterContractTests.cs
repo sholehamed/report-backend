@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
 using Xunit;
@@ -140,4 +141,87 @@ public class ReportTableFooterContractTests
         Assert.Equal("101",Evaluate(x,complete,Snapshot(t,many) with{Scope="dataset",Complete=true})[0]);
         Assert.Throws<ServiceExeption>(()=>Evaluate(x,complete,Snapshot(t,Enumerable.Repeat(new[]{"1","1"},10001).ToArray()) with{Scope="dataset",Complete=true}));
     }
+    [Fact]
+    public async Task StreamingMatchesExistingExactArithmeticAndVisibleRowsSemantics()
+    {
+        var x=Setup(Field(1,127,19),Field(2,106,28,8));var t=x.Table;
+        var footer=Footer(t,Aggregate(t,"sum"),Aggregate(t,"sum",1),Aggregate(t,"avg",1),
+            Aggregate(t,"percent",1,0),Aggregate(t,"min",1),Aggregate(t,"max",1),
+            Aggregate(t,"count",1),Aggregate(t,"countRows",null));
+        var rows=new string?[][]{
+            new[]{"9223372036854775807","99999999999999999999.99999999"},
+            new[]{"9223372036854775807","99999999999999999999.99999998"},
+            new string?[]{null,null}
+        };
+        async Task<long> Read(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        {
+            foreach(var row in rows)await sink(row,ct);
+            return rows.LongLength;
+        }
+        foreach(var scope in new[]{"visibleRows","dataset"})
+        {
+            var f=footer with{Scope=scope};
+            var expected=ReportTableFooterContract.Evaluate(t,x.Schema,f,new(t.DatasetGuid,scope,null,true,rows));
+            var actual=await ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,Read);
+            Assert.Equal(expected.Cells.ToArray(),actual.Cells.ToArray());
+        }
+        var dataset=footer with{Scope="dataset"};
+        var empty=await ReportTableFooterContract.EvaluateStreaming(t,x.Schema,dataset,(sink,ct)=>Task.FromResult(0L));
+        Assert.Equal(new string?[]{null,null,null,null,null,null,"0","0"},empty.Cells.Select(c=>c.Value));
+    }
+
+    [Fact]
+    public async Task StreamingRejectsInvalidRowsCountsGroupScopeAndCancellation()
+    {
+        var x=Setup();var t=x.Table;
+        var f=Footer(t,Aggregate(t,"sum")) with{Scope="dataset"};
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,
+            async(sink,ct)=>{await sink(new[]{"NaN","1","a"},ct);return 1;}));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,
+            async(sink,ct)=>{await sink(new[]{"1"},ct);return 1;}));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,
+            async(sink,ct)=>{await sink(new[]{"1","2","a"},ct);return 2;}));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,
+            f with{Scope="group",GroupGuid=Guid.NewGuid()},(sink,ct)=>Task.FromResult(0L)));
+        using var cancel=new CancellationTokenSource();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,
+            async(sink,ct)=>{await sink(new[]{"1","2","a"},ct);cancel.Cancel();return 1;},cancel.Token));
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>ReportTableFooterContract.EvaluateStreaming(t,x.Schema,f,
+            async(sink,ct)=>{await sink(new[]{"1","2","a"},ct);throw new InvalidOperationException("post-validation failed");}));
+    }
+
+    [Fact]
+    public async Task AggregatesOneHundredThousandPrivateSpoolRowsWithoutLegacyRowCap()
+    {
+        var root=Directory.CreateTempSubdirectory("report-streaming-footer-").FullName;
+        try
+        {
+            var config=new Microsoft.Extensions.Configuration.ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string,string?>{
+                    ["ReportExport:Jobs:Spool:Enabled"]="true",
+                    ["ReportExport:Jobs:Spool:Root"]=root
+                }).Build();
+            var x=Setup(Field(1,106,28,8),Field(2,56),Field(3,231,0));var t=x.Table;
+            var footer=Footer(t,Aggregate(t,"sum"),Aggregate(t,"count"),Aggregate(t,"countRows",null),
+                Aggregate(t,"avg"),Aggregate(t,"min"),Aggregate(t,"max"),Aggregate(t,"percent",0,1),Aggregate(t,"count",2));
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            await using(var spool=await storage.Capture(3,async(sink,ct)=>{
+                for(var i=1;i<=100_000;i++)
+                    await sink(new string?[]{i%2==0?null:"12.34000000","2",i%2==0?"":null},ct);
+                return 100_000;
+            }))
+            {
+                var dataset=new Infrastructure.Services.IndependentSpooledDataset(
+                    new IndependentStreamingDataset(x.Schema.DatasetGuid,"آزمایش",x.Schema.Columns),spool);
+                var result=await dataset.EvaluateFooter(new(t,footer with{Scope="dataset"}));
+                Assert.Equal(new[]{"617000","50000","100000","12.34","12.34","12.34","308.5","50000"},result.Cells.Select(c=>c.Value));
+                var visible=await dataset.EvaluateFooter(new(t,footer));
+                Assert.Equal(new[]{"617","50","100","12.34","12.34","12.34","308.5","50"},visible.Cells.Select(c=>c.Value));
+                Assert.Throws<ServiceExeption>(()=>dataset.EvaluateFooter(new(t with{DatasetGuid=Guid.NewGuid()},footer)));
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
 }
