@@ -49,9 +49,13 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
         if(report.Guid!=request.ReportGuid||layout?.RevisionGuid!=request.RevisionGuid||
             IndependentExportDefinitionStamp.Compute(report,layout)!=request.DefinitionStamp)
             throw IndependentExportJobRequest.Denied();
-        if(layout?.Document.Tables.Any(t=>t.Footer?.Scope=="group")==true&&
-            !configuration.GetValue<bool>("ReportExport:Jobs:Spool:Sort:Enabled"))
-            throw IndependentExportJobRequest.Denied();
+        var grouped=layout?.Document.Tables.Any(t=>t.Footer?.Scope=="group")==true;
+        void RequireGrouping()
+        {
+            if(grouped&&!configuration.GetValue<bool>("ReportExport:Jobs:Spool:Sort:Enabled"))
+                throw IndependentExportJobRequest.Denied();
+        }
+        RequireGrouping();
         if(request.Format=="pdf"&&layout?.Document.PrintSettings?.Font is { } reference)
         {
             if(fonts==null)throw IndependentExportJobRequest.Denied();
@@ -61,6 +65,7 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
         await scope.RequireCurrent(request.Owner,operation,ct);
         external.RequireExportScope(scope);
         RequirePolicy(request.Format);
+        RequireGrouping();
         ct.ThrowIfCancellationRequested();
     }
 }
