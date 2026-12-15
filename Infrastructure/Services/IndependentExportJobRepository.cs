@@ -137,6 +137,22 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
         return ReferenceEquals(next,job)||await Write(job,next,ct)?next:null;
     }
 
+    // Persist the irreversible expiry tombstone before removing any bytes.
+    // Retain the row and scoped idempotency key; cleanup can be retried.
+    public async Task<IndependentExportJob?> Expire(IndependentExportOwner owner,Guid id,long revision,
+        TimeSpan retention,CancellationToken ct=default)
+    {
+        if(retention<=TimeSpan.Zero)throw Denied();
+        var job=await Find(owner,id,ct);
+        if(job==null||job.Revision!=revision)return null;
+        if(job.Status==IndependentExportJobStatus.Expired)return job;
+        var now=clock.GetUtcNow();
+        if(job.Status is not (IndependentExportJobStatus.Succeeded or IndependentExportJobStatus.Failed or IndependentExportJobStatus.Cancelled)||
+            now-job.Updated<retention)return null;
+        var next=job.Expire(now,retention);
+        return await Write(job,next,ct)?next:null;
+    }
+
     public async Task<IndependentExportJob?> RecoverOne(int maxAttempts,CancellationToken ct=default)
     {
         if(maxAttempts is <1 or >10)throw Denied();
