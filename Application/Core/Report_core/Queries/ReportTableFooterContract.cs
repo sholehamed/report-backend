@@ -29,14 +29,45 @@ public static class ReportTableFooterContract
     public static EvaluatedTableFooter Evaluate(ReportTableLayout layout,IndependentDatasetSchema schema,
         ReportTableFooter footer,TableFooterSnapshot snapshot)
     {
+        var accumulator=Prepare(layout,schema,footer);
+        if(snapshot==null||snapshot.DatasetGuid!=footer.DatasetGuid||snapshot.Scope!=footer.Scope||
+            snapshot.GroupGuid!=footer.GroupGuid||(!snapshot.Complete&&footer.Scope!="visibleRows")||
+            snapshot.Rows==null||snapshot.Rows.Count>(footer.Scope=="visibleRows"?MaxVisibleRows:MaxRows))throw Denied();
+        foreach(var row in snapshot.Rows)accumulator.Add(row);
+        return accumulator.Complete();
+    }
+
+    // Only a trusted, complete private row source may call this path. The
+    // producer must await each callback and return its verified full count.
+    // Group membership requires a separate grouping orchestrator.
+    public static async Task<EvaluatedTableFooter> EvaluateStreaming(ReportTableLayout layout,IndependentDatasetSchema schema,
+        ReportTableFooter footer,IndependentDatasetRead read,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(read==null||footer==null||footer.Scope is not ("dataset" or "visibleRows"))throw Denied();
+        var accumulator=Prepare(layout,schema,footer);
+        long delivered=0;
+        var count=await read((row,token)=>{
+            ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
+            if(row==null||row.Count!=schema.Columns.Count)throw Denied();
+            delivered=checked(delivered+1);
+            // Preserve visibleRows semantics (first 100 rows), while still
+            // completing and validating the private dataset replay.
+            if(footer.Scope=="dataset"||delivered<=MaxVisibleRows)accumulator.Add(row);
+            return ValueTask.CompletedTask;
+        },ct);
+        ct.ThrowIfCancellationRequested();
+        if(count!=delivered)throw Denied();
+        return accumulator.Complete();
+    }
+
+    private static FooterAccumulator Prepare(ReportTableLayout layout,IndependentDatasetSchema schema,ReportTableFooter footer)
+    {
         var table=ReportTableLayoutContract.Compile(layout,schema).Layout;
         if(footer==null||footer.ContractVersion!=Version||footer.TableGuid!=table.TableGuid||
             footer.DatasetGuid!=table.DatasetGuid||footer.Scope is not ("visibleRows" or "dataset" or "group")||
             (footer.Scope=="group"?(!footer.GroupGuid.HasValue||footer.GroupGuid==Guid.Empty):footer.GroupGuid.HasValue)||
-            footer.Rows==null||footer.Rows.Count is <1 or >MaxFooterRows||
-            snapshot==null||snapshot.DatasetGuid!=table.DatasetGuid||snapshot.Scope!=footer.Scope||
-            snapshot.GroupGuid!=footer.GroupGuid||(!snapshot.Complete&&footer.Scope!="visibleRows")||
-            snapshot.Rows==null||snapshot.Rows.Count>(footer.Scope=="visibleRows"?MaxVisibleRows:MaxRows))throw Denied();
+            footer.Rows==null||footer.Rows.Count is <1 or >MaxFooterRows )throw Denied();
 
         var columns=table.Columns.ToDictionary(c=>c.ColumnGuid);
         var ids=new HashSet<Guid>();
@@ -92,53 +123,76 @@ public static class ReportTableFooterContract
         }
         var frozen=footer with{Rows=frozenRows.AsReadOnly()};
 
-        // Scan each referenced ordinal once, independent of how often it is used in the footer.
-        var aggregateCells=frozen.Rows.SelectMany(row=>row.Cells).Where(c=>c.Kind=="aggregate").ToArray();
-        var numericFields=aggregateCells.Where(c=>c.Operation is not ("countRows" or "count"))
-            .SelectMany(c=>c.DenominatorColumnGuid.HasValue?new[]{c.ValueColumnGuid!.Value,c.DenominatorColumnGuid.Value}:new[]{c.ValueColumnGuid!.Value})
-            .Select(id=>columns[id].Field).Distinct().ToDictionary(f=>f.Ordinal);
-        var countOrdinals=aggregateCells.Where(c=>c.Operation=="count").Select(c=>columns[c.ValueColumnGuid!.Value].Field.Ordinal).ToHashSet();
-        var stats=numericFields.ToDictionary(pair=>pair.Key,pair=>new NumericStats(NumericScale(pair.Value)));
-        var counts=countOrdinals.ToDictionary(n=>n,_=>0);
-        var rowCount=0;
-        foreach(var row in snapshot.Rows)
+        return new FooterAccumulator(schema.Columns.Count,table,frozen);
+    }
+
+    // One accumulator per logical scope. Memory depends on referenced columns,
+    // not row population. The future group evaluator will reuse this contract.
+    private sealed class FooterAccumulator
+    {
+        private readonly int width;
+        private readonly ReportTableFooter frozen;
+        private readonly Dictionary<Guid,TableLayoutColumn> columns;
+        private readonly Dictionary<int,TableLayoutField> numericFields;
+        private readonly HashSet<int> countOrdinals;
+        private readonly Dictionary<int,NumericStats> stats;
+        private readonly Dictionary<int,long> counts;
+        private long rowCount;
+        public FooterAccumulator(int width,ReportTableLayout table,ReportTableFooter frozen)
         {
-            if(row==null||row.Count!=schema.Columns.Count||++rowCount>(footer.Scope=="visibleRows"?MaxVisibleRows:MaxRows))throw Denied();
-            foreach(var n in countOrdinals)if(row[n-1]!=null)counts[n]++;
+            this.width=width;this.frozen=frozen;
+            columns=table.Columns.ToDictionary(c=>c.ColumnGuid);
+            // Scan each referenced ordinal once, independent of how often it is used in the footer.
+            var aggregateCells=frozen.Rows.SelectMany(row=>row.Cells).Where(c=>c.Kind=="aggregate").ToArray();
+            numericFields=aggregateCells.Where(c=>c.Operation is not ("countRows" or "count"))
+                .SelectMany(c=>c.DenominatorColumnGuid.HasValue?new[]{c.ValueColumnGuid!.Value,c.DenominatorColumnGuid.Value}:new[]{c.ValueColumnGuid!.Value})
+                .Select(id=>columns[id].Field).Distinct().ToDictionary(f=>f.Ordinal);
+            countOrdinals=aggregateCells.Where(c=>c.Operation=="count").Select(c=>columns[c.ValueColumnGuid!.Value].Field.Ordinal).ToHashSet();
+            stats=numericFields.ToDictionary(pair=>pair.Key,pair=>new NumericStats(NumericScale(pair.Value)));
+            counts=countOrdinals.ToDictionary(n=>n,_=>0L);
+        }
+        public void Add(IReadOnlyList<string?> row)
+        {
+            if(row==null||row.Count!=width)throw Denied();
+            rowCount=checked(rowCount+1);
+            foreach(var n in countOrdinals)if(row[n-1]!=null)counts[n]=checked(counts[n]+1);
             foreach(var (ordinal,field) in numericFields)
                 if(row[ordinal-1] is string value)stats[ordinal].Add(ParseUnits(value,field,stats[ordinal].Scale));
         }
 
-        string? Aggregate(TableFooterCell cell)
+        public EvaluatedTableFooter Complete()
         {
-            if(cell.Operation=="countRows")return rowCount.ToString(Invariant);
-            var ordinal=columns[cell.ValueColumnGuid!.Value].Field.Ordinal;
-            if(cell.Operation=="count")return counts[ordinal].ToString(Invariant);
-            var a=stats[ordinal];
-            if(a.Count==0)return null;
-            return cell.Operation switch
+            string? Aggregate(TableFooterCell cell)
             {
-                "sum"=>Format(a.Sum,a.Scale),
-                "min"=>Format(a.Min,a.Scale),
-                "max"=>Format(a.Max,a.Scale),
-                "avg"=>Format(RoundRatio(a.Sum*Pow10(6),a.Count*Pow10(a.Scale)),6),
-                "percent"=>Percent(a,stats[columns[cell.DenominatorColumnGuid!.Value].Field.Ordinal]),
-                _=>throw Denied()
-            };
-        }
-
-        var values=new List<TableFooterValue>();
-        for(var row=0;row<frozen.Rows.Count;row++)
-        {
-            var col=0;
-            foreach(var cell in frozen.Rows[row].Cells)
-            {
-                var value=cell.Kind=="aggregate"?Aggregate(cell):cell.Label;
-                values.Add(new(cell.CellGuid,row,col,cell.ColSpan,cell.Kind,value));
-                col+=cell.ColSpan;
+                if(cell.Operation=="countRows")return rowCount.ToString(Invariant);
+                var ordinal=columns[cell.ValueColumnGuid!.Value].Field.Ordinal;
+                if(cell.Operation=="count")return counts[ordinal].ToString(Invariant);
+                var a=stats[ordinal];
+                if(a.Count==0)return null;
+                return cell.Operation switch
+                {
+                    "sum"=>Format(a.Sum,a.Scale),
+                    "min"=>Format(a.Min,a.Scale),
+                    "max"=>Format(a.Max,a.Scale),
+                    "avg"=>Format(RoundRatio(a.Sum*Pow10(6),a.Count*Pow10(a.Scale)),6),
+                    "percent"=>Percent(a,stats[columns[cell.DenominatorColumnGuid!.Value].Field.Ordinal]),
+                    _=>throw Denied()
+                };
             }
+
+            var values=new List<TableFooterValue>();
+            for(var row=0;row<frozen.Rows.Count;row++)
+            {
+                var col=0;
+                foreach(var cell in frozen.Rows[row].Cells)
+                {
+                    var value=cell.Kind=="aggregate"?Aggregate(cell):cell.Label;
+                    values.Add(new(cell.CellGuid,row,col,cell.ColSpan,cell.Kind,value));
+                    col+=cell.ColSpan;
+                }
+            }
+            return new(frozen,values.AsReadOnly());
         }
-        return new(frozen,values.AsReadOnly());
     }
 
     private static int NumericScale(TableLayoutField field)
@@ -198,7 +252,7 @@ public static class ReportTableFooterContract
     private sealed class NumericStats(int scale)
     {
         public int Scale{get;}=scale;
-        public int Count{get;private set;}
+        public long Count{get;private set;}
         public BigInteger Sum{get;private set;}
         public BigInteger Min{get;private set;}
         public BigInteger Max{get;private set;}
@@ -206,7 +260,7 @@ public static class ReportTableFooterContract
         {
             if(Count==0){Min=value;Max=value;}
             else{Min=BigInteger.Min(Min,value);Max=BigInteger.Max(Max,value);}
-            Count++;Sum+=value;
+            Count=checked(Count+1);Sum+=value;
         }
     }
 }
