@@ -7,11 +7,12 @@ namespace Infrastructure.Services;
 public enum IndependentExportWorkerResult { Idle, Succeeded, Failed, LeaseLost, HeartbeatUnavailable }
 
 // One invocation processes at most one claim. No scheduler or production
-// registration. Supply a dedicated metadata context and a renderer with its
-// own data context. Never invoke RunOne concurrently on the same instance.
+// registration. The metadata context is dedicated to this worker; every
+// claim opens its own authorized data scope after the heartbeat starts.
+// Never invoke RunOne concurrently on the same instance.
 public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
-    IndependentExportArtifactCoordinator artifacts,IIndependentExportAccess access,
-    IIndependentExportRenderer renderer,IConfiguration configuration,TimeProvider clock)
+    IndependentExportArtifactStorage storage,IIndependentExportJobScopeFactory scopes,
+    IConfiguration configuration,TimeProvider clock)
 {
     private (TimeSpan Lease,TimeSpan Heartbeat,int MaxAttempts) Policy()
     {
@@ -93,6 +94,8 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
         var snapshot=new LeaseSnapshot(claimed);
         var pulse=Beat(claimed,snapshot,policy.Lease,policy.Heartbeat,work,stop.Token,ct);
+        IIndependentExportJobScope? scope=null;
+        IndependentExportArtifactCoordinator? artifacts=null;
         Stream? source=null;
         IndependentExportArtifactCoordinator.StagedCandidate? candidate=null;
         bool renderFailed=false;
@@ -100,6 +103,11 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
         {
             try
             {
+                scope=await scopes.Open(claimed.Request,work.Token);
+                if(scope==null)throw IndependentExportRowSpoolStorage.Denied();
+                var access=scope.Access;
+                var renderer=scope.Renderer;
+                artifacts=new IndependentExportArtifactCoordinator(jobs,storage,access,clock);
                 await access.RequireCurrent(claimed.Request,IndependentExportAccessOperation.Execute,work.Token);
                 work.Token.ThrowIfCancellationRequested();
                 source=await renderer.Render(claimed.Request,work.Token);
@@ -117,7 +125,7 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
             ct.ThrowIfCancellationRequested();
             if(outcome.Error is IndependentExportWorkerResult error)return error;
             var current=outcome.Job;
-            if(renderFailed||candidate==null)return await FailCurrent(current,ct);
+            if(renderFailed||candidate==null||artifacts==null)return await FailCurrent(current,ct);
             // Join heartbeat first; grant a fresh full lease window if time
             // advanced. Coordinator commits the already staged candidate with this exact revision.
             if(clock.GetUtcNow()>current.Updated)
@@ -143,7 +151,8 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
         }
         finally
         {
-            if(source!=null)await source.DisposeAsync();
+            try{if(source!=null)await source.DisposeAsync();}
+            finally{if(scope!=null)await scope.DisposeAsync();}
         }
     }
 }
