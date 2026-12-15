@@ -37,7 +37,11 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
     private static bool SerializationConflict(Exception ex)
         =>ex is SqlException {Number:1205}||
           ex is PostgresException {SqlState:"40001" or "40P01"}||
-          ex is DbUpdateException {InnerException:not null} update&&SerializationConflict(update.InnerException!);
+          // EF's non-retrying SQL Server execution strategy can wrap the
+          // DbUpdateException in InvalidOperationException. Unwrap only known
+          // EF wrappers and require an explicit transaction-abort code.
+          ((ex is DbUpdateException or InvalidOperationException)&&
+           ex.InnerException is Exception inner&&SerializationConflict(inner));
 
     public async Task<IndependentExportJob> Enqueue(IndependentExportJobRequest request,CancellationToken ct=default)
     {
