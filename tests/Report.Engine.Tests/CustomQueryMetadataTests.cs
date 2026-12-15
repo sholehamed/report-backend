@@ -14,6 +14,7 @@ using Application.Repository;
 using Dapper;
 using Domain.Entities;
 using Infrastructure.Data;
+using Infrastructure.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Data.SqlClient;
@@ -77,6 +78,12 @@ public class CustomQueryMetadataTests
         Assert.True(!extended||live,"Extended browser fixtures require the isolated ready/done handshake.");
         var layoutBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_LAYOUTS")=="true";
         Assert.True(!layoutBrowser||(extended&&live),"Layout browser fixtures require the isolated extended ready/done handshake.");
+        var printBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PRINT")=="true";
+        Assert.True(!printBrowser||layoutBrowser,"Print browser fixtures require the isolated layout handshake.");
+        var printBundle=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
+        if(printBrowser)
+            Assert.True(!string.IsNullOrWhiteSpace(printBundle)&&Path.IsPathFullyQualified(printBundle)&&Directory.Exists(printBundle),
+                "Print browser fixtures require a provisioned absolute PDF bundle root.");
         async Task HoldBrowser(object payload)
         {
             var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web));
@@ -1317,6 +1324,17 @@ public class CustomQueryMetadataTests
             builder.Services.AddSingleton(TimeProvider.System);
             builder.Services.AddSingleton<IndependentReportDraftRegistry>();
             builder.Services.AddScoped<IndependentReportDraftService>();
+            if(printBrowser)
+            {
+                config["ReportExport:Pdf:BundleRoot"]=printBundle;
+                config["ReportExport:Pdf:ChromiumSandbox"]=Environment.GetEnvironmentVariable("REPORT_PDF_SANDBOX")??"true";
+                builder.Services.AddSingleton<IIndependentReportPdfRenderer,ChromiumReportPdfRenderer>();
+                builder.Services.AddSingleton<IIndependentPrintFontRegistry,BundledPrintFontRegistry>();
+                builder.Services.AddSingleton<IPrintFontSanitizer,OtsPrintFontSanitizer>();
+                builder.Services.AddSingleton<ICustomPrintFontStorage,PrivateCustomPrintFontStorage>();
+                builder.Services.AddScoped<CustomPrintFontService>();
+                builder.Services.AddScoped<IndependentReportFontPdfService>();
+            }
             if(live)builder.Services.AddCors(o=>o.AddPolicy("Rpt34BindingBrowser",p=>p.WithOrigins("http://localhost:9876","http://127.0.0.1:9876").AllowAnyHeader().AllowAnyMethod()));
             await using(var app=builder.Build())
             {
@@ -3552,6 +3570,33 @@ public class CustomQueryMetadataTests
                                 http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
                                 config["Report:CustomQueryAuthorRoles:1"]=null;
                             }
+                            if(printBrowser)
+                            {
+                                // Only this disposable HTTP host may enable the production print services.
+                                var fontRequest=new IndependentPrintFontListQuery(browserLayout.Guid);
+                                var previewRequest=new IndependentPrintPdfPreviewQuery(browserLayout.Guid,null,null);
+                                await IndependentDenied("Print/Fonts",fontRequest);
+                                await IndependentDenied("Print/PdfPreview",previewRequest);
+                                config["Report:EnableIndependentPrintSettings"]="true";
+                                config["Report:EnableIndependentPrintPdfPreview"]="true";
+                                config["ReportExport:Pdf:Enabled"]="true";
+                                var font=Assert.Single((await IndependentPost<IndependentPrintFontCatalog>("Print/Fonts",fontRequest)).Fonts);
+                                Assert.True(font.BuiltIn&&font.HasBold);
+                                Assert.Equal("vazirmatn",font.Reference.FamilyId);
+                                var fontPreview=await IndependentPost<IndependentPrintFontPreview>("Print/FontPreview",
+                                    new IndependentPrintFontPreviewQuery(browserLayout.Guid,font.Reference));
+                                Assert.Equal(font.Reference,fontPreview.Reference);
+                                Assert.Equal("woff2",fontPreview.RegularFormat);
+                                Assert.Equal("woff2",fontPreview.BoldFormat);
+                                Assert.True(Convert.FromBase64String(fontPreview.RegularBase64).AsSpan(0,4).SequenceEqual("wOF2"u8));
+                                var printed=await IndependentPost<IndependentPrintPdfPreviewResult>("Print/PdfPreview",previewRequest with{
+                                    Settings=IndependentPrintSettingsContract.Default with{Font=font.Reference,Paper="A5",Orientation="portrait"}});
+                                Assert.Equal(browserLayout.Guid,printed.ReportGuid);
+                                Assert.Null(printed.RevisionGuid);Assert.True(printed.SampleOnly);
+                                var bytes=Convert.FromBase64String(printed.PdfBase64);
+                                Assert.True(bytes.Length>1024&&bytes.AsSpan(0,5).SequenceEqual("%PDF-"u8));
+                                Assert.Null((await IndependentPost<IndependentLayoutState>("Layout/Open",layoutOpenRequest)).RevisionGuid);
+                            }
                             layoutFixture=new{
                                 reportGuid=browserLayout.Guid,reportName=browserLayout.Name,
                                 queryDatasetGuid=wideQuery.DatasetGuid,compositionDatasetGuid=wideJoin.DatasetGuid,
@@ -3573,10 +3618,16 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            },layout=layoutFixture});
+                            },layout=layoutFixture,printEnabled=printBrowser});
                     }
                     finally
                     {
+                        if(printBrowser)
+                        {
+                            config["Report:EnableIndependentPrintSettings"]="false";
+                            config["Report:EnableIndependentPrintPdfPreview"]="false";
+                            config["ReportExport:Pdf:Enabled"]="false";
+                        }
                         if(layoutBrowser)
                         {
                             config["Report:EnableIndependentTableLayouts"]="false";
