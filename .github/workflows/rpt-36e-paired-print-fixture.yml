@@ -4,6 +4,9 @@ on:
     branches: [main]
     paths:
       - 'tests/Report.Engine.Tests/CustomQueryMetadataTests.cs'
+      - 'Infrastructure/Data/CustomQueryMetadataVerifier.cs'
+      - 'Application/Core/Report_core/Queries/CustomQueryMetadataService.cs'
+      - 'Application/Core/Report_core/Queries/QueryReportDesignService.cs'
       - 'Infrastructure/Data/ApplicationDbContext.cs'
       - 'Domain/Entities/IndependentExportJobRow.cs'
       - 'Infrastructure/Data/Configurations/IndependentExportJobRowConfiguration.cs'
