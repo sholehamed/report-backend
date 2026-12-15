@@ -9,7 +9,6 @@ namespace Application.Core.Report_core.Queries;
 // writing to a private spool without retaining an additional HTML string.
 public static class IndependentReportPrintHtml
 {
-    private const int PageWidthPixels=1040;
     private static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
     private static ServiceExeption Denied()=>new("ساخت سند چاپی گزارش امکان‌پذیر نیست.");
 
@@ -17,6 +16,9 @@ public static class IndependentReportPrintHtml
     {
         ct.ThrowIfCancellationRequested();
         if(document==null||output==null||document.Datasets==null||document.Datasets.Count==0)throw Denied();
+        var page=IndependentPrintSettingsContract.Resolve(document.PrintSettings);
+        var pageWidthPixels=page.PrintableWidthPixels;
+        if(document.PrintSettings?.Font!=null&&font==null)throw Denied();
         void W(string value)=>output.Write(value);
         void T(string? value)=>W(WebUtility.HtmlEncode(value??""));
         void Number(int value)=>W(value.ToString(Inv));
@@ -49,6 +51,17 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
 .meta {color:#465560;font-size:9pt}
 </style>
 """);
+        if(document.PrintSettings!=null)
+        {
+            var settings=page.Settings;var m=settings.Margins;
+            W("<style>@page{size:");W(page.WidthMm.ToString(Inv));W("mm ");W(page.HeightMm.ToString(Inv));
+            W("mm;margin:");Number(m.TopMm);W("mm ");Number(m.RightMm);W("mm ");
+            Number(m.BottomMm);W("mm ");Number(m.LeftMm);W("mm}");
+            W("html{font-size:");Number(settings.BodySizePt);W("pt}");
+            W("h1{font-size:");Number(settings.TitleSizePt);W("pt}");
+            W("thead th{font-size:");Number(settings.HeaderSizePt);W("pt}");
+            W("table.totals td{font-size:");Number(settings.FooterSizePt);W("pt}</style>");
+        }
         if(font!=null)
         {
             void Face(string format,string bytes,int weight)
@@ -78,8 +91,8 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
                 var end=start;var used=0;
                 while(end<width)
                 {
-                    var next=Math.Min(PageWidthPixels,d.Columns[end].Width);
-                    if(end>start&&used+next>PageWidthPixels)break;
+                    var next=Math.Min(pageWidthPixels,d.Columns[end].Width);
+                    if(end>start&&used+next>pageWidthPixels)break;
                     used+=next;end++;
                 }
                 bands.Add((start,end));start=end;
@@ -91,11 +104,11 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
                 void ColGroup()
                 {
                     W("<colgroup>");
-                    var total=Enumerable.Range(start,end-start).Sum(i=>(long)Math.Min(PageWidthPixels,d.Columns[i].Width));
+                    var total=Enumerable.Range(start,end-start).Sum(i=>(long)Math.Min(pageWidthPixels,d.Columns[i].Width));
                     for(var c=start;c<end;c++)
                     {
                         W("<col style=\"width:");
-                        W((100d*Math.Min(PageWidthPixels,d.Columns[c].Width)/total).ToString("0.######",Inv));
+                        W((100d*Math.Min(pageWidthPixels,d.Columns[c].Width)/total).ToString("0.######",Inv));
                         W("%\"/>");
                     }
                     W("</colgroup>");
