@@ -6,18 +6,20 @@ namespace Application.Core.Report_core.Queries;
 public sealed class IndependentReportFontPdfService(IIndependentPrintFontRegistry builtIn,
     CustomPrintFontService custom,IIndependentReportPdfRenderer renderer)
 {
+    private CustomPrintFontService RequireCustom()=>custom??throw CustomPrintFontContract.Denied();
+
     public async Task<IReadOnlyList<PrintFontDescriptor>> ListForReport(CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
         var bundled=builtIn.List();
-        var additional=await custom.ListForReport(ct);
+        var additional=await RequireCustom().ListForReport(ct);
         ct.ThrowIfCancellationRequested();
         return bundled.Concat(additional).ToArray();
     }
 
     public Task RequireReportFontAccess(PrintFontReference? reference,CancellationToken ct=default)
         =>reference?.FamilyId.StartsWith("custom-",StringComparison.Ordinal)==true
-            ?custom.AuthorizeReportUse(ct):Task.CompletedTask;
+            ?RequireCustom().AuthorizeReportUse(ct):Task.CompletedTask;
 
     public async Task<IndependentPrintFont> ResolveAsync(PrintFontReference reference,CancellationToken ct=default)
     {
@@ -25,7 +27,7 @@ public sealed class IndependentReportFontPdfService(IIndependentPrintFontRegistr
         if(reference==null)throw CustomPrintFontContract.Denied();
         IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
         if(reference.FamilyId.StartsWith("custom-",StringComparison.Ordinal))
-            return IndependentPrintFont.FromCustom(await custom.ResolveForReport(reference,ct));
+            return IndependentPrintFont.FromCustom(await RequireCustom().ResolveForReport(reference,ct));
         var selected=builtIn.Resolve(reference);
         IndependentPrintFontRegistryContract.RequireMatch(reference,selected);
         ct.ThrowIfCancellationRequested();
