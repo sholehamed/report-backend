@@ -51,4 +51,5 @@ public class ApplicationDbContext : DbContext, IApplicationDbContext
     public DbSet<IndependentReportDesign> IndependentReportDesign { get; set; }
     public DbSet<IndependentReportDataset> IndependentReportDataset { get; set; }
     public DbSet<IndependentReportLayout> IndependentReportLayout { get; set; }
+    public DbSet<IndependentExportJobRow> IndependentExportJob { get; set; }
 }
