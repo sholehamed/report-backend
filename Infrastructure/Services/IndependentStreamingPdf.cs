@@ -30,7 +30,7 @@ public sealed class IndependentPdfPageMerger
             unite=Executable(bundle.PdfUnite,"pdfunite");
             info=Executable(bundle.PdfInfo,"pdfinfo");
         }
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or
+        catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
             System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         {throw IndependentExportRowSpoolStorage.Denied();}
     }
