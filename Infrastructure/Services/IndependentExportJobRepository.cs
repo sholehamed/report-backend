@@ -95,12 +95,13 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
         try
         {
             await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-            if(await Running.CountAsync(ct)>=capacity.MaxRunning)return null;
+            var running=Running;
+            if(await running.CountAsync(ct)>=capacity.MaxRunning)return null;
             var now=clock.GetUtcNow();
             // Count expired running leases until recovery commits; skip saturated
             // organizations so their oldest queued job cannot block other tenants.
             var row=await Rows.Where(x=>x.Status=="Queued"&&x.Attempts<maxAttempts&&x.UpdatedUtcTicks<=now.UtcTicks&&
-                    Running.Count(r=>r.OrganizationGuid==x.OrganizationGuid)<capacity.MaxRunningPerOrganization)
+                    running.Count(r=>r.OrganizationGuid==x.OrganizationGuid)<capacity.MaxRunningPerOrganization)
                 .OrderBy(x=>x.CreatedUtcTicks).ThenBy(x=>x.GUID).FirstOrDefaultAsync(ct);
             if(row==null)return null;
             var current=IndependentExportJobRowMapper.FromRow(row);
