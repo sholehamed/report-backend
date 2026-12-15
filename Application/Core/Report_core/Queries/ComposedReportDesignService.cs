@@ -163,4 +163,20 @@ public sealed class ComposedReportDesignService(IApplicationDbContext db,CustomQ
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
+    // No HTTP endpoint. Provisional rows must remain in a private discardable sink.
+    public async Task<long> StreamRows(Guid id,CompositionRuntimeValues values,
+        Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct=default)
+    {
+        if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||sink==null)throw Denied();
+        var scope=await Scope();
+        var r=await Resolve(id,values,ct);
+        var count=await composition.StreamRows(r.Request,r.Design.Columns,sink,ct);
+        var refreshed=await Resolve(id,new CompositionRuntimeValues(r.Request.Left.Values,r.Request.Right.Values),ct);
+        if(!refreshed.Design.Columns.SequenceEqual(r.Design.Columns)||
+            JsonSerializer.Serialize(refreshed.Design.Definition,Json)!=JsonSerializer.Serialize(r.Design.Definition,Json)||
+            await Scope()!=scope||!configuration.GetValue<bool>("Report:EnableIndependentStreaming"))throw Denied();
+        ct.ThrowIfCancellationRequested();
+        return count;
+    }
+
 }

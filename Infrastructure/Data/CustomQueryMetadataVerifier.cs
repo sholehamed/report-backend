@@ -61,40 +61,48 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
             var physical=await ReadPhysical(connection,registered,token);
             var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
             var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
-            var described=await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,false,token,expectedSchema);
-            var columns=described.Columns;
-            if(columns.Count is <1 or >64||columns.Any(col=>col.MaxLength<0||col.MaxLength>8000))throw Denied();
-            // The authorized generated statement is the only data command.
-            // No TOP sentinel, no Dapper buffered Query and no accumulated rows.
-            var command=new CommandDefinition(plan.Sql,plan.Parameters,commandTimeout:seconds,cancellationToken:token);
-            long count=0;
-            await using(var reader=await connection.ExecuteReaderAsync(command))
-            {
-                if(reader.FieldCount!=columns.Count)throw Denied();
-                for(var i=0;i<columns.Count;i++)
-                    if(reader.GetName(i)!=outputs[i].Name)throw Denied();
-                while(await reader.ReadAsync(token))
-                {
-                    token.ThrowIfCancellationRequested();
-                    RequireEnabled();
-                    var row=new string?[columns.Count];
-                    for(var i=0;i<row.Length;i++)
-                    {
-                        if(await reader.IsDBNullAsync(i,token))continue;
-                        row[i]=Cell(reader.GetValue(i));
-                        if(row[i]!.Length>8000)throw Denied();
-                    }
-                    // Await each row before reading the next: consumer backpressure.
-                    await sink(Array.AsReadOnly(row),token);
-                    count=checked(count+1);
-                }
-                if(await reader.NextResultAsync(token))throw Denied();
-            }
-            RequireEnabled();token.ThrowIfCancellationRequested();
-            return count;
+            return await StreamPlan(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,
+                expectedSchema,sink,seconds,RequireEnabled,token);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
         catch(Exception){throw Denied();}
+    }
+
+    private static async Task<long> StreamPlan(SqlConnection connection,string statement,DynamicParameters parameters,
+        string declarations,IReadOnlyList<ScopedQueryOutput> outputs,IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,
+        Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,int seconds,Action RequireEnabled,CancellationToken token)
+    {
+        var described=await DescribeAndRead(connection,statement,parameters,declarations,outputs,false,token,expectedSchema);
+        var columns=described.Columns;
+        if(columns.Count is <1 or >64||columns.Any(col=>col.MaxLength<0||col.MaxLength>8000))throw Denied();
+        // The authorized generated statement is the only data command.
+        // No TOP sentinel, no Dapper buffered Query and no accumulated rows.
+        var command=new CommandDefinition(statement,parameters,commandTimeout:seconds,cancellationToken:token);
+        long count=0;
+        await using(var reader=await connection.ExecuteReaderAsync(command))
+        {
+            if(reader.FieldCount!=columns.Count)throw Denied();
+            for(var i=0;i<columns.Count;i++)
+                if(reader.GetName(i)!=outputs[i].Name)throw Denied();
+            while(await reader.ReadAsync(token))
+            {
+                token.ThrowIfCancellationRequested();
+                RequireEnabled();
+                var row=new string?[columns.Count];
+                for(var i=0;i<row.Length;i++)
+                {
+                    if(await reader.IsDBNullAsync(i,token))continue;
+                    row[i]=Cell(reader.GetValue(i));
+                    if(row[i]!.Length>8000)throw Denied();
+                }
+                // Await each row before reading the next: consumer backpressure.
+                await sink(Array.AsReadOnly(row),token);
+                count=checked(count+1);
+            }
+            if(await reader.NextResultAsync(token))throw Denied();
+        }
+        RequireEnabled();token.ThrowIfCancellationRequested();
+        return count;
     }
 
     private async Task<CustomQueryPreviewData> Run(CustomQueryDraft draft,string catalogName,Table registered,
@@ -156,6 +164,44 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
         if(result.HasMore||!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
         return new(Array.AsReadOnly(result.Columns.ToArray()),
             Array.AsReadOnly(result.Rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(row.ToArray())).ToArray()));
+    }
+
+    public async Task<long> StreamComposition(string catalogName,ResolvedCompositionSource left,
+        ResolvedCompositionSource right,string joinKind,IReadOnlyList<DatasetJoinKey> keys,
+        IReadOnlyList<DatasetColumnRef> projection,Guid organization,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+    {
+        void RequireEnabled()
+        {
+            if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||
+                !configuration.GetValue<bool>("Report:EnableComposedQueryPreview")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
+        }
+        RequireEnabled();
+        var seconds=configuration.GetValue("ReportExport:Jobs:DatasetTimeoutSeconds",120);
+        if(seconds is <10 or >600||sink==null||expectedSchema==null||projection==null||
+            expectedSchema.Count!=projection.Count||expectedSchema.Count is <1 or >64||
+            left.Registered.SqlDatabaseGUID!=right.Registered.SqlDatabaseGUID)throw Denied();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(seconds));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            await using var connection=await Open(left.Registered.SqlDatabaseGUID,catalogName,token);
+            var a=await ReadPhysical(connection,left.Registered,token);
+            var b=await ReadPhysical(connection,right.Registered,token);
+            ScopedDatasetInput Bind(ResolvedCompositionSource source,SqlSourceInfo physical)=>source.Draft!=null
+                ?new ScopedQueryDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.Draft,source.Values)
+                :new ScopedTableDataset(source.InstanceGuid,source.Registered,physical,source.Allowed,source.FieldGuids);
+            var plan=ScopedDatasetComposition.Compile(Bind(left,a),Bind(right,b),joinKind,keys,projection,organization);
+            var outputs=plan.Outputs.Select(o=>new ScopedQueryOutput(o.Ordinal,"c"+o.Ordinal,o.Label,o.SqlType)).ToArray();
+            return await StreamPlan(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,
+                expectedSchema,sink,seconds,RequireEnabled,token);
+        }
+        catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(Exception){throw Denied();}
     }
 
     private async Task<CustomQueryPreviewData> RunComposition(string catalogName,ResolvedCompositionSource left,

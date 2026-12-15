@@ -7,6 +7,8 @@ on:
       - 'Infrastructure/Data/CustomQueryMetadataVerifier.cs'
       - 'Application/Core/Report_core/Queries/CustomQueryMetadataService.cs'
       - 'Application/Core/Report_core/Queries/QueryReportDesignService.cs'
+      - 'Application/Core/Report_core/Queries/CustomQueryCompositionService.cs'
+      - 'Application/Core/Report_core/Queries/ComposedReportDesignService.cs'
       - 'Infrastructure/Data/ApplicationDbContext.cs'
       - 'Domain/Entities/IndependentExportJobRow.cs'
       - 'Infrastructure/Data/Configurations/IndependentExportJobRowConfiguration.cs'
