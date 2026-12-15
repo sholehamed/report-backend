@@ -33,6 +33,35 @@ public sealed class IndependentExportArtifactCoordinatorTests
         }
     }
 
+    private sealed class CallerProbe(IndependentExportOwner owner):IIndependentExportAuthenticatedCaller
+    {
+        public IndependentExportOwner? Owner=owner;
+        public Task<IndependentExportOwner?> Resolve(CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(Owner);
+        }
+    }
+
+    private sealed class ManagementScope(IIndependentExportAccess access):IIndependentExportJobScope
+    {
+        public bool Disposed;
+        public IIndependentExportAccess Access=>Disposed?throw new ObjectDisposedException(nameof(ManagementScope)):access;
+        public IIndependentExportRenderer Renderer=>throw new InvalidOperationException("Management must not render.");
+        public ValueTask DisposeAsync(){Disposed=true;return ValueTask.CompletedTask;}
+    }
+
+    private sealed class ManagementFactory(IIndependentExportAccess access):IIndependentExportJobScopeFactory
+    {
+        public List<ManagementScope> Opened {get;}=new();
+        public Task<IIndependentExportJobScope> Open(IndependentExportJobRequest request,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            var scope=new ManagementScope(access);Opened.Add(scope);
+            return Task.FromResult<IIndependentExportJobScope>(scope);
+        }
+    }
+
     [Fact]
     public async Task PrivateCandidatesRequireDurableSuccessAndCurrentAccessAtBothBoundaries()
     {
@@ -132,6 +161,58 @@ public sealed class IndependentExportArtifactCoordinatorTests
                 Assert.Equal(new byte[]{1,2,3},copy.ToArray());
             }
             await Assert.ThrowsAsync<ServiceExeption>(()=>Run((r,c)=>c.OpenCompleted(other,done.Id)));
+
+            // Internal management never takes owner from its caller's payload.
+            var caller=new CallerProbe(owner);
+            var factory=new ManagementFactory(access);
+            async Task<T> Manage<T>(Func<IndependentExportJobManagement,Task<T>> action)
+            {
+                await using var db=new ApplicationDbContext(options,null!);
+                return await action(new(new IndependentExportJobRepository(db,clock),storage,factory,caller,config,clock));
+            }
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Status(done.Id)));
+            Assert.Empty(factory.Opened);
+            config["ReportExport:Jobs:Enabled"]="true";
+            config["ReportExport:Jobs:Management:Enabled"]="true";
+            caller.Owner=null;
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Status(done.Id)));
+            caller.Owner=other;
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Status(done.Id)));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Download(done.Id)));
+            Assert.Empty(factory.Opened);
+            caller.Owner=owner;
+            var view=await Manage(m=>m.Status(done.Id));
+            Assert.Equal("Succeeded",view.Status);
+            Assert.Equal(done.Revision,view.Revision);
+            Assert.True(view.CanDownload);
+            Assert.True(Assert.Single(factory.Opened).Disposed);
+            await using(var downloaded=await Manage(m=>m.Download(done.Id)))
+            {
+                Assert.Equal(1,downloaded.ReadByte());
+                Assert.Equal(2,downloaded.ReadByte());
+                Assert.Equal(3,downloaded.ReadByte());
+            }
+            access.Calls=0;
+            access.Check=(req,op,n)=>{
+                if(n==2)caller.Owner=other;
+                return Task.CompletedTask;
+            };
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Download(done.Id)));
+            caller.Owner=owner;
+            access.Check=null;
+            var cancellable=await Run((r,c)=>r.Enqueue(Request()));
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Cancel(cancellable.Id,cancellable.Revision+1)));
+            caller.Owner=other;
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Cancel(cancellable.Id,cancellable.Revision)));
+            caller.Owner=owner;
+            access.Check=(req,op,n)=>throw new ServiceExeption("fixture revoked");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Manage(m=>m.Cancel(cancellable.Id,cancellable.Revision)));
+            Assert.Equal(IndependentExportJobStatus.Queued,(await Run((r,c)=>r.Find(owner,cancellable.Id)))!.Status);
+            access.Check=null;
+            var cancelledView=await Manage(m=>m.Cancel(cancellable.Id,cancellable.Revision));
+            Assert.Equal("Cancelled",cancelledView.Status);
+            Assert.False(cancelledView.CanDownload);
+            Assert.All(factory.Opened,s=>Assert.True(s.Disposed));
 
             // Cancellation by another context while staging is being finalized
             // must win over the stale completion attempt.
