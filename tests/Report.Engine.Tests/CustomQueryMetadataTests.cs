@@ -609,10 +609,19 @@ public class CustomQueryMetadataTests
                         Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(joined.Where(row=>row[0]=="One")).ToArray());
                         Assert.Equal(new string?[]{"Two",null,null},Assert.Single(joined.Where(row=>row[0]=="Two")).ToArray());
                         var innerDesign=await composedDesigns.Create("طرح جریان داخلی",definition with{JoinKind="inner"},runtime);
-                        var innerRows=new List<IReadOnlyList<string?>>();
-                        Assert.Equal(1L,await composedDesigns.StreamRows(innerDesign.Guid,runtime,
-                            (row,token)=>{innerRows.Add(row);return ValueTask.CompletedTask;}));
-                        Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(innerRows).ToArray());
+                        try
+                        {
+                            var innerRows=new List<IReadOnlyList<string?>>();
+                            Assert.Equal(1L,await composedDesigns.StreamRows(innerDesign.Guid,runtime,
+                                (row,token)=>{innerRows.Add(row);return ValueTask.CompletedTask;}));
+                            Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(innerRows).ToArray());
+                        }
+                        finally
+                        {
+                            // Restore the existing fixture's design population before
+                            // the later list-count and paired HTTP assertions.
+                            await db.ComposedReportDesign.Where(d=>d.GUID==innerDesign.Guid).ExecuteDeleteAsync();
+                        }
                         using(var cancelStream=new CancellationTokenSource())
                         {
                             int delivered=0;
