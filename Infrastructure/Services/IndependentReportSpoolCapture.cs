@@ -3,7 +3,19 @@ using Microsoft.Extensions.Configuration;
 
 namespace Infrastructure.Services;
 
-public sealed record IndependentSpooledDataset(IndependentStreamingDataset Dataset,IndependentExportRowSpool Rows);
+public sealed record IndependentSpooledDataset(IndependentStreamingDataset Dataset,IndependentExportRowSpool Rows)
+{
+    // Private evaluation over this exact verified dataset, not projected output
+    // columns or the truncated preview. Group membership is not inferred here.
+    public Task<EvaluatedTableFooter> EvaluateFooter(IndependentTableDesign table,CancellationToken ct=default)
+    {
+        if(table==null||table.Table==null||table.Footer==null||table.Grouping!=null||
+            table.Table.DatasetGuid!=Dataset.DatasetGuid||Rows.Columns!=Dataset.Columns.Count)
+            throw IndependentExportRowSpoolStorage.Denied();
+        return ReportTableFooterContract.EvaluateStreaming(table.Table,
+            new IndependentDatasetSchema(Dataset.DatasetGuid,Dataset.Columns),table.Footer,Rows.Replay,ct);
+    }
+}
 
 // One private snapshot owns every dataset handle. No partial result is returned
 // if any dataset or final metadata check fails. Consumers must finish replay
