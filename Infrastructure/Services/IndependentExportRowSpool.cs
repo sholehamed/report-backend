@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 using System.Text;
 using Application.Common.Exceptions;
 using Microsoft.Extensions.Configuration;
@@ -131,7 +132,23 @@ public sealed class IndependentExportRowSpool:IAsyncDisposable
     public async Task<long> Replay(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
-        if(sink==null||Interlocked.CompareExchange(ref busy,1,0)!=0)throw IndependentExportRowSpoolStorage.Denied();
+        if(sink==null)throw IndependentExportRowSpoolStorage.Denied();
+        long count=0;
+        await foreach(var row in ReadRows(ct))
+        {
+            await sink(row,ct);
+            count=checked(count+1);
+        }
+        ct.ThrowIfCancellationRequested();
+        return count;
+    }
+
+    // Exclusive sequential cursor for private run merging. Full enumeration
+    // verifies row count and EOF; early disposal only releases the busy guard.
+    internal async IAsyncEnumerable<IReadOnlyList<string?>> ReadRows([EnumeratorCancellation] CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(Interlocked.CompareExchange(ref busy,1,0)!=0)throw IndependentExportRowSpoolStorage.Denied();
         try
         {
             if(Volatile.Read(ref disposed)!=0)throw new ObjectDisposedException(nameof(IndependentExportRowSpool));
@@ -154,12 +171,11 @@ public sealed class IndependentExportRowSpool:IAsyncDisposable
                     row[i]=Utf8.GetString(cell,0,length);
                     if(row[i]!.Length>8000)throw IndependentExportRowSpoolStorage.Denied();
                 }
-                await sink(Array.AsReadOnly(row),ct);
+                yield return Array.AsReadOnly(row);
                 count++;
             }
             if(file.Position!=Bytes||file.Length!=Bytes)throw IndependentExportRowSpoolStorage.Denied();
             ct.ThrowIfCancellationRequested();
-            return count;
         }
         finally{Volatile.Write(ref busy,0);}
     }

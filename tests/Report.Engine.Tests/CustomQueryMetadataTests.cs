@@ -2866,6 +2866,27 @@ public class CustomQueryMetadataTests
                                                 Assert.Equal((long)expectedGroups[gi].RowCount,streamedGroups[gi].RowCount);
                                                 Assert.Equal(expectedGroups[gi].Cells.ToArray(),streamedGroups[gi].Cells.ToArray());
                                             }
+                                            config["ReportExport:Jobs:Spool:Sort:Enabled"]="true";
+                                            config["ReportExport:Jobs:Spool:Sort:MaxRunRows"]="17";
+                                            try
+                                            {
+                                                var externalGrouping=new IndependentExternalGroupEvaluator(
+                                                    new IndependentExportExternalSort(new IndependentExportRowSpoolStorage(config),config),config);
+                                                var sortedGroups=new List<TableStreamingGroupSubtotal>();
+                                                Assert.Equal((long)expectedGroups.Count,await externalGrouping.Evaluate(dataset,spoolTable,
+                                                    (subtotal,token)=>{sortedGroups.Add(subtotal);return ValueTask.CompletedTask;}));
+                                                for(var si=0;si<expectedGroups.Count;si++)
+                                                {
+                                                    Assert.Equal(expectedGroups[si].Key.ToArray(),sortedGroups[si].Key.ToArray());
+                                                    Assert.Equal((long)expectedGroups[si].RowCount,sortedGroups[si].RowCount);
+                                                    Assert.Equal(expectedGroups[si].Cells.ToArray(),sortedGroups[si].Cells.ToArray());
+                                                }
+                                            }
+                                            finally
+                                            {
+                                                config["ReportExport:Jobs:Spool:Sort:Enabled"]="false";
+                                                config["ReportExport:Jobs:Spool:Sort:MaxRunRows"]=null;
+                                            }
                                         }
                                     }
                                 }

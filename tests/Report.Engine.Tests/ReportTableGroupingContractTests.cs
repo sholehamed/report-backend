@@ -269,4 +269,130 @@ public class ReportTableGroupingContractTests
         finally{Directory.Delete(root,true);}
     }
 
+    [Fact]
+    public async Task ExternalSortMergesManyRunsAndAggregatesHighCardinalityInOnePass()
+    {
+        var root=Directory.CreateTempSubdirectory("report-external-group-").FullName;
+        try
+        {
+            var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+                ["ReportExport:Jobs:Spool:Enabled"]="true",
+                ["ReportExport:Jobs:Spool:Root"]=root,
+                ["ReportExport:Jobs:Spool:Sort:Enabled"]="true",
+                ["ReportExport:Jobs:Spool:Sort:MaxRunRows"]="127"
+            }).Build();
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var sorter=new Infrastructure.Services.IndependentExportExternalSort(storage,config);
+            var evaluator=new Infrastructure.Services.IndependentExternalGroupEvaluator(sorter,config);
+            var x=Setup();
+            var table=new IndependentTableDesign(x.Table,x.Footer,x.Grouping);
+            await using(var spool=await storage.Capture(3,async(sink,ct)=>{
+                for(var i=4999;i>=0;i--)
+                    await sink(new[]{i.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),"2","4"},ct);
+                for(var i=0;i<5000;i++)
+                    await sink(new[]{i.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),"3","6"},ct);
+                return 10000;
+            }))
+            {
+                var dataset=new Infrastructure.Services.IndependentSpooledDataset(
+                    new IndependentStreamingDataset(x.Schema.DatasetGuid,"گروه‌ها",x.Schema.Columns),spool);
+                long next=0;
+                Assert.Equal(5000L,await evaluator.Evaluate(dataset,table,(group,ct)=>{
+                    Assert.Equal(next.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),Assert.Single(group.Key));
+                    Assert.Equal(2L,group.RowCount);
+                    Assert.Equal(new[]{"2","5","50"},group.Cells.Select(c=>c.Value));
+                    next++;
+                    return ValueTask.CompletedTask;
+                }));
+                Assert.Equal(5000L,next);
+                // All temporary runs must have been disposed; original order is intact.
+                long index=0;
+                Assert.Equal(10000L,await spool.Replay((row,ct)=>{
+                    var key=index<5000?4999-index:index-5000;
+                    Assert.Equal(key.ToString("D4",System.Globalization.CultureInfo.InvariantCulture),row[0]);
+                    Assert.Equal(index<5000?"2":"3",row[1]);
+                    index++;
+                    return ValueTask.CompletedTask;
+                }));
+                config["ReportExport:Jobs:Spool:Sort:MaxWorkingBytes"]="16";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>sorter.Sort(spool,new[]{0}));
+                config["ReportExport:Jobs:Spool:Sort:MaxWorkingBytes"]=null;
+                config["ReportExport:Jobs:Spool:Sort:Enabled"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>sorter.Sort(spool,new[]{0}));
+                config["ReportExport:Jobs:Spool:Sort:Enabled"]="true";
+                using var cancel=new CancellationTokenSource();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>evaluator.Evaluate(dataset,table,(group,ct)=>{
+                    cancel.Cancel();return ValueTask.CompletedTask;
+                },cancel.Token));
+                Assert.Equal(10000L,await spool.Replay((row,ct)=>ValueTask.CompletedTask));
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
+    public async Task ExternalSortPreservesNullEmptyCompositeKeysAndStableTies()
+    {
+        var root=Directory.CreateTempSubdirectory("report-external-order-").FullName;
+        try
+        {
+            var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+                ["ReportExport:Jobs:Spool:Enabled"]="true",
+                ["ReportExport:Jobs:Spool:Root"]=root,
+                ["ReportExport:Jobs:Spool:Sort:Enabled"]="true",
+                ["ReportExport:Jobs:Spool:Sort:MaxRunRows"]="2"
+            }).Build();
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var sorter=new Infrastructure.Services.IndependentExportExternalSort(storage,config);
+            var rows=new string?[][]{
+                new[]{"a","1","1"},new[]{"","2","2"},new string?[]{null,"1","3"},
+                new[]{"A","1","4"},new[]{"a","1","5"},new[]{"a","0","6"},new[]{"الف","1","7"},
+                new string?[]{null,"1","8"},new[]{"a","1","9"}
+            };
+            await using(var source=await storage.Capture(3,async(sink,ct)=>{
+                foreach(var row in rows)await sink(row,ct);
+                return rows.LongLength;
+            }))
+            {
+                await using(var sorted=await sorter.Sort(source,new[]{0,1}))
+                {
+                    Assert.Equal(source.Rows,sorted.Rows);Assert.Equal(source.Bytes,sorted.Bytes);
+                    var actual=new List<string?>();
+                    await sorted.Replay((row,ct)=>{actual.Add(row[2]);return ValueTask.CompletedTask;});
+                    Assert.Equal(new[]{"3","8","2","4","6","1","5","9","7"},actual);
+                }
+                // Insufficient space for a merge, after successful initial runs.
+                config["ReportExport:Jobs:Spool:Sort:MaxWorkingBytes"]="65";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>sorter.Sort(source,new[]{0,1}));
+                Assert.Equal(rows.LongLength,await source.Replay((row,ct)=>ValueTask.CompletedTask));
+            }
+            config["ReportExport:Jobs:Spool:Sort:MaxWorkingBytes"]=null;
+            await using(var empty=await storage.Capture(3,(sink,ct)=>Task.FromResult(0L)))
+            await using(var sortedEmpty=await sorter.Sort(empty,new[]{0}))
+            {
+                Assert.Equal(0L,sortedEmpty.Rows);Assert.Equal(0L,sortedEmpty.Bytes);
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
+    public async Task SortedAggregationRejectsOutOfOrderOrIncompleteInput()
+    {
+        var x=Setup();
+        ValueTask Ignore(TableStreamingGroupSubtotal group,CancellationToken ct)=>ValueTask.CompletedTask;
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateSortedStreaming(
+            x.Table,x.Schema,x.Grouping,x.Footer,2,async(sink,ct)=>{
+                await sink(new[]{"b","1","2"},ct);await sink(new[]{"a","1","2"},ct);return 2;
+            },Ignore));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportTableGroupingContract.EvaluateSortedStreaming(
+            x.Table,x.Schema,x.Grouping,x.Footer,2,async(sink,ct)=>{
+                await sink(new[]{"a","1","2"},ct);return 1;
+            },Ignore));
+        Assert.Equal(0L,await ReportTableGroupingContract.EvaluateSortedStreaming(
+            x.Table,x.Schema,x.Grouping,x.Footer,0,(sink,ct)=>Task.FromResult(0L),Ignore));
+    }
+
 }
