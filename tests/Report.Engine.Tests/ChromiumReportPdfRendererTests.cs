@@ -174,4 +174,142 @@ public class ChromiumReportPdfRendererTests
         }
         finally{Directory.Delete(dir,true);}
     }
+    [Fact]
+    public async Task ProvisionedBrowserAssemblesStreamingChunksInOrderWithSearchableText()
+    {
+        var executable=Environment.GetEnvironmentVariable("REPORT_PDF_CHROMIUM");
+        if(string.IsNullOrWhiteSpace(executable))
+        {
+            Assert.NotEqual("true",Environment.GetEnvironmentVariable("REPORT_PDF_REQUIRE_LIVE"));
+            return;
+        }
+        // The existing Linux native acceptance job installs poppler-utils.
+        var unite="/usr/bin/pdfunite";
+        var info="/usr/bin/pdfinfo";
+        Assert.True(File.Exists(unite));Assert.True(File.Exists(info));
+        var root=Directory.CreateTempSubdirectory("report-pdf-assembly-").FullName;
+        try
+        {
+            var config=Config(
+                ("ReportExport:Pdf:Enabled","true"),
+                ("ReportExport:Pdf:ExecutablePath",executable),
+                ("ReportExport:Pdf:ChromiumSandbox",Environment.GetEnvironmentVariable("REPORT_PDF_SANDBOX")??"true"),
+                ("ReportExport:Jobs:Spool:Enabled","true"),
+                ("ReportExport:Jobs:Spool:Root",root),
+                ("ReportExport:Jobs:StreamingPdf:Enabled","true"),
+                ("ReportExport:Jobs:StreamingPdf:AssemblyEnabled","true"),
+                ("ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk","5"),
+                ("ReportExport:Jobs:StreamingPdf:WorkingRoot",root),
+                ("ReportExport:Jobs:StreamingPdf:PdfUnitePath",unite),
+                ("ReportExport:Jobs:StreamingPdf:PdfInfoPath",info));
+            var storage=new IndependentExportRowSpoolStorage(config);
+            var chunks=new IndependentStreamingPdfChunks(new IndependentExternalGroupEvaluator(
+                new IndependentExportExternalSort(storage,config),config),config);
+            var assembly=new IndependentStreamingPdf(chunks,config);
+            await using var renderer=new ChromiumReportPdfRenderer(config);
+            var cols=new[]{new CustomQueryVerifiedColumn(1,"نام",231,"nvarchar",100,0,0,true),
+                new CustomQueryVerifiedColumn(2,"مقدار",231,"nvarchar",100,0,0,true)};
+            var id=Guid.NewGuid();
+            var layoutCols=cols.Select(c=>new TableLayoutColumn(Guid.NewGuid(),TableLayoutField.From(c),120,"start")).ToArray();
+            var table=new ReportTableLayout(1,Guid.NewGuid(),id,layoutCols,
+                layoutCols.Select((c,i)=>new TableHeaderNode(Guid.NewGuid(),cols[i].Label,c.ColumnGuid,Array.Empty<TableHeaderNode>())).ToArray(),true);
+            var footerCell=new TableFooterCell(Guid.NewGuid(),layoutCols[0].ColumnGuid,2,"aggregate",Operation:"countRows");
+            var footer=new ReportTableFooter(1,table.TableGuid,id,"dataset",null,new[]{new TableFooterRow(new[]{footerCell})});
+            await using(var rows=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=1;i<=17;i++)await sink(new[]{"سلام","CHUNKROW"+i.ToString("D3")},ct);
+                return 17;
+            }))
+            await using(var snapshot=new IndependentSpooledReport(
+                new IndependentStreamingReport(Guid.NewGuid(),"گزارش",Guid.NewGuid(),
+                    new IndependentLayoutDocument(1,new[]{new IndependentTableDesign(table,footer)})
+                    {PrintSettings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait"}}),
+                new[]{new IndependentSpooledDataset(new(id,"مجموعه",cols),rows)}))
+            {
+                var path=Path.Combine(root,"assembled.pdf");
+                var checker=new IndependentPdfPageMerger(config);
+                int rendered=0,expectedPages=0;
+                async Task<byte[]> Render(IndependentPdfDocument doc,CancellationToken ct)
+                {
+                    var bytes=await renderer.RenderAsync(doc,ct);
+                    rendered++;
+                    var partPath=Path.Combine(root,"verify-part.pdf");
+                    try
+                    {
+                        await File.WriteAllBytesAsync(partPath,bytes,ct);
+                        expectedPages+=await checker.Pages(partPath,ct);
+                    }
+                    finally{File.Delete(partPath);}
+                    return bytes;
+                }
+                await using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+                {
+                    await assembly.Render(snapshot,output,Render);
+                    Assert.Equal(0L,output.Position);
+                }
+                Assert.Equal(5,rendered);
+                Assert.Equal(expectedPages,await checker.Pages(path));
+                using var process=new Process{StartInfo=new ProcessStartInfo{
+                    FileName="pdftotext",UseShellExecute=false,RedirectStandardOutput=true,
+                    RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8}};
+                process.StartInfo.ArgumentList.Add("-layout");
+                process.StartInfo.ArgumentList.Add(path);
+                process.StartInfo.ArgumentList.Add("-");
+                Assert.True(process.Start());
+                var textTask=process.StandardOutput.ReadToEndAsync();
+                var error=process.StandardError.ReadToEndAsync();
+                using(var budget=new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                {
+                    try{await process.WaitForExitAsync(budget.Token);}
+                    catch(OperationCanceledException){process.Kill(true);throw;}
+                }
+                Assert.True(process.ExitCode==0,await error);
+                var text=await textTask;
+                var after=-1;
+                for(var i=1;i<=17;i++)
+                {
+                    var marker="CHUNKROW"+i.ToString("D3");
+                    var pos=text.IndexOf(marker,StringComparison.Ordinal);
+                    Assert.True(pos>after);
+                    Assert.Equal(pos,text.LastIndexOf(marker,StringComparison.Ordinal));
+                    after=pos;
+                }
+                Assert.Contains("س",text);Assert.Contains("ل",text);Assert.Contains("م",text);
+                Assert.Empty(Directory.GetDirectories(root));
+                File.Delete(path);
+                config["ReportExport:Jobs:StreamingPdf:MaxPartBytes"]="5";
+                using(var failed=new MemoryStream())
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>assembly.Render(snapshot,failed,renderer.RenderAsync));
+                Assert.Empty(Directory.GetDirectories(root));
+                config["ReportExport:Jobs:StreamingPdf:MaxPartBytes"]=null;
+                config["ReportExport:Jobs:StreamingPdf:MaxPages"]="1";
+                using(var failed=new MemoryStream())
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>assembly.Render(snapshot,failed,renderer.RenderAsync));
+                Assert.Empty(Directory.GetDirectories(root));
+                config["ReportExport:Jobs:StreamingPdf:MaxPages"]=null;
+                using var cancel=new CancellationTokenSource();
+                using(var failed=new MemoryStream())
+                    await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>assembly.Render(snapshot,failed,async(doc,ct)=>{
+                        var pdf=await renderer.RenderAsync(doc,ct);cancel.Cancel();return pdf;
+                    },cancel.Token));
+                Assert.Empty(Directory.GetDirectories(root));
+                Assert.Equal(17L,await rows.Replay((row,ct)=>ValueTask.CompletedTask));
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
+    public async Task StreamingPdfAssemblyFailsClosedBeforeInvokingRendererWhenDisabled()
+    {
+        var config=Config();
+        var storage=new IndependentExportRowSpoolStorage(config);
+        var chunks=new IndependentStreamingPdfChunks(new IndependentExternalGroupEvaluator(
+            new IndependentExportExternalSort(storage,config),config),config);
+        var assembly=new IndependentStreamingPdf(chunks,config);
+        using var output=new MemoryStream();
+        await Assert.ThrowsAsync<ServiceExeption>(()=>assembly.Render(null!,output,(doc,ct)=>throw new InvalidOperationException()));
+        Assert.Equal(0L,output.Length);
+    }
+
 }
