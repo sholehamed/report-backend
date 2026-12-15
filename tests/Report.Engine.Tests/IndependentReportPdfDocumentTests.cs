@@ -53,6 +53,22 @@ public class IndependentReportPdfDocumentTests
     }
 
     [Fact]
+    public void CarriesPinnedPrintSettingsWithoutChangingDatasetValues()
+    {
+        var settings=IndependentPrintSettingsContract.Default with{
+            Paper="A3",Orientation="portrait",BodySizePt=12,Font=new("vazirmatn",new string('a',64))
+        };
+        var snapshot=Snapshot(Designed("dataset")) with{PrintSettings=settings};
+        var document=IndependentReportPdfDocument.Build(snapshot);
+        Assert.Equal(settings,document.PrintSettings);
+        Assert.Equal(104,Assert.Single(document.Datasets).Rows.Count);
+        Assert.Throws<ServiceExeption>(()=>IndependentReportPdfDocument.Build(snapshot with{
+            PrintSettings=settings with{BodySizePt=0}
+        }));
+        Assert.Null(IndependentReportPdfDocument.Build(snapshot with{PrintSettings=null}).PrintSettings);
+    }
+
+    [Fact]
     public void RetainsVisibleRowsScopeRatherThanTreatingItAsFullTotal()
     {
         var d=Assert.Single(IndependentReportPdfDocument.Build(Snapshot(Designed("visibleRows"))).Datasets);
