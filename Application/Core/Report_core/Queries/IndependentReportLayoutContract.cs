@@ -3,7 +3,11 @@ using Application.Common.Exceptions;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record IndependentTableDesign(ReportTableLayout Table,ReportTableFooter? Footer=null,TableGrouping? Grouping=null);
-public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList<IndependentTableDesign> Tables);
+public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList<IndependentTableDesign> Tables)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndependentPrintSettings? PrintSettings {get;init;}
+}
 
 public static class IndependentReportLayoutContract
 {
@@ -40,6 +44,7 @@ public static class IndependentReportLayoutContract
             else if(item.Grouping!=null)throw Denied();
             result.Add(new(table,footer,grouping));
         }
-        return new(Version,result.AsReadOnly());
+        return new(Version,result.AsReadOnly()){PrintSettings=document.PrintSettings==null?null:
+            IndependentPrintSettingsContract.Resolve(document.PrintSettings).Settings};
     }
 }
