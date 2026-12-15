@@ -42,10 +42,10 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
         CheckDirectory(path);
         return path;
     }
-    private string Folder(IndependentExportJob job,bool create)
+    private string Folder(IndependentExportJob job,bool create,string? root=null)
     {
         if(job==null||job.Id==Guid.Empty||job.Request.Owner.Organization==Guid.Empty)throw Denied();
-        return Child(Child(Root(),job.Request.Owner.Organization.ToString("N"),create),job.Id.ToString("N"),create);
+        return Child(Child(root??Root(),job.Request.Owner.Organization.ToString("N"),create),job.Id.ToString("N"),create);
     }
     private static string ArtifactPath(string folder,IndependentExportArtifact artifact)
     {
@@ -141,8 +141,10 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
         ct.ThrowIfCancellationRequested();
         if(job.Status!=IndependentExportJobStatus.Expired||job.Artifact!=null||batchSize<1||batchSize>1024)
             throw Denied();
+        // Missing or misconfigured storage root is not successful cleanup.
+        var root=Root();
         string folder;
-        try{folder=Folder(job,false);}
+        try{folder=Folder(job,false,root);}
         catch(FileNotFoundException){return new(0,0,false);}
         catch(DirectoryNotFoundException){return new(0,0,false);}
         int removed=0,deferred=0,examined=0;
