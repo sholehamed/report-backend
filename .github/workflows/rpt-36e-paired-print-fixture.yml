@@ -1,0 +1,82 @@
+name: RPT-36E paired print HTTP fixture
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'tests/Report.Engine.Tests/CustomQueryMetadataTests.cs'
+      - '.github/workflows/rpt-36e-paired-print-fixture.yml'
+      - 'scripts/publish-offline-pdf.ps1'
+      - 'Application/Core/Report_core/Queries/*Print*.cs'
+      - 'Infrastructure/Services/*Pdf*.cs'
+      - 'Infrastructure/Services/*Font*.cs'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  print-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      REPORT_TEST_SQL: "Server=127.0.0.1,1433;Database=tempdb;User Id=sa;Password=Report_CI_Local!42;TrustServerCertificate=True"
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_SA_PASSWORD: "Report_CI_Local!42"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P 'Report_CI_Local!42' -C -Q 'SELECT 1' || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Provision reviewed offline Chromium and Persian font bundle
+        shell: pwsh
+        run: ./scripts/publish-offline-pdf.ps1 -Output (Join-Path $env:RUNNER_TEMP 'report-publish')
+      - name: Exercise real authorized print HTTP and SQL before the browser handshake
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          export REPORT_BINDING_BROWSER_READY_FILE="$work/ready.json"
+          export REPORT_BINDING_BROWSER_DONE_FILE="$work/done"
+          export REPORT_BINDING_BROWSER_EXTENDED=true
+          export REPORT_BINDING_BROWSER_LAYOUTS=true
+          export REPORT_BINDING_BROWSER_PRINT=true
+          export REPORT_PDF_BUNDLE_ROOT="$RUNNER_TEMP/report-publish/Resources"
+          export REPORT_PDF_SANDBOX=false
+          pid=""
+          cleanup(){
+            local result=$?
+            trap - EXIT
+            if [[ -n "$pid" ]]; then
+              if [[ -f "$REPORT_BINDING_BROWSER_READY_FILE" ]]; then
+                if [[ ! -f "$REPORT_BINDING_BROWSER_DONE_FILE" ]]; then printf 'failure\n' > "$REPORT_BINDING_BROWSER_DONE_FILE"; fi
+              else
+                kill "$pid" 2>/dev/null || true
+              fi
+              wait "$pid" || result=1
+            fi
+            cat "$work/test.log" || true
+            rm -rf "$work"
+            exit "$result"
+          }
+          trap cleanup EXIT
+          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~CustomQueryMetadataTests.VerifiesSavedRevisionWithRestrictedLoginAndLiveMetadata' > "$work/test.log" 2>&1 &
+          pid=$!
+          for ((i=0;i<600;i++)); do
+            [[ -f "$REPORT_BINDING_BROWSER_READY_FILE" ]] && break
+            kill -0 "$pid" 2>/dev/null || { echo "Fixture exited before readiness"; exit 1; }
+            sleep 1
+          done
+          test -f "$REPORT_BINDING_BROWSER_READY_FILE"
+          jq -e '.printEnabled == true and (.layout.reportGuid | type == "string")' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
+          printf 'success\n' > "$REPORT_BINDING_BROWSER_DONE_FILE"
+          wait "$pid"
+          pid=""
