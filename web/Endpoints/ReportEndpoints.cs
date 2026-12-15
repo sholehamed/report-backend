@@ -110,6 +110,7 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentPrintSettingsSaveCommand,IndependentLayoutState>(group,"Print/Save",IndependentPrintSettingsSave);
         MapIndependent<IndependentPrintFontListQuery,IndependentPrintFontCatalog>(group,"Print/Fonts",IndependentPrintFontList);
         MapIndependent<IndependentPrintFontPreviewQuery,IndependentPrintFontPreview>(group,"Print/FontPreview",IndependentPrintFontPreview);
+        MapIndependent<IndependentPrintPdfPreviewQuery,IndependentPrintPdfPreviewResult>(group,"Print/PdfPreview",IndependentPrintPdfPreview);
     }
 
     private static void MapIndependent<TRequest,TResponse>(IEndpointRouteBuilder group,string suffix,Delegate handler)
@@ -235,6 +236,8 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentPrintFontListQuery,IndependentPrintFontCatalog>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentPrintFontPreview(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentPrintFontPreviewQuery,IndependentPrintFontPreview>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentPrintPdfPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentPrintPdfPreviewQuery,IndependentPrintPdfPreviewResult>(context,(request,token)=>sender.Send(request,token),ct);
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
