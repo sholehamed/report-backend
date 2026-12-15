@@ -151,6 +151,11 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
             var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
             var canonical=Encode(frozen);
             if((long)inputBytes+Encoding.UTF8.GetByteCount(canonical)>MaxBytes)throw Denied();
+            if(printOnly&&frozen.PrintSettings?.Font is { } finalFont)
+            {
+                if(fontService==null)throw Denied();
+                await fontService.RequireReportFontAccess(finalFont,token);
+            }
             await Recheck(id,stamp,scope,token);
             if(printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))throw Denied();
             var revision=Guid.NewGuid();
