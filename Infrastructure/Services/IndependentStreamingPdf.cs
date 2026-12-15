@@ -13,8 +13,26 @@ public sealed class IndependentPdfPageMerger
     private readonly string unite,info;
     public IndependentPdfPageMerger(IConfiguration configuration)
     {
-        unite=Executable(configuration["ReportExport:Jobs:StreamingPdf:PdfUnitePath"],"pdfunite");
-        info=Executable(configuration["ReportExport:Jobs:StreamingPdf:PdfInfoPath"],"pdfinfo");
+        var explicitUnite=configuration["ReportExport:Jobs:StreamingPdf:PdfUnitePath"];
+        var explicitInfo=configuration["ReportExport:Jobs:StreamingPdf:PdfInfoPath"];
+        // Explicit operator paths remain supported. Never mix one explicit
+        // executable with a different bundled distribution.
+        if(!string.IsNullOrWhiteSpace(explicitUnite)||!string.IsNullOrWhiteSpace(explicitInfo))
+        {
+            unite=Executable(explicitUnite,"pdfunite");
+            info=Executable(explicitInfo,"pdfinfo");
+            return;
+        }
+        var root=configuration["ReportExport:Pdf:BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources");
+        try
+        {
+            var bundle=ReportPdfToolsBundle.Load(root);
+            unite=Executable(bundle.PdfUnite,"pdfunite");
+            info=Executable(bundle.PdfInfo,"pdfinfo");
+        }
+        catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
+            System.Text.Json.JsonException or ArgumentException or NotSupportedException)
+        {throw IndependentExportRowSpoolStorage.Denied();}
     }
     private static string Executable(string? path,string name)
     {
