@@ -34,6 +34,11 @@ public interface ICustomQueryMetadataVerifier
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,
         IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,CancellationToken ct)
         =>throw new ServiceExeption("دریافت کامل مجموعه داده در دسترس نیست.");
+    // Trusted private sink only. Rows are provisional until successful completion.
+    Task<long> StreamRows(CustomQueryDraft draft,string catalogName,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,
+        IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        =>throw new ServiceExeption("خواندن جریانی مجموعه داده در دسترس نیست.");
 }
 
 // A caller must pin a saved revision, not supply raw SQL or a connection.
@@ -127,6 +132,47 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
                 policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             RequireEnabled();token.ThrowIfCancellationRequested();
             return result;
+        }
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
+    // Internal saved-query streaming; no HTTP endpoint. The sink must remain
+    // private and discard all partial output if any subsequent check fails.
+    internal async Task<long> StreamRows(Guid queryGuid,Guid revisionGuid,
+        IReadOnlyDictionary<string,string?> values,IReadOnlyList<CustomQueryVerifiedColumn> expectedSchema,
+        Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+    {
+        void RequireEnabled()
+        {
+            if(!configuration.GetValue<bool>("Report:EnableIndependentStreaming")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
+                !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata"))throw Denied();
+        }
+        RequireEnabled();
+        var seconds=configuration.GetValue("ReportExport:Jobs:DatasetTimeoutSeconds",120);
+        if(seconds is <10 or >600||sink==null||expectedSchema==null||expectedSchema.Count is <1 or >64)throw Denied();
+        var schema=expectedSchema.ToArray();
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(seconds));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            var r=await Resolve(queryGuid,revisionGuid,values,token);
+            if(r.Organization!=org||policy.Role!=role)throw Denied();
+            var count=await verifier.StreamRows(r.Snapshot.Draft,r.Catalog,r.Registered,r.Allowed,r.Organization,
+                values,schema,sink,token);
+            var refreshed=await Resolve(queryGuid,revisionGuid,values,token);
+            if(refreshed.Organization!=org||refreshed.Registered.GUID!=r.Registered.GUID||
+                !refreshed.Allowed.Select(f=>f.GUID).OrderBy(x=>x).SequenceEqual(r.Allowed.Select(f=>f.GUID).OrderBy(x=>x))||
+                policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+            var verified=await VerifyResolved(refreshed,values,token);
+            if(!schema.SequenceEqual(verified)||count<0)throw Denied();
+            RequireEnabled();token.ThrowIfCancellationRequested();
+            return count;
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
