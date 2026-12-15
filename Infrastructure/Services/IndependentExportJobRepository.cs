@@ -10,10 +10,13 @@ namespace Infrastructure.Services;
 
 // Internal metadata repository. Use a fresh, dedicated context per operation scope.
 // Callers must establish current authorization independently. Not an HTTP service.
-public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeProvider clock)
+public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeProvider clock,IndependentExportQueuePolicy? policy=null)
 {
     private static ServiceExeption Denied()=>new("درخواست خروجی گزارش معتبر نیست یا در دسترس نیست.");
+    private readonly IndependentExportQueuePolicy capacity=(policy??new IndependentExportQueuePolicy()).Validate();
     private IQueryable<IndependentExportJobRow> Rows=>db.IndependentExportJob.AsNoTracking();
+    private IQueryable<IndependentExportJobRow> Active=>Rows.Where(x=>x.Status=="Queued"||x.Status=="Running");
+    private IQueryable<IndependentExportJobRow> Running=>Rows.Where(x=>x.Status=="Running");
 
     private IQueryable<IndependentExportJobRow> Owned(IndependentExportOwner owner)
         =>Rows.Where(x=>x.UserGuid==owner.User&&x.RoleGuid==owner.Role&&x.OrganizationGuid==owner.Organization);
@@ -31,21 +34,49 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
         =>ex.InnerException is SqlException {Number:2601 or 2627}||
           ex.InnerException is PostgresException {SqlState:"23505"};
 
+    private static bool SerializationConflict(Exception ex)
+        =>ex is SqlException {Number:1205}||
+          ex is PostgresException {SqlState:"40001" or "40P01"}||
+          ex is DbUpdateException {InnerException:not null} update&&SerializationConflict(update.InnerException!);
+
     public async Task<IndependentExportJob> Enqueue(IndependentExportJobRequest request,CancellationToken ct=default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        // Retry only known aborted transactions, never an unknown commit outcome.
+        for(var attempt=0;;attempt++)
+        {
+            ct.ThrowIfCancellationRequested();
+            try{return await EnqueueOnce(request,ct);}
+            catch(DbUpdateException ex) when(UniqueViolation(ex))
+            {
+                var winner=await FindRetry(request,ct);
+                if(winner!=null)return winner;
+                throw;
+            }
+            catch(Exception ex) when(SerializationConflict(ex)&&attempt<7)
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(20*(attempt+1)+Random.Shared.Next(20)),ct);
+            }
+        }
+    }
+
+    private async Task<IndependentExportJob> EnqueueOnce(IndependentExportJobRequest request,CancellationToken ct)
+    {
+        await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+        // Exact retries must work even when the queue is at capacity.
         var existing=await FindRetry(request,ct);
-        if(existing!=null)return existing;
+        if(existing!=null){await tx.CommitAsync(ct);return existing;}
+        if(await Active.CountAsync(ct)>=capacity.MaxActive||
+            await Active.CountAsync(x=>x.OrganizationGuid==request.Owner.Organization,ct)>=capacity.MaxActivePerOrganization)
+            throw new ServiceExeption("ظرفیت صف خروجی گزارش تکمیل است؛ بعداً دوباره تلاش کنید.");
         var job=IndependentExportJob.Enqueue(request,clock.GetUtcNow());
         var row=IndependentExportJobRowMapper.ToRow(job);
         db.IndependentExportJob.Add(row);
-        try{await db.SaveChangesAsync(ct);return job;}
-        catch(DbUpdateException ex) when(UniqueViolation(ex))
+        try
         {
-            db.Entry(row).State=EntityState.Detached;
-            var winner=await FindRetry(request,ct);
-            if(winner!=null)return winner;
-            throw;
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+            return job;
         }
         finally{db.Entry(row).State=EntityState.Detached;}
     }
@@ -61,13 +92,28 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
     public async Task<IndependentExportJob?> Claim(TimeSpan duration,int maxAttempts,CancellationToken ct=default)
     {
         if(duration<TimeSpan.FromSeconds(1)||duration>TimeSpan.FromMinutes(30)||maxAttempts is <1 or >10)throw Denied();
-        var now=clock.GetUtcNow();
-        var row=await Rows.Where(x=>x.Status=="Queued"&&x.Attempts<maxAttempts&&x.UpdatedUtcTicks<=now.UtcTicks)
-            .OrderBy(x=>x.CreatedUtcTicks).ThenBy(x=>x.GUID).FirstOrDefaultAsync(ct);
-        if(row==null)return null;
-        var current=IndependentExportJobRowMapper.FromRow(row);
-        var next=current.Claim(clock.GetUtcNow(),duration,maxAttempts);
-        return await Write(current,next,ct)?next:null;
+        try
+        {
+            await using var tx=await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
+            if(await Running.CountAsync(ct)>=capacity.MaxRunning)return null;
+            var now=clock.GetUtcNow();
+            // Count expired running leases until recovery commits; skip saturated
+            // organizations so their oldest queued job cannot block other tenants.
+            var row=await Rows.Where(x=>x.Status=="Queued"&&x.Attempts<maxAttempts&&x.UpdatedUtcTicks<=now.UtcTicks&&
+                    Running.Count(r=>r.OrganizationGuid==x.OrganizationGuid)<capacity.MaxRunningPerOrganization)
+                .OrderBy(x=>x.CreatedUtcTicks).ThenBy(x=>x.GUID).FirstOrDefaultAsync(ct);
+            if(row==null)return null;
+            var current=IndependentExportJobRowMapper.FromRow(row);
+            var next=current.Claim(clock.GetUtcNow(),duration,maxAttempts);
+            if(!await Write(current,next,ct))return null;
+            await tx.CommitAsync(ct);
+            return next;
+        }
+        catch(Exception ex) when(SerializationConflict(ex))
+        {
+            // Poll again with a fresh transaction; never return an uncommitted claim.
+            return null;
+        }
     }
 
     // Re-read and compare the expected revision. Do not retry mutations against
