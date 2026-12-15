@@ -2948,6 +2948,68 @@ public class CustomQueryMetadataTests
                                     }
                                 }
                                 Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                // Bind the worker renderer to the exact authorized definition,
+                                // revision, role and organization, not a second unpinned read.
+                                var workerDefinition=await independentStore.Open(wideSaved.Guid,null);
+                                var workerLayout=await layoutStore.Open(wideSaved.Guid,null);
+                                var workerStamp=IndependentExportDefinitionStamp.Compute(workerDefinition,workerLayout);
+                                var workerOwner=new IndependentExportOwner(Guid.NewGuid(),policy.Role!.Value,
+                                    await external.GetCurrentOrgLocation());
+                                IndependentExportJobRequest Request(string format,string? stamp=null,IndependentExportOwner? owner=null)
+                                    =>IndependentExportJobRequest.Freeze(owner??workerOwner,wideSaved.Guid,savedLayout.RevisionGuid,
+                                        stamp??workerStamp,format,Guid.NewGuid(),null);
+                                var workerGroups=new IndependentExternalGroupEvaluator(
+                                    new IndependentExportExternalSort(new IndependentExportRowSpoolStorage(config),config),config);
+                                var workerAccess=new StreamingRendererTestAccess(workerOwner);
+                                // This test double only records the access boundary; real
+                                // SQL scope and source permissions remain those of the fixture.
+                                var workerRenderer=new IndependentExportStreamingRenderer(capture,
+                                    new IndependentStreamingCsvArchive(workerGroups,config),
+                                    new IndependentStreamingExcel(workerGroups,config),
+                                    new IndependentStreamingPdf(new IndependentStreamingPdfChunks(workerGroups,config),config),
+                                    null!,workerAccess,config);
+                                config["ReportExport:Jobs:Renderer:Root"]=multiSpoolRoot;
+                                config["ReportExport:Jobs:Spool:Sort:Enabled"]="true";
+                                config["ReportExport:Jobs:StreamingCsv:Enabled"]="true";
+                                config["ReportExport:Jobs:StreamingExcel:Enabled"]="true";
+                                try
+                                {
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>workerRenderer.Render(Request("csv")));
+                                    Assert.Equal(0,workerAccess.Calls);
+                                    config["ReportExport:Jobs:Renderer:Enabled"]="true";
+                                    foreach(var format in new[]{"csv","xlsx"})
+                                    {
+                                        var beforeCalls=workerAccess.Calls;
+                                        await using(var output=await workerRenderer.Render(Request(format)))
+                                        {
+                                            Assert.True(output.CanRead);Assert.False(output.CanWrite);Assert.Equal(0L,output.Position);
+                                            using var archive=new System.IO.Compression.ZipArchive(output,System.IO.Compression.ZipArchiveMode.Read,true);
+                                            Assert.NotNull(archive.GetEntry(format=="csv"?"report-index.csv":"xl/workbook.xml"));
+                                            Assert.Equal(beforeCalls+2,workerAccess.Calls);
+                                        }
+                                        Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                    }
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>capture.CapturePinned(Request("csv",new string('0',64))));
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>capture.CapturePinned(Request("csv",owner:workerOwner with{Role=Guid.NewGuid()})));
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>capture.CapturePinned(Request("csv",owner:workerOwner with{Organization=Guid.NewGuid()})));
+                                    Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                    config["ReportExport:Jobs:Renderer:MaxOutputBytes"]="64";
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>workerRenderer.Render(Request("xlsx")));
+                                    Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                    config["ReportExport:Jobs:Renderer:MaxOutputBytes"]=null;
+                                    workerAccess.DenyAt=workerAccess.Calls+2;
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>workerRenderer.Render(Request("csv")));
+                                    Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                }
+                                finally
+                                {
+                                    config["ReportExport:Jobs:Renderer:Enabled"]="false";
+                                    config["ReportExport:Jobs:Renderer:Root"]=null;
+                                    config["ReportExport:Jobs:Renderer:MaxOutputBytes"]=null;
+                                    config["ReportExport:Jobs:Spool:Sort:Enabled"]="false";
+                                    config["ReportExport:Jobs:StreamingCsv:Enabled"]="false";
+                                    config["ReportExport:Jobs:StreamingExcel:Enabled"]="false";
+                                }
                                 // The cumulative budget must fail on the second
                                 // dataset, releasing both private handles.
                                 config["ReportExport:Jobs:Spool:MaxReportBytes"]=firstBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -3971,4 +4033,18 @@ public class CustomQueryMetadataTests
             finally{if(loginCreated)await masterConnection.ExecuteAsync("DROP LOGIN "+principal);}
         }
     }
+    private sealed class StreamingRendererTestAccess(IndependentExportOwner owner):IIndependentExportAccess
+    {
+        public int Calls{get;private set;}
+        public int DenyAt{get;set;}=int.MaxValue;
+        public Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Assert.Equal(IndependentExportAccessOperation.Execute,operation);
+            request.RequireOwner(owner);
+            if(++Calls>=DenyAt)throw new ServiceExeption("fixture access revoked");
+            return Task.CompletedTask;
+        }
+    }
+
 }
