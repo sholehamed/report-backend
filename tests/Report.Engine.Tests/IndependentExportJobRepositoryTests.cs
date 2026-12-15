@@ -135,7 +135,7 @@ public class IndependentExportJobRepositoryTests
             }));
             var accepted=admissions.OfType<IndependentExportJob>().ToArray();
             Assert.Equal(2,accepted.Length);
-            var third=await Run(r=>r.Enqueue(Request(other)),policy);
+            await Run(r=>r.Enqueue(Request(other)),policy);
             await Assert.ThrowsAsync<ServiceExeption>(()=>Run(r=>r.Enqueue(Request()),policy));
             Assert.Equal(accepted[0].Id,(await Run(r=>r.Enqueue(accepted[0].Request),policy)).Id);
             // Oldest saturated organization must not prevent another organization from running.
@@ -152,8 +152,14 @@ public class IndependentExportJobRepositoryTests
             Assert.NotNull(remaining);
             Assert.Equal(request.Owner.Organization,remaining.Request.Owner.Organization);
             Assert.Null(await Run(r=>r.Claim(Duration,2),policy));
-            var admittedAfterCancel=await Run(r=>r.Enqueue(Request()),policy);
-            Assert.Equal(IndependentExportJobStatus.Queued,admittedAfterCancel.Status);
+            var globalAdmissions=await Task.WhenAll(Enumerable.Range(0,5).Select(async _=>{
+                try{return await Run(r=>r.Enqueue(Request()),policy);}
+                catch(ServiceExeption){return null;}
+            }));
+            Assert.Equal(IndependentExportJobStatus.Queued,Assert.Single(globalAdmissions.OfType<IndependentExportJob>()).Status);
+            await using var verify=new ApplicationDbContext(options,null!);
+            Assert.Equal(3,await verify.IndependentExportJob.CountAsync(x=>x.Status=="Queued"||x.Status=="Running"));
+            Assert.Equal(2,await verify.IndependentExportJob.CountAsync(x=>x.Status=="Running"));
         }
         finally
         {
