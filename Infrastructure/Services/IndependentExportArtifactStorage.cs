@@ -132,6 +132,55 @@ public sealed class IndependentExportArtifactStorage(IConfiguration configuratio
         catch{await stream.DisposeAsync();throw;}
     }
 
+    // Do not clean active or merely terminal jobs. The caller must reload the
+    // durable expiry tombstone before invoking this internal operation.
+    // Unknown entries and linked paths are preserved, never recursively deleted.
+    internal IndependentExportCleanupResult CleanupExpired(IndependentExportJob job,int batchSize,
+        CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(job.Status!=IndependentExportJobStatus.Expired||job.Artifact!=null||batchSize<1||batchSize>1024)
+            throw Denied();
+        string folder;
+        try{folder=Folder(job,false);}
+        catch(FileNotFoundException){return new(0,0,false);}
+        catch(DirectoryNotFoundException){return new(0,0,false);}
+        int removed=0,deferred=0,examined=0;
+        foreach(var path in Directory.EnumerateFileSystemEntries(folder))
+        {
+            ct.ThrowIfCancellationRequested();
+            if(examined++>=batchSize)return new(removed,deferred,true);
+            if(!KnownFileName(Path.GetFileName(path))){deferred++;continue;}
+            try
+            {
+                var attributes=File.GetAttributes(path);
+                if((attributes&(FileAttributes.Directory|FileAttributes.ReparsePoint))!=0)
+                {deferred++;continue;}
+                // Respect cooperative readers/writers; on Windows deletion of an
+                // open file also fails unless the handle permits deletion.
+                using(var probe=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.None)){}
+                File.Delete(path);
+                removed++;
+            }
+            catch(FileNotFoundException){}
+            catch(DirectoryNotFoundException){}
+            catch(IOException){deferred++;}
+            catch(UnauthorizedAccessException){deferred++;}
+        }
+        // Keep the folder and metadata tombstone. A delayed stale worker may
+        // leave another private candidate; a later pass can remove it.
+        return new(removed,deferred,false);
+    }
+
+    private static bool KnownFileName(string name)
+    {
+        if(name.EndsWith(".artifact",StringComparison.Ordinal))return Hash(name[..^9]);
+        if(!name.StartsWith(".stage-",StringComparison.Ordinal)||name.Length!=72||name[39]!='-')return false;
+        return Guid.TryParseExact(name[7..39],"N",out var lease)&&lease!=Guid.Empty&&
+            name[7..39]==lease.ToString("N")&&Guid.TryParseExact(name[40..],"N",out var nonce)&&
+            nonce!=Guid.Empty&&name[40..]==nonce.ToString("N");
+    }
+
     // Only a freshly loaded, durably succeeded job may be supplied by the
     // authorized orchestration. This method does not query Identity or the DB.
     // The returned stream belongs to the caller.
