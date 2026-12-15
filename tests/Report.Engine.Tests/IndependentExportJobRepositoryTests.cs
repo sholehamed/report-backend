@@ -5,6 +5,7 @@ using Infrastructure.Data;
 using Infrastructure.Services;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace Report.Engine.Tests;
@@ -20,6 +21,19 @@ public class IndependentExportJobRepositoryTests
     {
         public DateTimeOffset Value=Now;
         public override DateTimeOffset GetUtcNow()=>Value;
+    }
+
+    [Fact]
+    public void ReadsAndValidatesInternalQueuePolicy()
+    {
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ReportExport:Jobs:MaxActive"]="20",["ReportExport:Jobs:MaxActivePerOrganization"]="5",
+            ["ReportExport:Jobs:MaxRunning"]="4",["ReportExport:Jobs:MaxRunningPerOrganization"]="1"
+        }).Build();
+        Assert.Equal(new IndependentExportQueuePolicy(20,5,4,1),IndependentExportQueuePolicy.Load(config));
+        Assert.Throws<ServiceExeption>(()=>new IndependentExportQueuePolicy(3,4,2,1).Validate());
+        Assert.Throws<ServiceExeption>(()=>new IndependentExportQueuePolicy(3,2,2,3).Validate());
+        Assert.Throws<ServiceExeption>(()=>new IndependentExportQueuePolicy(3,2,0,1).Validate());
     }
 
     [Fact]
@@ -67,10 +81,10 @@ public class IndependentExportJobRepositoryTests
             }
             var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
             var clock=new Clock();
-            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action)
+            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action,IndependentExportQueuePolicy? policy=null)
             {
                 await using var db=new ApplicationDbContext(options,null!);
-                return await action(new(db,clock));
+                return await action(new(db,clock,policy));
             }
             var request=Request();
             var results=await Task.WhenAll(Enumerable.Range(0,6).Select(_=>Run(r=>r.Enqueue(request))));
@@ -111,6 +125,41 @@ public class IndependentExportJobRepositoryTests
             var done=await Run(r=>r.Complete(active.Id,active.Revision,active.Lease!.Value,new(20,new string('d',64))));
             Assert.Equal(IndependentExportJobStatus.Succeeded,done!.Status);
             Assert.Equal(done.Artifact,(await Run(r=>r.Find(other,next.Id)))!.Artifact);
+
+            // Distinct requests compete for a real transactional capacity budget.
+            var policy=new IndependentExportQueuePolicy(3,2,2,1);
+            var candidates=Enumerable.Range(0,6).Select(_=>Request(request.Owner)).ToArray();
+            var admissions=await Task.WhenAll(candidates.Select(async input=>{
+                try{return await Run(r=>r.Enqueue(input),policy);}
+                catch(ServiceExeption){return null;}
+            }));
+            var accepted=admissions.OfType<IndependentExportJob>().ToArray();
+            Assert.Equal(2,accepted.Length);
+            await Run(r=>r.Enqueue(Request(other)),policy);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Run(r=>r.Enqueue(Request()),policy));
+            Assert.Equal(accepted[0].Id,(await Run(r=>r.Enqueue(accepted[0].Request),policy)).Id);
+            // Oldest saturated organization must not prevent another organization from running.
+            var firstClaim=await Run(r=>r.Claim(Duration,2),policy);
+            Assert.NotNull(firstClaim);
+            var parallel=await Task.WhenAll(Enumerable.Range(0,5).Select(_=>Run(r=>r.Claim(Duration,2),policy)));
+            var secondClaim=Assert.Single(parallel.OfType<IndependentExportJob>());
+            Assert.NotEqual(firstClaim.Request.Owner.Organization,secondClaim.Request.Owner.Organization);
+            Assert.Null(await Run(r=>r.Claim(Duration,2),policy));
+            var orgJob=new[]{firstClaim,secondClaim}.Single(x=>x.Request.Owner.Organization==request.Owner.Organization);
+            var freed=await Run(r=>r.Cancel(request.Owner,orgJob.Id,orgJob.Revision),policy);
+            Assert.NotNull(freed);
+            var remaining=await Run(r=>r.Claim(Duration,2),policy);
+            Assert.NotNull(remaining);
+            Assert.Equal(request.Owner.Organization,remaining.Request.Owner.Organization);
+            Assert.Null(await Run(r=>r.Claim(Duration,2),policy));
+            var globalAdmissions=await Task.WhenAll(Enumerable.Range(0,5).Select(async _=>{
+                try{return await Run(r=>r.Enqueue(Request()),policy);}
+                catch(ServiceExeption){return null;}
+            }));
+            Assert.Equal(IndependentExportJobStatus.Queued,Assert.Single(globalAdmissions.OfType<IndependentExportJob>()).Status);
+            await using var verify=new ApplicationDbContext(options,null!);
+            Assert.Equal(3,await verify.IndependentExportJob.CountAsync(x=>x.Status=="Queued"||x.Status=="Running"));
+            Assert.Equal(2,await verify.IndependentExportJob.CountAsync(x=>x.Status=="Running"));
         }
         finally
         {
