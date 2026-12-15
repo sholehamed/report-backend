@@ -25,9 +25,16 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
 
     private sealed record Pulse(IndependentExportJob Job,IndependentExportWorkerResult? Error);
 
-    // Heartbeat is the sole metadata-context user during rendering. Stop cancels
+    private sealed class LeaseSnapshot(IndependentExportJob initial)
+    {
+        private IndependentExportJob latest=initial;
+        public IndependentExportJob Read()=>Volatile.Read(ref latest);
+        public void Update(IndependentExportJob job)=>Volatile.Write(ref latest,job);
+    }
+
+    // Heartbeat is the sole metadata-context user during rendering and staging. Stop cancels
     // the delay, not an already-issued renewal: join it before finalization.
-    private async Task<Pulse> Beat(IndependentExportJob job,TimeSpan lease,TimeSpan interval,
+    private async Task<Pulse> Beat(IndependentExportJob job,LeaseSnapshot snapshot,TimeSpan lease,TimeSpan interval,
         CancellationTokenSource work,CancellationToken stop,CancellationToken host)
     {
         try
@@ -41,6 +48,7 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
                 var renewed=await jobs.Renew(job.Id,job.Revision,job.Lease!.Value,lease,host);
                 if(renewed==null){work.Cancel();return new(job,IndependentExportWorkerResult.LeaseLost);}
                 job=renewed;
+                snapshot.Update(renewed);
             }
         }
         catch(ServiceExeption)
@@ -83,8 +91,10 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
         // with heartbeat; its own dependencies may perform independent reads.
         using var work=CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var stop=CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var pulse=Beat(claimed,policy.Lease,policy.Heartbeat,work,stop.Token,ct);
+        var snapshot=new LeaseSnapshot(claimed);
+        var pulse=Beat(claimed,snapshot,policy.Lease,policy.Heartbeat,work,stop.Token,ct);
         Stream? source=null;
+        IndependentExportArtifactCoordinator.StagedCandidate? candidate=null;
         bool renderFailed=false;
         try
         {
@@ -94,10 +104,11 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
                 work.Token.ThrowIfCancellationRequested();
                 source=await renderer.Render(claimed.Request,work.Token);
                 if(source==null||!source.CanRead)renderFailed=true;
+                else candidate=await artifacts.PrepareWhileRenewing(claimed,snapshot.Read,source,work.Token);
             }
             catch(Exception)
             {
-                // A renderer or access failure is recorded only if we still
+                // A renderer, staging or access failure is recorded only if we still
                 // own the claim. Host shutdown and heartbeat loss take priority.
                 renderFailed=true;
             }
@@ -106,9 +117,9 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
             ct.ThrowIfCancellationRequested();
             if(outcome.Error is IndependentExportWorkerResult error)return error;
             var current=outcome.Job;
-            if(renderFailed)return await FailCurrent(current,ct);
+            if(renderFailed||candidate==null)return await FailCurrent(current,ct);
             // Join heartbeat first; grant a fresh full lease window if time
-            // advanced. Coordinator stages and commits with this exact revision.
+            // advanced. Coordinator commits the already staged candidate with this exact revision.
             if(clock.GetUtcNow()>current.Updated)
             {
                 try
@@ -121,8 +132,7 @@ public sealed class IndependentExportWorker(IndependentExportJobRepository jobs,
             }
             try
             {
-                await artifacts.CompleteFromStream(current.Request.Owner,current.Id,current.Revision,
-                    current.Lease!.Value,source!,ct);
+                await artifacts.CommitStaged(current,candidate,ct);
                 return IndependentExportWorkerResult.Succeeded;
             }
             catch(ServiceExeption){return await FailCurrent(current,ct);}
