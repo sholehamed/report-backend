@@ -12,6 +12,7 @@ on:
       - 'tests/Report.Engine.Tests/IndependentExportJobRepositoryTests.cs'
       - 'Infrastructure/Services/IndependentExportJob*.cs'
       - 'Application/Core/Report_core/Queries/IndependentExportJob.cs'
+      - 'Application/Core/Report_core/Queries/IndependentExportQueuePolicy.cs'
       - '.github/workflows/rpt-36e-paired-print-fixture.yml'
       - 'scripts/publish-offline-pdf.ps1'
       - 'scripts/package-offline-ots.ps1'
