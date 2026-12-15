@@ -40,6 +40,83 @@ public sealed class PrivateCustomPrintFontStorage : ICustomPrintFontStorage
         return DirectoryPath(Path.Combine(org,reference.FamilyId),create);
     }
 
+    private const string PublicationLock=".publication.lock";
+
+    // A cooperative exclusive file handle serializes publishers sharing a private
+    // local filesystem, including separate service processes. Never unlink the lock.
+    // The operator must enforce service-identity ACLs and a filesystem disk quota.
+    private static FileStream LockOrganization(string organization)
+    {
+        var path=Path.Combine(organization,PublicationLock);
+        var budget=System.Diagnostics.Stopwatch.StartNew();
+        while(true)
+        {
+            if(File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
+                throw CustomPrintFontContract.Denied();
+            try{return new FileStream(path,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None);}
+            catch(IOException) when(budget.Elapsed<TimeSpan.FromSeconds(5))
+            {Thread.Sleep(25);}
+        }
+    }
+
+    private void CheckPublicationBudget(string organization,bool newFamily,long incomingBytes)
+    {
+        var section=configuration.GetSection("ReportExport:Fonts:Storage");
+        var maxFamilies=section.GetValue("MaxFamiliesPerOrganization",64);
+        var maxVersions=section.GetValue("MaxVersionsPerOrganization",128);
+        var maxBytes=section.GetValue("MaxBytesPerOrganization",512_000_000L);
+        if(maxFamilies is <1 or >1024||maxVersions is <1 or >4096||
+            maxBytes is <1 or >16_000_000_000L||incomingBytes<1||incomingBytes>maxBytes)
+            throw CustomPrintFontContract.Denied();
+
+        var families=newFamily?1:0;
+        var versions=1;
+        var bytes=incomingBytes;
+        void RequireBudget()
+        {
+            if(families>maxFamilies||versions>maxVersions||bytes>maxBytes)
+                throw CustomPrintFontContract.Denied();
+        }
+        foreach(var family in Directory.EnumerateFileSystemEntries(organization))
+        {
+            var name=Path.GetFileName(family);
+            if(name==PublicationLock)continue;
+            if(!name.StartsWith("custom-",StringComparison.Ordinal)||
+                !Guid.TryParseExact(name[7..],"N",out var id)||CustomPrintFontContract.FamilyId(id)!=name)
+                throw CustomPrintFontContract.Denied();
+            _=DirectoryPath(family,false);
+            families++;RequireBudget();
+            foreach(var version in Directory.EnumerateFileSystemEntries(family))
+            {
+                // Unexpected files and abandoned stages fail closed. No automatic
+                // deletion of a version or interrupted upload is performed.
+                CustomPrintFontContract.CheckReference(new(name,Path.GetFileName(version)));
+                _=DirectoryPath(version,false);
+                versions++;RequireBudget();
+                var regular=false;var descriptor=false;var bold=false;
+                foreach(var file in Directory.EnumerateFileSystemEntries(version))
+                {
+                    if((File.GetAttributes(file)&(FileAttributes.ReparsePoint|FileAttributes.Directory))!=0)
+                        throw CustomPrintFontContract.Denied();
+                    var length=new FileInfo(file).Length;
+                    switch(Path.GetFileName(file))
+                    {
+                        case "regular.sfnt" when !regular&&length is >0 and <=CustomPrintFontContract.MaxFaceBytes:
+                            regular=true;break;
+                        case "bold.sfnt" when !bold&&length is >0 and <=CustomPrintFontContract.MaxFaceBytes:
+                            bold=true;break;
+                        case "descriptor.json" when !descriptor&&length is >0 and <=32_768:
+                            descriptor=true;break;
+                        default:throw CustomPrintFontContract.Denied();
+                    }
+                    bytes+=length;RequireBudget();
+                }
+                if(!regular||!descriptor)throw CustomPrintFontContract.Denied();
+            }
+        }
+        RequireBudget();
+    }
+
     public CustomPrintFontDescriptor Retain(Guid organization,Guid role,Guid family,string displayName,
         string licenseDeclaration,SanitizedPrintFont regular,SanitizedPrintFont? bold)
     {
@@ -48,16 +125,27 @@ public sealed class PrivateCustomPrintFontStorage : ICustomPrintFontStorage
             _=Root();
             var asset=CustomPrintFontContract.Create(organization,role,family,displayName,licenseDeclaration,regular,bold);
             var reference=asset.Descriptor.Reference;
-            var parent=Family(organization,reference,true);
+            var root=DirectoryPath(Root(),true);
+            var org=DirectoryPath(Path.Combine(root,organization.ToString("N")),true);
+            using var publication=LockOrganization(org);
+            var parent=Path.Combine(org,reference.FamilyId);
+            var newFamily=!Directory.Exists(parent);
+            if(!newFamily)_=DirectoryPath(parent,false);
             var final=Path.Combine(parent,reference.VersionId);
-            if(Directory.Exists(final))return Resolve(organization,reference).Descriptor;
+            // An exact retry is read-only and does not consume quota again.
+            if(!newFamily&&Directory.Exists(final))return Resolve(organization,reference).Descriptor;
+            var descriptorBytes=JsonSerializer.SerializeToUtf8Bytes(asset.Descriptor,Json);
+            if(descriptorBytes.Length>32_768)throw CustomPrintFontContract.Denied();
+            CheckPublicationBudget(org,newFamily,
+                (long)asset.Regular.Bytes.Length+(asset.Bold?.Bytes.Length??0)+descriptorBytes.Length);
+            _=DirectoryPath(parent,true);
             var stage=Path.Combine(parent,".stage-"+Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(stage);
             try
             {
                 Write(Path.Combine(stage,"regular.sfnt"),asset.Regular.Bytes);
                 if(asset.Bold!=null)Write(Path.Combine(stage,"bold.sfnt"),asset.Bold.Bytes);
-                Write(Path.Combine(stage,"descriptor.json"),JsonSerializer.SerializeToUtf8Bytes(asset.Descriptor,Json));
+                Write(Path.Combine(stage,"descriptor.json"),descriptorBytes);
                 try{Directory.Move(stage,final);}
                 catch(IOException) when(Directory.Exists(final)){}
                 return Resolve(organization,reference).Descriptor;

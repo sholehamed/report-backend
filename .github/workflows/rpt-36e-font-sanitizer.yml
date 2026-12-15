@@ -5,6 +5,9 @@ on:
     paths:
       - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
+      - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
+      - 'tests/Report.Engine.Tests/PrivateCustomPrintFontStorageTests.cs'
+      - 'Application/Core/Report_core/Queries/CustomPrintFont*.cs'
       - 'tests/Report.Engine.Tests/PrintFontSanitizerTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontRenderingTests.cs'
       - 'Application/Core/Report_core/Queries/IndependentPrintFont*.cs'
@@ -36,4 +39,4 @@ jobs:
           echo "REPORT_FONT_CHROME=$chrome" >> "$GITHUB_ENV"
           echo "REPORT_FONT_REQUIRE_RENDER=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
-        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests'
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests'
