@@ -15,6 +15,19 @@ public sealed record IndependentSpooledDataset(IndependentStreamingDataset Datas
         return ReportTableFooterContract.EvaluateStreaming(table.Table,
             new IndependentDatasetSchema(Dataset.DatasetGuid,Dataset.Columns),table.Footer,Rows.Replay,ct);
     }
+
+    // The consumer must keep subtotals private until every replay succeeds.
+    public Task<long> EvaluateGroups(IndependentTableDesign table,
+        Func<TableStreamingGroupSubtotal,CancellationToken,ValueTask> sink,
+        int batchSize=ReportTableGroupingContract.MaxGroups,CancellationToken ct=default)
+    {
+        if(table==null||table.Table==null||table.Footer==null||table.Grouping==null||
+            table.Table.DatasetGuid!=Dataset.DatasetGuid||Rows.Columns!=Dataset.Columns.Count)
+            throw IndependentExportRowSpoolStorage.Denied();
+        return ReportTableGroupingContract.EvaluateStreaming(table.Table,
+            new IndependentDatasetSchema(Dataset.DatasetGuid,Dataset.Columns),table.Grouping,table.Footer,
+            Rows.Rows,Rows.Replay,sink,batchSize,ct);
+    }
 }
 
 // One private snapshot owns every dataset handle. No partial result is returned

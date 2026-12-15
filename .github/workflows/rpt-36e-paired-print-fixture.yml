@@ -20,6 +20,8 @@ on:
       - 'Infrastructure/Services/IndependentExportRowSpool.cs'
       - 'Infrastructure/Services/IndependentReportSpoolCapture.cs'
       - 'Application/Core/Report_core/Queries/ReportTableFooterContract.cs'
+      - 'Application/Core/Report_core/Queries/ReportTableGroupingContract.cs'
+      - 'tests/Report.Engine.Tests/ReportTableGroupingContractTests.cs'
       - 'tests/Report.Engine.Tests/ReportTableFooterContractTests.cs'
       - 'Application/Core/Report_core/Queries/IndependentReportStreamingSource.cs'
       - 'tests/Report.Engine.Tests/IndependentExportRowSpoolTests.cs'
