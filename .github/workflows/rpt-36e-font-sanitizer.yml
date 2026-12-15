@@ -6,6 +6,11 @@ on:
       - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
       - 'tests/Report.Engine.Tests/PrintFontSanitizerTests.cs'
+      - 'tests/Report.Engine.Tests/CustomPrintFontRenderingTests.cs'
+      - 'Application/Core/Report_core/Queries/IndependentPrintFont*.cs'
+      - 'Application/Core/Report_core/Queries/IndependentReportPrintHtml.cs'
+      - 'Application/Core/Report_core/Queries/IndependentReportFontPdfService.cs'
+      - 'Infrastructure/Services/ChromiumReportPdfRenderer.cs'
       - '.github/workflows/rpt-36e-font-sanitizer.yml'
   workflow_dispatch:
 permissions:
@@ -22,9 +27,13 @@ jobs:
       - name: Provision test sanitizer and static font
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends opentype-sanitizer fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends opentype-sanitizer fonts-dejavu-core poppler-utils
           echo "REPORT_FONT_OTS=$(command -v ots-sanitize)" >> "$GITHUB_ENV"
           echo "REPORT_FONT_SAMPLE=$(fc-match -f '%{file}' 'DejaVu Sans')" >> "$GITHUB_ENV"
           echo "REPORT_FONT_REQUIRE_LIVE=true" >> "$GITHUB_ENV"
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -x "$chrome"
+          echo "REPORT_FONT_CHROME=$chrome" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_REQUIRE_RENDER=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
-        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter FullyQualifiedName~PrintFontSanitizerTests
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests'

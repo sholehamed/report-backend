@@ -43,7 +43,13 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
     private static ServiceExeption Unavailable()=>new("موتور تولید PDF در دسترس نیست یا از بودجه پردازش عبور کرده است.");
     private static ServiceExeption Busy()=>new("ظرفیت تولید PDF تکمیل است. درخواست را مجدداً ارسال کنید.");
 
-    public async Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
+    public Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
+        =>RenderCoreAsync(document,null,ct);
+
+    public Task<byte[]> RenderWithFontAsync(IndependentPdfDocument document,IndependentPrintFont font,CancellationToken ct=default)
+        =>RenderCoreAsync(document,font??throw Unavailable(),ct);
+
+    private async Task<byte[]> RenderCoreAsync(IndependentPdfDocument document,IndependentPrintFont? selectedFont,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(disposed,this);
@@ -65,7 +71,8 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         {
             token.ThrowIfCancellationRequested();
             using var html=new StringWriter();
-            IndependentReportPrintHtml.Write(document,html,token,assets?.Font);
+            var font=selectedFont??assets?.Font;
+            IndependentReportPrintHtml.Write(document,html,token,font);
             var active=await GetBrowser(executable,token);
             // Do not abandon context creation on cancellation: always acquire ownership
             // and close it in finally, even when cancellation arrives during creation.
@@ -82,7 +89,7 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
                 WaitUntil=WaitUntilState.Load,Timeout=timeoutSeconds*1000
             });
             await loading.WaitAsync(token);
-            if(assets!=null)
+            if(font!=null)
             {
                 var fontsReady=await page.EvaluateAsync<bool>("async () => { const regular = await document.fonts.load('400 12px ReportBundled', 'سلام'); const bold = await document.fonts.load('700 12px ReportBundled', 'سلام'); await document.fonts.ready; return regular.length > 0 && bold.length > 0 && regular.every(f => f.status === 'loaded') && bold.every(f => f.status === 'loaded'); }").WaitAsync(token);
                 if(!fontsReady)throw Unavailable();

@@ -51,9 +51,16 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
 """);
         if(font!=null)
         {
-            W("<style>@font-face{font-family:ReportBundled;src:url(data:font/woff2;base64,");W(font.RegularBase64);
-            W(") format('woff2');font-weight:400;font-style:normal}@font-face{font-family:ReportBundled;src:url(data:font/woff2;base64,");W(font.BoldBase64);
-            W(") format('woff2');font-weight:700;font-style:normal}html{font-family:ReportBundled,sans-serif}</style>");
+            void Face(string format,string bytes,int weight)
+            {
+                var cssFormat=format switch{"woff2"=>"woff2","ttf"=>"truetype","otf"=>"opentype",_=>throw Denied()};
+                W("@font-face{font-family:ReportBundled;src:url(data:font/");W(format);
+                W(";base64,");W(bytes);W(") format('");W(cssFormat);
+                W("');font-weight:");Number(weight);W(";font-style:normal}");
+            }
+            W("<style>");Face(font.RegularFormat,font.RegularBase64,400);
+            if(font.HasBold)Face(font.BoldFormat,font.BoldBase64,700);
+            W("html{font-family:ReportBundled,sans-serif}</style>");
         }
         W("</head><body>");
         foreach(var d in document.Datasets)
