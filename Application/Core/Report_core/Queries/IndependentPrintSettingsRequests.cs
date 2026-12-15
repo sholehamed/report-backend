@@ -49,7 +49,9 @@ public sealed class IndependentPrintSettingsHandler(IndependentReportLayoutStore
     public async Task<IndependentPrintFontCatalog> Handle(IndependentPrintFontListQuery r,CancellationToken ct)
     {
         await Authorize(r.ReportGuid,r.Inputs,ct);
-        var listed=await fonts.ListForReport(ct);
+        // Preserve the original built-in catalog path when custom use is disabled.
+        var listed=CustomPrintFontReportPolicy.Enabled(configuration)
+            ?await fonts.ListForReport(ct):registry.List();
         await Authorize(r.ReportGuid,r.Inputs,ct);
         await fonts.RequireReportFontAccess(listed.FirstOrDefault(x=>!x.BuiltIn)?.Reference,ct);
         return new(listed);
@@ -59,6 +61,8 @@ public sealed class IndependentPrintSettingsHandler(IndependentReportLayoutStore
     {
         await Authorize(r.ReportGuid,r.Inputs,ct);
         if(r.Reference==null)throw Denied();
+        if(r.Reference.FamilyId?.StartsWith("custom-",StringComparison.Ordinal)==true&&
+            !CustomPrintFontReportPolicy.Enabled(configuration))throw Denied();
         var font=await fonts.ResolveAsync(r.Reference,ct);
         // Bound the font-only JSON response; not a report data or row limit.
         var max=configuration.GetValue("ReportExport:Fonts:MaxPreviewBase64Chars",16_000_000);
