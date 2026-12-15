@@ -56,8 +56,16 @@ public sealed class IndependentSpooledReport(IndependentStreamingReport report,
 public sealed class IndependentReportSpoolCapture(IndependentReportStreamingSource source,
     IndependentExportRowSpoolStorage storage,IConfiguration configuration)
 {
-    public async Task<IndependentSpooledReport> Capture(Guid id,Guid? expectedRevision,
+    public Task<IndependentSpooledReport> Capture(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+        =>CaptureCore((consume,token)=>source.Capture(id,expectedRevision,supplied,consume,token),ct);
+
+    public Task<IndependentSpooledReport> CapturePinned(IndependentExportJobRequest request,CancellationToken ct=default)
+        =>CaptureCore((consume,token)=>source.CapturePinned(request,consume,token),ct);
+
+    private async Task<IndependentSpooledReport> CaptureCore(
+        Func<Func<IndependentStreamingDataset,IndependentDatasetRead,CancellationToken,Task>,CancellationToken,Task<IndependentStreamingReport>> capture,
+        CancellationToken ct)
     {
         var max=configuration.GetValue("ReportExport:Jobs:Spool:MaxReportBytes",4_000_000_000L);
         if(max<1||max>1_000_000_000_000L)throw IndependentExportRowSpoolStorage.Denied();
@@ -65,7 +73,7 @@ public sealed class IndependentReportSpoolCapture(IndependentReportStreamingSour
         long remaining=max;
         try
         {
-            var report=await source.Capture(id,expectedRevision,supplied,async(dataset,read,token)=>{
+            var report=await capture(async(dataset,read,token)=>{
                 if(datasets.Count>=8||datasets.Any(d=>d.Dataset.DatasetGuid==dataset.DatasetGuid))
                     throw IndependentExportRowSpoolStorage.Denied();
                 var spool=await storage.CaptureWithin(dataset.Columns.Count,(sink,t)=>read(sink,t),remaining,token);

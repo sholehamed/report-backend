@@ -24,10 +24,25 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
     private static string Encode<T>(T value)=>JsonSerializer.Serialize(value,Json);
     private sealed record Plan(IndependentStreamingDataset Dataset,IndependentDatasetRead Read,Func<CancellationToken,Task> Recheck);
 
-    public async Task<IndependentStreamingReport> Capture(Guid id,Guid? expectedRevision,
+    public Task<IndependentStreamingReport> Capture(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportParameterInput>? supplied,
         Func<IndependentStreamingDataset,IndependentDatasetRead,CancellationToken,Task> consume,
         CancellationToken ct=default)
+        =>CaptureCore(id,expectedRevision,supplied,consume,null,ct);
+
+    // Caller must first establish the actual authorized user context. Verify the
+    // role/org and exact definition inside capture, not in a separate preflight
+    // that could race with a changed definition.
+    public Task<IndependentStreamingReport> CapturePinned(IndependentExportJobRequest request,
+        Func<IndependentStreamingDataset,IndependentDatasetRead,CancellationToken,Task> consume,
+        CancellationToken ct=default)
+        =>request==null?throw Denied():CaptureCore(request.ReportGuid,request.RevisionGuid,
+            request.ReadInputs(),consume,request,ct);
+
+    private async Task<IndependentStreamingReport> CaptureCore(Guid id,Guid? expectedRevision,
+        IReadOnlyList<ReportParameterInput>? supplied,
+        Func<IndependentStreamingDataset,IndependentDatasetRead,CancellationToken,Task> consume,
+        IndependentExportJobRequest? request,CancellationToken ct)
     {
         void RequireEnabled()
         {
@@ -50,7 +65,8 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
             var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(json,Json);
             var role=policy.Role;
             var org=await external.GetCurrentOrgLocation();
-            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty||
+                (request!=null&&(request.Owner.Role!=role.Value||request.Owner.Organization!=org)))throw Denied();
             async Task CheckScope()
             {
                 RequireEnabled();token.ThrowIfCancellationRequested();
@@ -61,6 +77,7 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
             var layout=await layouts.Open(id,inputs,token);
             if(report.Guid!=id||layout?.RevisionGuid!=expectedRevision)throw Denied();
             var reportStamp=Encode(report);var layoutStamp=Encode(layout);
+            if(request!=null&&IndependentExportDefinitionStamp.Compute(report,layout)!=request.DefinitionStamp)throw Denied();
             var source=await resolver.Reopen(report.Identity,token);
             var bound=await ReportParameterLookupBinding.Bind(source.Identity.CatalogGuid,source.TargetCatalog.Targets,
                 report.Parameters,inputs,org,configuration,lookup,queryLookup,token,
