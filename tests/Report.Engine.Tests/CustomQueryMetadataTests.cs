@@ -30,6 +30,24 @@ public class CustomQueryMetadataTests
         public override DateTimeOffset GetUtcNow()=>Now;
     }
 
+    // Structural font fixture; actual font decoding and PDF embedding have dedicated live CI.
+    private sealed class PrintFontFixtureRegistry : IIndependentPrintFontRegistry
+    {
+        private readonly PrintFontAsset asset;
+        public PrintFontFixtureRegistry()
+        {
+            var bytes=new byte[48];System.Text.Encoding.ASCII.GetBytes("wOF2").CopyTo(bytes,0);
+            asset=IndependentPrintFontRegistryContract.CreateBuiltIn("vazirmatn","وزیرمتن",new(bytes,bytes));
+        }
+        public IReadOnlyList<PrintFontDescriptor> List()=>new[]{asset.Descriptor};
+        public PrintFontAsset Default()=>asset;
+        public PrintFontAsset Resolve(PrintFontReference reference)
+        {
+            IndependentPrintFontRegistryContract.RequireMatch(reference,asset);
+            return asset;
+        }
+    }
+
     [Fact]
     public async Task VerifiesSavedRevisionWithRestrictedLoginAndLiveMetadata()
     {
@@ -2733,13 +2751,38 @@ public class CustomQueryMetadataTests
                         var printSettings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait",BodySizePt=12};
                         config["Report:EnableIndependentPrintSettings"]="false";
                         await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePrintSettings(wideSaved.Guid,visibleLayout.RevisionGuid,printSettings,null));
+                        var registry=new PrintFontFixtureRegistry();
+                        var printFonts=new IndependentReportFontPdfService(registry,null!,null!);
+                        var printApi=new IndependentPrintSettingsHandler(layoutStore,registry,printFonts,config);
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(new IndependentPrintFontListQuery(wideSaved.Guid),default));
                         config["Report:EnableIndependentPrintSettings"]="true";
                         try
                         {
+                            var listed=Assert.Single((await printApi.Handle(new IndependentPrintFontListQuery(wideSaved.Guid),default)).Fonts);
+                            Assert.Equal(registry.Default().Descriptor,listed);
+                            var selectedFont=await printApi.Handle(new IndependentPrintFontPreviewQuery(wideSaved.Guid,listed.Reference),default);
+                            Assert.Equal(listed.Reference,selectedFont.Reference);
+                            Assert.Equal("woff2",selectedFont.RegularFormat);
+                            Assert.Equal(registry.Default().Font.RegularBase64,selectedFont.RegularBase64);
+                            Assert.Equal(registry.Default().Font.BoldBase64,selectedFont.BoldBase64);
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(
+                                new IndependentPrintFontPreviewQuery(wideSaved.Guid,new("vazirmatn",new string('0',64))),default));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(
+                                new IndependentPrintFontListQuery(Guid.NewGuid()),default));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(
+                                new IndependentPrintFontPreviewQuery(Guid.NewGuid(),listed.Reference),default));
+                            grants[1].IsDelete=true;await db.SaveChangesAsync();
+                            try
+                            {
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(new IndependentPrintFontListQuery(wideSaved.Guid),default));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>printApi.Handle(new IndependentPrintFontPreviewQuery(wideSaved.Guid,listed.Reference),default));
+                            }
+                            finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
                             var beforePrint=visibleLayout;
-                            var printSaved=await layoutStore.SavePrintSettings(wideSaved.Guid,beforePrint.RevisionGuid,printSettings,null);
+                            var printSaved=await printApi.Handle(new IndependentPrintSettingsSaveCommand(
+                                wideSaved.Guid,beforePrint.RevisionGuid,printSettings),default);
                             Assert.NotEqual(beforePrint.RevisionGuid,printSaved.RevisionGuid);
-                            Assert.Equal(beforePrint.Document.Tables.Count,printSaved.Document.Tables.Count);
+                            Assert.Equal(beforePrint.Document.Tables.Count,printSaved.Document!.Tables.Count);
                             Assert.Equal(printSettings,(await layoutStore.Open(wideSaved.Guid,null))!.Document.PrintSettings);
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePrintSettings(wideSaved.Guid,beforePrint.RevisionGuid,null,null));
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.CaptureExport(wideSaved.Guid,beforePrint.RevisionGuid,null));
