@@ -19,8 +19,16 @@ public sealed class IndependentReportFontPdfService(IIndependentPrintFontRegistr
         return selected.Font;
     }
 
+    public Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
+    {
+        var settings=IndependentPrintSettingsContract.Resolve(document.PrintSettings);
+        return settings.Settings.Font is { } reference?RenderAsync(document,reference,ct):renderer.RenderAsync(document,ct);
+    }
+
     public async Task<byte[]> RenderAsync(IndependentPdfDocument document,PrintFontReference reference,CancellationToken ct=default)
     {
+        if(document.PrintSettings?.Font is { } pinned&&pinned!=reference)throw CustomPrintFontContract.Denied();
+        _=IndependentPrintSettingsContract.Resolve(document.PrintSettings);
         var font=await ResolveAsync(reference,ct);
         return await renderer.RenderWithFontAsync(document,font,ct);
     }

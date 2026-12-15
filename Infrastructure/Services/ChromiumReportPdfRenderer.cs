@@ -54,6 +54,8 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         ct.ThrowIfCancellationRequested();
         ObjectDisposedException.ThrowIf(disposed,this);
         if(!configuration.GetValue<bool>("ReportExport:Pdf:Enabled"))throw Unavailable();
+        _=IndependentPrintSettingsContract.Resolve(document.PrintSettings);
+        if(document.PrintSettings?.Font!=null&&selectedFont==null)throw Unavailable();
         ReportPdfBundle? assets;
         try{assets=bundle.Value;}
         catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
