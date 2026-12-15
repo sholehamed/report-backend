@@ -2846,6 +2846,13 @@ public class CustomQueryMetadataTests
                                             Assert.Equal(isQuery?new string?[]{"1","12.34"}:new string?[]{"12.34",null},row.ToArray());
                                             return ValueTask.CompletedTask;
                                         }));
+                                        var spoolTable=Assert.Single(savedLayout.Document.Tables.Where(t=>t.Table.DatasetGuid==dataset.Dataset.DatasetGuid));
+                                        if(spoolTable.Footer?.Scope=="dataset")
+                                        {
+                                            var streamingFooter=await dataset.EvaluateFooter(spoolTable);
+                                            var buffered=Assert.Single(snapshot.Datasets.Where(d=>d.DatasetGuid==dataset.Dataset.DatasetGuid));
+                                            Assert.Equal(buffered.Table!.Cells.ToArray(),streamingFooter.Cells.ToArray());
+                                        }
                                     }
                                 }
                                 Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
