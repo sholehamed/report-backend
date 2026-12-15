@@ -1,6 +1,5 @@
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
-using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 
 namespace Web.Endpoints;
@@ -52,35 +51,9 @@ public static class CustomPrintFontHttp
         if(previous!=null)CustomPrintFontContract.CheckReference(previous);
         var max=section.GetValue("MaxInputBytes",8_000_000);
         if(max is <1024 or >32_000_000)throw CustomPrintFontContract.Denied();
-        var total=2L*max+64_000;
-        var request=context.Request;
-        // Require a known total length; chunked upload is deliberately not supported.
-        if(!request.ContentLength.HasValue)throw new BadHttpRequestException("Length required.",411);
-        if(request.ContentLength.Value>total)throw new BadHttpRequestException("Request too large.",413);
-        if(request.ContentLength.Value<=0)throw CustomPrintFontContract.Denied();
-        if(!request.HasFormContentType||request.ContentType?.StartsWith("multipart/form-data;",StringComparison.OrdinalIgnoreCase)!=true)
-            throw new BadHttpRequestException("Multipart required.",415);
-        var size=context.Features.Get<IHttpMaxRequestBodySizeFeature>();
-        if(size is {IsReadOnly:false})
-            size.MaxRequestBodySize=Math.Min(size.MaxRequestBodySize??total,total);
-        var form=await request.ReadFormAsync(new FormOptions{
-            MultipartBodyLengthLimit=max,ValueLengthLimit=8192,ValueCountLimit=8,
-            KeyLengthLimit=64,MultipartBoundaryLengthLimit=128,
-            MultipartHeadersCountLimit=8,MultipartHeadersLengthLimit=8192
-        },ct);
-        if(form.Count!=3||form.Keys.Any(k=>k is not ("displayName" or "licenseDeclaration" or "confirmsEmbeddingRights"))||
-            form["displayName"].Count!=1||form["licenseDeclaration"].Count!=1||
-            form["confirmsEmbeddingRights"].Count!=1||
-            !bool.TryParse(form["confirmsEmbeddingRights"].ToString(),out var rights)||
-            form.Files.Count is <1 or >2||form.Files.Any(f=>f.Name is not ("regular" or "bold")||f.Length<=0||f.Length>max)||
-            form.Files.Count(f=>f.Name=="regular")!=1||form.Files.Count(f=>f.Name=="bold")>1)
-            throw CustomPrintFontContract.Denied();
-        var metadata=CustomPrintFontManagementContract.Validate(new(form["displayName"].ToString(),
-            form["licenseDeclaration"].ToString(),rights));
-        using var regular=form.Files.Single(f=>f.Name=="regular").OpenReadStream();
-        using var bold=form.Files.SingleOrDefault(f=>f.Name=="bold")?.OpenReadStream();
+        using var upload=await CustomPrintFontMultipart.Read(context,max,ct);
         ct.ThrowIfCancellationRequested();
-        return previous==null?await management.Create(metadata,regular,bold,ct):
-            await management.AddVersion(previous,metadata,regular,bold,ct);
+        return previous==null?await management.Create(upload.Metadata,upload.Regular,upload.Bold,ct):
+            await management.AddVersion(previous,upload.Metadata,upload.Regular,upload.Bold,ct);
     }
 }
