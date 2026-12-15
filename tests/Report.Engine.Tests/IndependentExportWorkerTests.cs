@@ -33,6 +33,16 @@ public sealed class IndependentExportWorkerTests
         public Task<Stream> Render(IndependentExportJobRequest request,CancellationToken ct=default)=>render(ct);
     }
 
+    private sealed class StagingProbe(byte[] bytes,Func<CancellationToken,Task> firstRead):MemoryStream(bytes)
+    {
+        private bool started;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer,CancellationToken ct=default)
+        {
+            if(!started){started=true;await firstRead(ct);}
+            return await base.ReadAsync(buffer,ct);
+        }
+    }
+
     [Fact]
     public async Task WorkerRenewsLeaseAndStopsOnCancellationWithoutPublishingStaleOutput()
     {
@@ -66,7 +76,7 @@ public sealed class IndependentExportWorkerTests
             var clock=TimeProvider.System;
             var storage=new IndependentExportArtifactStorage(config,clock);
             var access=new AccessProbe();
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(75));
             var ct=timeout.Token;
             async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action)
             {
@@ -84,7 +94,20 @@ public sealed class IndependentExportWorkerTests
             IndependentExportJobRequest Request()=>IndependentExportJobRequest.Freeze(owner,Guid.NewGuid(),Guid.NewGuid(),
                 new string('a',64),"pdf",Guid.NewGuid(),null);
             var first=await Run(r=>r.Enqueue(Request(),ct));
-            var produced=new MemoryStream(new byte[]{1,2,3});
+            long stageRevision=0;
+            var produced=new StagingProbe(new byte[]{1,2,3},async token=>{
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                var before=await Run(r=>r.Find(owner,first.Id,deadline.Token));
+                Assert.Equal(IndependentExportJobStatus.Running,before!.Status);
+                Assert.Null(before.Artifact);
+                while(true)
+                {
+                    var current=await Run(r=>r.Find(owner,first.Id,deadline.Token));
+                    if(current!.Revision>before.Revision){stageRevision=current.Revision;break;}
+                    await Task.Delay(50,deadline.Token);
+                }
+            });
             var success=await Execute(new RendererProbe(async token=>{
                 // Wait for a real committed heartbeat while rendering.
                 using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -101,7 +124,8 @@ public sealed class IndependentExportWorkerTests
             Assert.False(produced.CanRead);
             var done=await Run(r=>r.Find(owner,first.Id,ct));
             Assert.Equal(IndependentExportJobStatus.Succeeded,done!.Status);
-            Assert.True(done.Revision>=4);
+            Assert.True(stageRevision>=4);
+            Assert.True(done.Revision>stageRevision);
             Assert.Equal(new[]{IndependentExportAccessOperation.Execute,IndependentExportAccessOperation.Publish,
                 IndependentExportAccessOperation.Publish},access.Operations);
             await using(var stream=await storage.Open(done,owner,ct))
@@ -145,6 +169,31 @@ public sealed class IndependentExportWorkerTests
             Assert.Equal(IndependentExportWorkerResult.Failed,await Execute(new RendererProbe(token=>
                 throw new IOException("fixture renderer failure")),ct));
             Assert.Equal(IndependentExportJobStatus.Failed,(await Run(r=>r.Find(owner,failed.Id,ct)))!.Status);
+
+            // Cancellation during artifact copy must cancel the stream read,
+            // join the heartbeat, and delete the provisional stage file.
+            var stageJob=await Run(r=>r.Enqueue(Request(),ct));
+            var copyStarted=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var copyCancelled=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var blocked=new StagingProbe(new byte[]{7,8,9},async token=>{
+                copyStarted.TrySetResult(true);
+                try{await Task.Delay(Timeout.InfiniteTimeSpan,token);}
+                catch(OperationCanceledException){copyCancelled.TrySetResult(true);throw;}
+            });
+            var copyingWorker=Execute(new RendererProbe(token=>Task.FromResult<Stream>(blocked)),ct);
+            await copyStarted.Task.WaitAsync(ct);
+            while(true)
+            {
+                var current=await Run(r=>r.Find(owner,stageJob.Id,ct));
+                if(await Run(r=>r.Cancel(owner,stageJob.Id,current!.Revision,ct))!=null)break;
+            }
+            Assert.Equal(IndependentExportWorkerResult.LeaseLost,await copyingWorker.WaitAsync(ct));
+            Assert.True(await copyCancelled.Task.WaitAsync(ct));
+            Assert.False(blocked.CanRead);
+            var cancelledCopy=await Run(r=>r.Find(owner,stageJob.Id,ct));
+            Assert.Equal(IndependentExportJobStatus.Cancelled,cancelledCopy!.Status);
+            Assert.Null(cancelledCopy.Artifact);
+            Assert.Empty(Directory.GetFiles(root,".stage-*",SearchOption.AllDirectories));
 
             var stopped=await Run(r=>r.Enqueue(Request(),ct));
             using var host=CancellationTokenSource.CreateLinkedTokenSource(ct);
