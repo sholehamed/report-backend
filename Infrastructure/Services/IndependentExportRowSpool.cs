@@ -47,17 +47,20 @@ public sealed class IndependentExportRowSpoolStorage(IConfiguration configuratio
             var buffer=new byte[columns*(4+IndependentExportRowSpool.MaxCellBytes)];
             long rows=0,bytes=0;
             int writing=0;
-            bool closed=false,failed=false;
+            bool closed=false;
+            int failed=0;
             async ValueTask Append(IReadOnlyList<string?> row,CancellationToken token)
             {
-                if(Interlocked.Exchange(ref writing,1)!=0)throw Denied();
+                if(Interlocked.CompareExchange(ref writing,1,0)!=0)
+                {Interlocked.Exchange(ref failed,1);throw Denied();}
                 try
                 {
-                    if(closed||failed||row==null||row.Count!=columns)throw Denied();
+                    if(closed||Volatile.Read(ref failed)!=0||row==null||row.Count!=columns)throw Denied();
                     ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
                     int offset=0;
-                    foreach(var value in row)
+                    for(var i=0;i<columns;i++)
                     {
+                        var value=row[i];
                         if(value!=null&&value.Length>8000)throw Denied();
                         var length=value==null?-1:IndependentExportRowSpool.Utf8.GetByteCount(value);
                         if(length>IndependentExportRowSpool.MaxCellBytes)throw Denied();
@@ -69,18 +72,23 @@ public sealed class IndependentExportRowSpoolStorage(IConfiguration configuratio
                         }
                     }
                     if(offset>policy.MaxBytes-bytes)throw Denied();
-                    using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,token);
-                    await file.WriteAsync(buffer.AsMemory(0,offset),linked.Token);
+                    if(token==ct||!ct.CanBeCanceled||!token.CanBeCanceled)
+                        await file.WriteAsync(buffer.AsMemory(0,offset),token.CanBeCanceled?token:ct);
+                    else
+                    {
+                        using var linked=CancellationTokenSource.CreateLinkedTokenSource(ct,token);
+                        await file.WriteAsync(buffer.AsMemory(0,offset),linked.Token);
+                    }
                     bytes+=offset;rows=checked(rows+1);
                 }
-                catch{failed=true;throw;}
+                catch{Interlocked.Exchange(ref failed,1);throw;}
                 finally{Volatile.Write(ref writing,0);}
             }
 
             var reported=await produce(Append,ct);
             closed=true;
             ct.ThrowIfCancellationRequested();
-            if(failed||Volatile.Read(ref writing)!=0||reported!=rows||
+            if(Volatile.Read(ref failed)!=0||Volatile.Read(ref writing)!=0||reported!=rows||
                 !configuration.GetValue<bool>("ReportExport:Jobs:Spool:Enabled"))throw Denied();
             await file.FlushAsync(ct);
             if(file.Length!=bytes)throw Denied();
