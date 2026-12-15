@@ -170,7 +170,7 @@ public sealed class CustomQueryMetadataService(IApplicationDbContext db,CustomQu
                 !refreshed.Allowed.Select(f=>f.GUID).OrderBy(x=>x).SequenceEqual(r.Allowed.Select(f=>f.GUID).OrderBy(x=>x))||
                 policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             var verified=await VerifyResolved(refreshed,values,token);
-            if(!schema.SequenceEqual(verified)||count<0)throw Denied();
+            if(!schema.SequenceEqual(verified)||count<0||policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             RequireEnabled();token.ThrowIfCancellationRequested();
             return count;
         }
