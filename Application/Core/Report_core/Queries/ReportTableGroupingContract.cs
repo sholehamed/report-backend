@@ -147,6 +147,60 @@ public static class ReportTableGroupingContract
         return emitted;
     }
 
+    // One-pass aggregation over a stable private row stream ordered by the
+    // exact grouping keys. The entire result remains provisional until EOF.
+    public static async Task<long> EvaluateSortedStreaming(ReportTableLayout table,IndependentDatasetSchema schema,
+        TableGrouping grouping,ReportTableFooter footer,long expectedRows,IndependentDatasetRead replay,
+        Func<TableStreamingGroupSubtotal,CancellationToken,ValueTask> sink,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(expectedRows<0||replay==null||sink==null)throw Denied();
+        var layout=ReportTableLayoutContract.Compile(table,schema).Layout;
+        var frozen=Freeze(layout,schema,grouping);
+        if(footer==null||footer.Scope!="group"||footer.GroupGuid!=frozen.GroupingGuid)throw Denied();
+        var template=ReportTableFooterContract.Prepare(layout,schema,footer);
+        var ordinals=frozen.KeyColumnGuids.Select(id=>layout.Columns.Single(c=>c.ColumnGuid==id).Field.Ordinal-1).ToArray();
+        string?[]? current=null;
+        var accumulator=template.Empty();
+        long delivered=0,covered=0,emitted=0;
+        async ValueTask Emit(CancellationToken token)
+        {
+            if(current==null)return;
+            ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
+            covered=checked(covered+accumulator.RowCount);
+            if(covered>expectedRows)throw Denied();
+            var result=accumulator.Complete();
+            await sink(new(Array.AsReadOnly(current),accumulator.RowCount,result.Cells),token);
+            emitted=checked(emitted+1);
+        }
+        var count=await replay(async(row,token)=>{
+            ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
+            if(row==null||row.Count!=schema.Columns.Count||delivered>=expectedRows)throw Denied();
+            delivered++;
+            var key=ordinals.Select(i=>row[i]).ToArray();
+            if(key.Any(s=>s!=null&&s.Length>256))throw Denied();
+            if(current==null)current=key;
+            else
+            {
+                var cmp=KeyComparer.Instance.Compare(current,key);
+                if(cmp>0)throw Denied();
+                if(cmp<0)
+                {
+                    await Emit(token);
+                    current=key;
+                    accumulator=template.Empty();
+                }
+            }
+            accumulator.Add(row);
+        },ct);
+        ct.ThrowIfCancellationRequested();
+        if(count!=expectedRows||delivered!=expectedRows)throw Denied();
+        await Emit(ct);
+        ct.ThrowIfCancellationRequested();
+        if(covered!=expectedRows)throw Denied();
+        return emitted;
+    }
+
     private sealed class KeyComparer:IComparer<string?[]>
     {
         public static readonly KeyComparer Instance=new();
