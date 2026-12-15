@@ -1,0 +1,66 @@
+using Microsoft.Extensions.Configuration;
+
+namespace Application.Core.Report_core.Queries;
+
+// Internal implementation for a verified non-HTTP operation scope. All report
+// services must be constructed in the same dedicated data scope. No registration
+// until the company authority and worker-scope factory have been integrated.
+public sealed class IndependentExportCurrentAccess(IndependentExportExecutionScope scope,
+    Application.Repository.ExternalService external,IndependentReportDesignStore reports,
+    IndependentReportLayoutStore layouts,IndependentReportFontPdfService fonts,
+    IConfiguration configuration):IIndependentExportAccess
+{
+    private void RequirePolicy(string format)
+    {
+        if(!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
+            !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled")||
+            !configuration.GetValue<bool>("ReportExport:Jobs:Storage:Enabled")||
+            !configuration.GetValue<bool>("ReportExport:Jobs:Spool:Enabled")||
+            !configuration.GetValue<bool>("Report:EnableIndependentStreaming")||
+            !configuration.GetValue<bool>("Report:EnableIndependentLayoutExport")||
+            !configuration.GetValue<bool>("Report:EnableIndependentTableLayouts")||
+            !configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))
+            throw IndependentExportJobRequest.Denied();
+        var enabled=format switch
+        {
+            "csv"=>configuration.GetValue<bool>("ReportExport:Jobs:StreamingCsv:Enabled"),
+            "xlsx"=>configuration.GetValue<bool>("ReportExport:Jobs:StreamingExcel:Enabled"),
+            "pdf"=>configuration.GetValue<bool>("ReportExport:Pdf:Enabled")&&
+                configuration.GetValue<bool>("ReportExport:Jobs:StreamingPdf:Enabled")&&
+                configuration.GetValue<bool>("ReportExport:Jobs:StreamingPdf:AssemblyEnabled"),
+            _=>false
+        };
+        if(!enabled)throw IndependentExportJobRequest.Denied();
+    }
+
+    public async Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,
+        CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(request==null||!Enum.IsDefined(operation))throw IndependentExportJobRequest.Denied();
+        RequirePolicy(request.Format);
+        external.RequireExportScope(scope);
+        await scope.RequireCurrent(request.Owner,operation,ct);
+        var inputs=request.ReadInputs();
+        // Open uses the current authoring scope, source preflight, typed inputs,
+        // lookup binding, saved schema and field grants. No report rows returned.
+        var report=await reports.Open(request.ReportGuid,inputs,ct);
+        var layout=await layouts.Open(request.ReportGuid,inputs,ct);
+        if(report.Guid!=request.ReportGuid||layout?.RevisionGuid!=request.RevisionGuid||
+            IndependentExportDefinitionStamp.Compute(report,layout)!=request.DefinitionStamp)
+            throw IndependentExportJobRequest.Denied();
+        if(layout?.Document.Tables.Any(t=>t.Footer?.Scope=="group")==true&&
+            !configuration.GetValue<bool>("ReportExport:Jobs:Spool:Sort:Enabled"))
+            throw IndependentExportJobRequest.Denied();
+        if(request.Format=="pdf"&&layout?.Document.PrintSettings?.Font is { } reference)
+        {
+            if(fonts==null)throw IndependentExportJobRequest.Denied();
+            await fonts.RequireReportFontAccess(reference,ct);
+        }
+        // Re-establish membership again after potentially long metadata checks.
+        await scope.RequireCurrent(request.Owner,operation,ct);
+        external.RequireExportScope(scope);
+        RequirePolicy(request.Format);
+        ct.ThrowIfCancellationRequested();
+    }
+}
