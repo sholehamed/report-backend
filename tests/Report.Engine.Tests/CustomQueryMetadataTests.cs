@@ -364,6 +364,36 @@ public class CustomQueryMetadataTests
                         Assert.Equal(10105L,streamed);
                         Assert.Equal(1L,nulls);
                         Assert.Equal(124683.36m,sum);
+                        // Exercise the real scoped reader-to-private-spool path.
+                        // The producer count becomes valid only after all post-read checks.
+                        var spoolRoot=Directory.CreateTempSubdirectory("report-live-spool-").FullName;
+                        config["ReportExport:Jobs:Spool:Root"]=spoolRoot;
+                        config["ReportExport:Jobs:Spool:Enabled"]="true";
+                        try
+                        {
+                            var spoolStorage=new IndependentExportRowSpoolStorage(config);
+                            await using(var spool=await spoolStorage.Capture(2,
+                                (sink,token)=>designs.StreamRows(totalsDesign.Guid,totalsValues,sink,token)))
+                            {
+                                Assert.Equal(10105L,spool.Rows);
+                                long replayNulls=0;
+                                decimal replaySum=0;
+                                Assert.Equal(10105L,await spool.Replay((row,token)=>{
+                                    if(row[0]==null)replayNulls++;
+                                    else replaySum+=decimal.Parse(row[0]!,System.Globalization.CultureInfo.InvariantCulture);
+                                    return ValueTask.CompletedTask;
+                                }));
+                                Assert.Equal(1L,replayNulls);
+                                Assert.Equal(124683.36m,replaySum);
+                            }
+                            Assert.Empty(Directory.GetFileSystemEntries(spoolRoot));
+                        }
+                        finally
+                        {
+                            config["ReportExport:Jobs:Spool:Enabled"]="false";
+                            config["ReportExport:Jobs:Spool:Root"]=null;
+                            Directory.Delete(spoolRoot,true);
+                        }
                         using(var cancelStream=new CancellationTokenSource())
                         {
                             int delivered=0;
