@@ -1,0 +1,59 @@
+using Application.Core.Report_core.Queries;
+using Microsoft.Extensions.Configuration;
+
+namespace Infrastructure.Services;
+
+public sealed record IndependentSpooledDataset(IndependentStreamingDataset Dataset,IndependentExportRowSpool Rows);
+
+// One private snapshot owns every dataset handle. No partial result is returned
+// if any dataset or final metadata check fails. Consumers must finish replay
+// before disposal; do not retain individual handles beyond this snapshot.
+public sealed class IndependentSpooledReport(IndependentStreamingReport report,
+    IReadOnlyList<IndependentSpooledDataset> datasets):IAsyncDisposable
+{
+    public IndependentStreamingReport Report {get;}=report;
+    public IReadOnlyList<IndependentSpooledDataset> Datasets {get;}=Array.AsReadOnly(datasets.ToArray());
+    public long Bytes=>Datasets.Sum(d=>d.Rows.Bytes);
+    public ValueTask DisposeAsync()=>Release(Datasets);
+
+    internal static async ValueTask Release(IEnumerable<IndependentSpooledDataset> items)
+    {
+        List<Exception>? errors=null;
+        foreach(var item in items)
+        {
+            try{await item.Rows.DisposeAsync();}
+            catch(Exception ex){(errors??=new()).Add(ex);}
+        }
+        if(errors!=null)throw new AggregateException(errors);
+    }
+}
+
+public sealed class IndependentReportSpoolCapture(IndependentReportStreamingSource source,
+    IndependentExportRowSpoolStorage storage,IConfiguration configuration)
+{
+    public async Task<IndependentSpooledReport> Capture(Guid id,Guid? expectedRevision,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        var max=configuration.GetValue("ReportExport:Jobs:Spool:MaxReportBytes",4_000_000_000L);
+        if(max<1||max>1_000_000_000_000L)throw IndependentExportRowSpoolStorage.Denied();
+        var datasets=new List<IndependentSpooledDataset>();
+        long remaining=max;
+        try
+        {
+            var report=await source.Capture(id,expectedRevision,supplied,async(dataset,read,token)=>{
+                if(datasets.Count>=8||datasets.Any(d=>d.Dataset.DatasetGuid==dataset.DatasetGuid))
+                    throw IndependentExportRowSpoolStorage.Denied();
+                var spool=await storage.CaptureWithin(dataset.Columns.Count,(sink,t)=>read(sink,t),remaining,token);
+                datasets.Add(new(dataset,spool));
+                remaining-=spool.Bytes;
+            },ct);
+            ct.ThrowIfCancellationRequested();
+            return new(report,datasets);
+        }
+        catch
+        {
+            await IndependentSpooledReport.Release(datasets);
+            throw;
+        }
+    }
+}
