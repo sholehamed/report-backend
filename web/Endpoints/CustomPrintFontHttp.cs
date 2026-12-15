@@ -33,7 +33,7 @@ public static class CustomPrintFontHttp
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested||context.RequestAborted.IsCancellationRequested){throw;}
         catch(OperationCanceledException){return Error(400);}
-        catch(BadHttpRequestException ex) when(ex.StatusCode==413){return Error(413);}
+        catch(BadHttpRequestException ex) when(ex.StatusCode is 411 or 413 or 415){return Error(ex.StatusCode);}
         catch(BadHttpRequestException){return Error(400);}
         catch(InvalidDataException){return Error(400);}
         catch(ServiceExeption){return Error(400);}
