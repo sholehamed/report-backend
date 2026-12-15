@@ -2889,6 +2889,30 @@ public class CustomQueryMetadataTests
                                             }
                                         }
                                     }
+                                    config["ReportExport:Jobs:Spool:Sort:Enabled"]="true";
+                                    config["ReportExport:Jobs:StreamingCsv:Enabled"]="true";
+                                    try
+                                    {
+                                        var csvRenderer=new IndependentStreamingCsvArchive(new IndependentExternalGroupEvaluator(
+                                            new IndependentExportExternalSort(new IndependentExportRowSpoolStorage(config),config),config),config);
+                                        using var csvStream=new MemoryStream();
+                                        await csvRenderer.Render(spooled,csvStream);
+                                        using var bufferedCsvStream=new MemoryStream(IndependentReportCsvArchive.Render(snapshot));
+                                        using var csvZip=new System.IO.Compression.ZipArchive(csvStream,System.IO.Compression.ZipArchiveMode.Read,true);
+                                        using var bufferedCsvZip=new System.IO.Compression.ZipArchive(bufferedCsvStream,System.IO.Compression.ZipArchiveMode.Read,true);
+                                        Assert.Equal(bufferedCsvZip.Entries.Count,csvZip.Entries.Count);
+                                        foreach(var csvEntry in csvZip.Entries)
+                                        {
+                                            using var csvReader=new StreamReader(csvEntry.Open());
+                                            using var expectedCsvReader=new StreamReader(bufferedCsvZip.GetEntry(csvEntry.FullName)!.Open());
+                                            Assert.Equal(await expectedCsvReader.ReadToEndAsync(),await csvReader.ReadToEndAsync());
+                                        }
+                                    }
+                                    finally
+                                    {
+                                        config["ReportExport:Jobs:Spool:Sort:Enabled"]="false";
+                                        config["ReportExport:Jobs:StreamingCsv:Enabled"]="false";
+                                    }
                                 }
                                 Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
                                 // The cumulative budget must fail on the second
