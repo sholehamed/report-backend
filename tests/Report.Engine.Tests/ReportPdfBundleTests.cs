@@ -76,4 +76,55 @@ public class ReportPdfBundleTests
         Assert.Equal("%PDF-",Encoding.ASCII.GetString(pdf,0,5));
         Assert.True(pdf.Length>1000);
     }
+    [Fact]
+    public void OfflinePdfToolsRequireCompletePlatformInventoryAndUnchangedFiles()
+    {
+        if((!OperatingSystem.IsWindows()&&!OperatingSystem.IsLinux())||
+            RuntimeInformation.ProcessArchitecture!=Architecture.X64)return;
+        var root=Directory.CreateTempSubdirectory("report-pdf-tools-").FullName;
+        try
+        {
+            ReportPdfBundleAsset Asset(string relative,string content)
+            {
+                var path=Path.Combine(root,relative);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path,content);
+                return new(relative,Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
+            }
+            var suffix=OperatingSystem.IsWindows()?".exe":"";
+            var unite=Asset("PdfTools/bin/pdfunite"+suffix,"test fixture only");
+            var info=Asset("PdfTools/bin/pdfinfo"+suffix,"test fixture only");
+            var license=Asset("PdfTools/LICENSES.txt","test license inventory");
+            var dependency=Asset("PdfTools/bin/dependency.txt","dependency fixture");
+            if(OperatingSystem.IsLinux())
+                foreach(var asset in new[]{unite,info})
+                    File.SetUnixFileMode(Path.Combine(root,asset.Path),
+                        UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            var runtime=OperatingSystem.IsWindows()?"win-x64":"linux-x64";
+            var manifest=new ReportPdfToolsManifest(1,runtime,new[]{unite,info,license,dependency});
+            void Save(ReportPdfToolsManifest m)=>File.WriteAllText(Path.Combine(root,ReportPdfToolsBundle.ManifestName),
+                JsonSerializer.Serialize(m,new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            Save(manifest);
+            var loaded=ReportPdfToolsBundle.Load(root);
+            Assert.Equal(Path.Combine(root,unite.Path.Replace('/',Path.DirectorySeparatorChar)),loaded.PdfUnite);
+            Assert.Equal(Path.Combine(root,info.Path.Replace('/',Path.DirectorySeparatorChar)),loaded.PdfInfo);
+            Save(manifest with{Runtime=runtime=="win-x64"?"linux-x64":"win-x64"});
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+            Save(manifest with{Files=new[]{unite,info,license,dependency,dependency}});
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+            Save(manifest with{Files=new[]{unite,info,license,dependency with{Path="PdfTools/../outside.txt"}}});
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+            Save(manifest with{Files=new[]{unite,info,dependency}});
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+            Save(manifest);
+            var extra=Path.Combine(root,"PdfTools","bin","unlisted.txt");
+            File.WriteAllText(extra,"unlisted fixture");
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+            File.Delete(extra);
+            File.WriteAllText(Path.Combine(root,dependency.Path),"changed fixture");
+            Assert.Throws<InvalidDataException>(()=>ReportPdfToolsBundle.Load(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
 }
