@@ -11,7 +11,7 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
     private readonly IConfiguration configuration;
     private readonly SemaphoreSlim slots;
     private readonly int maxInput,maxExpanded,timeoutSeconds;
-    private readonly string? executable,workRoot,bundleRoot;
+    private readonly string? executable,workRoot,bundleRoot,launcher;
 
     public OtsPrintFontSanitizer(IConfiguration configuration)
     {
@@ -20,6 +20,7 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
         executable=section["ExecutablePath"];
         bundleRoot=section["BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources","FontSanitizer");
         workRoot=section["WorkRoot"];
+        launcher=section["IsolationLauncherPath"];
         maxInput=section.GetValue("MaxInputBytes",8_000_000);
         maxExpanded=section.GetValue("MaxExpandedBytes",32_000_000);
         timeoutSeconds=section.GetValue("TimeoutSeconds",20);
@@ -59,16 +60,15 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
             var bytes=buffer.ToArray();
             PrintFontBinaryContract.CheckInput(bytes,maxExpanded);
             work=Path.Combine(workRoot,Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(work);
+            if(OperatingSystem.IsLinux())Directory.CreateDirectory(work,UnixFileMode.UserRead|UnixFileMode.UserWrite|UnixFileMode.UserExecute);
+            else Directory.CreateDirectory(work);
             var source=Path.Combine(work,"input.font");
             var target=Path.Combine(work,"output.sfnt");
             await File.WriteAllBytesAsync(source,bytes,token);
-            var start=new ProcessStartInfo{
-                FileName=selected,WorkingDirectory=work,UseShellExecute=false,
-                RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true
-            };
-            start.ArgumentList.Add(source);
-            start.ArgumentList.Add(target);
+            token.ThrowIfCancellationRequested();
+            var start=FontSanitizerProcess.Create(selected,work,launcher,
+                configuration.GetValue<bool>("ReportExport:Fonts:Sanitizer:RequireIsolationLauncher"));
+            token.ThrowIfCancellationRequested();
             using var process=new Process{StartInfo=start};
             if(!process.Start())throw PrintFontBinaryContract.Denied();
             // Drain output without retaining attacker-influenced diagnostic text.
