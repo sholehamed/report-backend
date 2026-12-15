@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Configuration;
 using System.Text.Json;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
@@ -109,4 +110,128 @@ public class IndependentReportPdfDocumentTests
         using var ct=new CancellationTokenSource();ct.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(()=>IndependentReportPdfDocument.Build(Snapshot(d),ct.Token));
     }
+    private static IConfigurationRoot ChunkConfig(string root)
+        =>new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ReportExport:Jobs:Spool:Enabled"]="true",
+            ["ReportExport:Jobs:Spool:Root"]=root,
+            ["ReportExport:Jobs:Spool:Sort:Enabled"]="true",
+            ["ReportExport:Jobs:Spool:Sort:MaxRunRows"]="17",
+            ["ReportExport:Jobs:StreamingPdf:Enabled"]="true",
+            ["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="30"
+        }).Build();
+
+    private static Infrastructure.Services.IndependentStreamingPdfChunks ChunkProducer(
+        Infrastructure.Services.IndependentExportRowSpoolStorage storage,IConfiguration config)
+        =>new(new Infrastructure.Services.IndependentExternalGroupEvaluator(
+            new Infrastructure.Services.IndependentExportExternalSort(storage,config),config),config);
+
+    [Fact]
+    public async Task StreamingChunksKeepProjectionRangesAndWholeDatasetSummaryScopes()
+    {
+        var root=Directory.CreateTempSubdirectory("report-pdf-chunks-").FullName;
+        try
+        {
+            var config=ChunkConfig(root);
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var producer=ChunkProducer(storage,config);
+            foreach(var scope in new[]{"dataset","visibleRows","group"})
+            {
+                var designed=Designed(scope);var t=designed.Table!;
+                var expected=IndependentReportPdfDocument.Build(Snapshot(designed)).Datasets[0];
+                var settings=IndependentPrintSettingsContract.Default with{Paper="A3",Orientation="portrait"};
+                await using var spool=await storage.Capture(2,async(sink,ct)=>{
+                    foreach(var row in designed.Rows)await sink(row.Reverse().ToArray(),ct);
+                    return designed.Rows.Count;
+                });
+                await using var snapshot=new Infrastructure.Services.IndependentSpooledReport(
+                    new IndependentStreamingReport(Guid.NewGuid(),"گزارش",Guid.NewGuid(),
+                        new IndependentLayoutDocument(1,new[]{new IndependentTableDesign(t.Header.Layout,t.Footer,t.Grouping)})
+                        {PrintSettings=settings}),
+                    new[]{new Infrastructure.Services.IndependentSpooledDataset(
+                        new(designed.DatasetGuid,designed.Label,designed.Columns.OrderBy(c=>c.Ordinal).ToArray()),spool)});
+                var docs=new List<IndependentPdfDocument>();
+                Assert.Equal(5L,await producer.Produce(snapshot,(doc,ct)=>{docs.Add(doc);return ValueTask.CompletedTask;}));
+                Assert.All(docs,doc=>Assert.Equal(settings,doc.PrintSettings));
+                var datasets=docs.Select(doc=>Assert.Single(doc.Datasets)).ToArray();
+                Assert.Equal(new[]{30,30,30,14,0},datasets.Select(d=>d.Rows.Count));
+                long first=1;
+                foreach(var d in datasets.Take(4))
+                {
+                    Assert.Equal(new IndependentPdfChunkInfo(104,first,first+d.Rows.Count-1,false),d.Chunk);
+                    Assert.Equal(expected.Headers.ToArray(),d.Headers.ToArray());
+                    Assert.Equal(expected.Columns.ToArray(),d.Columns.ToArray());
+                    Assert.Null(d.Footer);Assert.False(d.RepeatHeader);
+                    foreach(var row in d.Rows)Assert.Equal(new string?[]{"12.34",null},row.ToArray());
+                    first+=d.Rows.Count;
+                }
+                var summary=datasets[4];
+                Assert.Equal(new IndependentPdfChunkInfo(104,0,0,true),summary.Chunk);
+                Assert.Equal(scope,summary.Footer!.Scope);
+                var actual=Assert.Single(summary.Footer.Summaries);
+                var baseline=Assert.Single(expected.Footer!.Summaries);
+                Assert.Equal(baseline.RowCount,actual.RowCount);
+                Assert.Equal(baseline.Cells.ToArray(),actual.Cells.ToArray());
+                Assert.Equal(baseline.Keys.ToArray(),actual.Keys.ToArray());
+                using var writer=new StringWriter();
+                IndependentReportPrintHtml.Write(docs[4],writer);
+                Assert.Contains("تعداد ردیف خروجی: 104",writer.ToString());
+                Assert.Contains("خلاصه محاسبات",writer.ToString());
+                Assert.DoesNotContain("هیچ رکوردی مطابق فیلترها یافت نشد",writer.ToString());
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
+    public async Task StreamingChunksHandleLargeSpoolsAndDenyResourceOverflow()
+    {
+        var root=Directory.CreateTempSubdirectory("report-pdf-large-chunks-").FullName;
+        try
+        {
+            var config=ChunkConfig(root);
+            config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="200";
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var producer=ChunkProducer(storage,config);
+            var cols=new[]{Field(1,"عنوان"),Field(2,"مقدار")};
+            await using(var spool=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=1;i<=100000;i++)
+                    await sink(new[]{i.ToString(System.Globalization.CultureInfo.InvariantCulture),"سلام"},ct);
+                return 100000;
+            }))
+            await using(var snapshot=new Infrastructure.Services.IndependentSpooledReport(
+                new IndependentStreamingReport(Guid.NewGuid(),"گزارش",null,null),
+                new[]{new Infrastructure.Services.IndependentSpooledDataset(new(Guid.NewGuid(),"مجموعه",cols),spool)}))
+            {
+                long seen=0;
+                Assert.Equal(500L,await producer.Produce(snapshot,(doc,ct)=>{
+                    var d=Assert.Single(doc.Datasets);
+                    Assert.Equal(200,d.Rows.Count);
+                    Assert.Equal(new IndependentPdfChunkInfo(100000,seen+1,seen+200,false),d.Chunk);
+                    foreach(var row in d.Rows)
+                    {
+                        seen++;
+                        Assert.Equal(seen.ToString(System.Globalization.CultureInfo.InvariantCulture),row[0]);
+                        Assert.Equal("سلام",row[1]);
+                    }
+                    return ValueTask.CompletedTask;
+                }));
+                Assert.Equal(100000L,seen);
+                config["ReportExport:Jobs:StreamingPdf:MaxChunks"]="1";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(snapshot,(doc,ct)=>ValueTask.CompletedTask));
+                config["ReportExport:Jobs:StreamingPdf:MaxChunks"]=null;
+                config["ReportExport:Jobs:StreamingPdf:Enabled"]="false";
+                await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(snapshot,(doc,ct)=>ValueTask.CompletedTask));
+                config["ReportExport:Jobs:StreamingPdf:Enabled"]="true";
+                using var cancel=new CancellationTokenSource();
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>producer.Produce(snapshot,(doc,ct)=>{
+                    cancel.Cancel();return ValueTask.CompletedTask;
+                },cancel.Token));
+                Assert.Equal(100000L,await spool.Replay((row,ct)=>ValueTask.CompletedTask));
+            }
+            Assert.Empty(Directory.GetFileSystemEntries(root));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
 }
