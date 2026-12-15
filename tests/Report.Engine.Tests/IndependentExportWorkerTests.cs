@@ -1,0 +1,169 @@
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
+using Dapper;
+using Infrastructure.Data;
+using Infrastructure.Services;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public sealed class IndependentExportWorkerTests
+{
+    // Test-only contract probes; never registered as production services.
+    private sealed class AccessProbe:IIndependentExportAccess
+    {
+        public bool DenyExecution;
+        public List<IndependentExportAccessOperation> Operations {get;}=new();
+        public Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,
+            CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            Operations.Add(operation);
+            if(DenyExecution&&operation==IndependentExportAccessOperation.Execute)
+                throw new ServiceExeption("fixture denied");
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class RendererProbe(Func<CancellationToken,Task<Stream>> render):IIndependentExportRenderer
+    {
+        public Task<Stream> Render(IndependentExportJobRequest request,CancellationToken ct=default)=>render(ct);
+    }
+
+    [Fact]
+    public async Task WorkerRenewsLeaseAndStopsOnCancellationWithoutPublishingStaleOutput()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.False(Environment.GetEnvironmentVariable("CI")=="true");return;
+        }
+        var database="RptJobWorker_"+Guid.NewGuid().ToString("N");
+        var builder=new SqlConnectionStringBuilder(cs){InitialCatalog="master"};
+        await using var admin=new SqlConnection(builder.ConnectionString);
+        await admin.OpenAsync();
+        await admin.ExecuteAsync($"CREATE DATABASE [{database}]");
+        var root=Directory.CreateTempSubdirectory("report-worker-").FullName;
+        try
+        {
+            builder.InitialCatalog=database;
+            await using(var con=new SqlConnection(builder.ConnectionString))
+            {
+                await con.OpenAsync();
+                await con.ExecuteAsync("CREATE TABLE dbo.IndependentReportDesign(GUID uniqueidentifier NOT NULL PRIMARY KEY); CREATE TABLE dbo.IndependentReportLayout(GUID uniqueidentifier NOT NULL PRIMARY KEY);");
+                await con.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-36E6b-export-job.sql")));
+            }
+            var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
+            var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+                ["ReportExport:Jobs:Storage:Enabled"]="true",
+                ["ReportExport:Jobs:Storage:Root"]=root,
+                ["ReportExport:Jobs:LeaseSeconds"]="30",
+                ["ReportExport:Jobs:HeartbeatSeconds"]="1"
+            }).Build();
+            var clock=TimeProvider.System;
+            var storage=new IndependentExportArtifactStorage(config,clock);
+            var access=new AccessProbe();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            var ct=timeout.Token;
+            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action)
+            {
+                await using var db=new ApplicationDbContext(options,null!);
+                return await action(new(db,clock));
+            }
+            async Task<IndependentExportWorkerResult> Execute(IIndependentExportRenderer renderer,CancellationToken token)
+            {
+                await using var db=new ApplicationDbContext(options,null!);
+                var repo=new IndependentExportJobRepository(db,clock);
+                var coordinator=new IndependentExportArtifactCoordinator(repo,storage,access,clock);
+                return await new IndependentExportWorker(repo,coordinator,access,renderer,config,clock).RunOne(token);
+            }
+            var owner=new IndependentExportOwner(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+            IndependentExportJobRequest Request()=>IndependentExportJobRequest.Freeze(owner,Guid.NewGuid(),Guid.NewGuid(),
+                new string('a',64),"pdf",Guid.NewGuid(),null);
+            var first=await Run(r=>r.Enqueue(Request(),ct));
+            var produced=new MemoryStream(new byte[]{1,2,3});
+            var success=await Execute(new RendererProbe(async token=>{
+                // Wait for a real committed heartbeat while rendering.
+                using var deadline=CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
+                while(true)
+                {
+                    var current=await Run(r=>r.Find(owner,first.Id,deadline.Token));
+                    if(current!.Revision>=3)break;
+                    await Task.Delay(50,deadline.Token);
+                }
+                return produced;
+            }),ct);
+            Assert.Equal(IndependentExportWorkerResult.Succeeded,success);
+            Assert.False(produced.CanRead);
+            var done=await Run(r=>r.Find(owner,first.Id,ct));
+            Assert.Equal(IndependentExportJobStatus.Succeeded,done!.Status);
+            Assert.True(done.Revision>=4);
+            Assert.Equal(new[]{IndependentExportAccessOperation.Execute,IndependentExportAccessOperation.Publish,
+                IndependentExportAccessOperation.Publish},access.Operations);
+            await using(var stream=await storage.Open(done,owner,ct))
+                Assert.Equal(1,stream.ReadByte());
+
+            var second=await Run(r=>r.Enqueue(Request(),ct));
+            var started=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var cancelled=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var runningWorker=Execute(new RendererProbe(async token=>{
+                started.TrySetResult(true);
+                try{await Task.Delay(Timeout.InfiniteTimeSpan,token);}
+                catch(OperationCanceledException){cancelled.TrySetResult(true);throw;}
+                throw new InvalidOperationException();
+            }),ct);
+            await started.Task.WaitAsync(ct);
+            // A cancellation can lose a race to a heartbeat. Re-read and use
+            // the new revision instead of overwriting newer durable metadata.
+            while(true)
+            {
+                var current=await Run(r=>r.Find(owner,second.Id,ct));
+                if(await Run(r=>r.Cancel(owner,second.Id,current!.Revision,ct))!=null)break;
+            }
+            Assert.Equal(IndependentExportWorkerResult.LeaseLost,await runningWorker.WaitAsync(ct));
+            Assert.True(await cancelled.Task.WaitAsync(ct));
+            var cancelledJob=await Run(r=>r.Find(owner,second.Id,ct));
+            Assert.Equal(IndependentExportJobStatus.Cancelled,cancelledJob!.Status);
+            Assert.Null(cancelledJob.Artifact);
+
+            // Denial before rendering and renderer failures record a terminal
+            // failure only for the current lease. No output is exposed.
+            var denied=await Run(r=>r.Enqueue(Request(),ct));
+            access.DenyExecution=true;
+            bool renderCalled=false;
+            Assert.Equal(IndependentExportWorkerResult.Failed,await Execute(new RendererProbe(token=>{
+                renderCalled=true;return Task.FromResult<Stream>(new MemoryStream(new byte[]{4}));
+            }),ct));
+            Assert.False(renderCalled);
+            Assert.Equal(IndependentExportJobStatus.Failed,(await Run(r=>r.Find(owner,denied.Id,ct)))!.Status);
+            access.DenyExecution=false;
+            var failed=await Run(r=>r.Enqueue(Request(),ct));
+            Assert.Equal(IndependentExportWorkerResult.Failed,await Execute(new RendererProbe(token=>
+                throw new IOException("fixture renderer failure")),ct));
+            Assert.Equal(IndependentExportJobStatus.Failed,(await Run(r=>r.Find(owner,failed.Id,ct)))!.Status);
+
+            var stopped=await Run(r=>r.Enqueue(Request(),ct));
+            using var host=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>Execute(new RendererProbe(token=>{
+                host.Cancel();token.ThrowIfCancellationRequested();
+                throw new InvalidOperationException();
+            }),host.Token));
+            var interrupted=await Run(r=>r.Find(owner,stopped.Id,ct));
+            Assert.Equal(IndependentExportJobStatus.Running,interrupted!.Status);
+            Assert.Null(interrupted.Artifact);
+            Assert.Single(Directory.GetFiles(root,"*.artifact",SearchOption.AllDirectories));
+            Assert.Equal(IndependentExportWorkerResult.Idle,await Execute(new RendererProbe(token=>
+                throw new InvalidOperationException("no queued job")),ct));
+        }
+        finally
+        {
+            Directory.Delete(root,true);
+            SqlConnection.ClearAllPools();
+            await admin.ExecuteAsync($"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]");
+        }
+    }
+}
