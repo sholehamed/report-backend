@@ -45,6 +45,8 @@ on:
       - 'tests/Report.Engine.Tests/CustomPrintFontLifecycleTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontHttpTests.cs'
       - 'web/Endpoints/CustomPrintFont*.cs'
+      - 'web/Endpoints/IndependentExportJob*.cs'
+      - 'tests/Report.Engine.Tests/IndependentExportJobHttpTests.cs'
       - 'tests/fixtures/ots-isolation-probe.c'
       - 'Application/Core/Report_core/Queries/*Print*.cs'
       - 'Infrastructure/Services/*Pdf*.cs'
