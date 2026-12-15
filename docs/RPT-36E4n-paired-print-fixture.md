@@ -1,0 +1,8 @@
+# RPT-36E.4n — paired print fixture
+
+- Frontend #77 exact head 3f71a50d5edef09d31895f997e4e1c97e15fc984 passed mock/build and paired live binding; merged 50f45bd6369a412f1013ce1d6aa3daaa9ce8e373.
+- Extend the existing isolated SQL/loopback HTTP fixture with an explicit REPORT_BINDING_BROWSER_PRINT=true opt-in, requiring the existing extended/layout ready/done handshake and an absolute provisioned REPORT_PDF_BUNDLE_ROOT.
+- Register the production bundled-font registry and Chromium renderer only in that opted-in fixture. No fake font or fake PDF is accepted by the new smoke path. Custom font authoring/storage remain disabled; no public upload, schema or production configuration changes.
+- Before publishing readiness, assert disabled endpoints deny access; then enable print flags, read the real bundled Vazirmatn catalog and WOFF2 preview bytes, render an authorized A5 portrait sample PDF with the selected exact font, verify PDF signature and that preview does not persist a revision. The flags are cleared in finally; readiness explicitly announces printEnabled.
+- New CI job provisions the existing offline package, uses disposable SQL and executes this real HTTP preflight before completing the handshake. Require exact-head baseline, live PDF and paired print HTTP CI before merge.
+- Next: repin the Angular live workflow to this reviewed backend, explicitly enable the print fixture, exercise FontFace, PDF Blob, revision-aware save/reopen/reset and wrong-role denial in actual browser. Visual inspection of Persian print output remains separate; custom uploads and full export jobs are not part of this slice.
