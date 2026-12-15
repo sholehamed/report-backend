@@ -61,7 +61,7 @@ public static class ReportTableFooterContract
         return accumulator.Complete();
     }
 
-    private static FooterAccumulator Prepare(ReportTableLayout layout,IndependentDatasetSchema schema,ReportTableFooter footer)
+    internal static FooterAccumulator Prepare(ReportTableLayout layout,IndependentDatasetSchema schema,ReportTableFooter footer)
     {
         var table=ReportTableLayoutContract.Compile(layout,schema).Layout;
         if(footer==null||footer.ContractVersion!=Version||footer.TableGuid!=table.TableGuid||
@@ -128,9 +128,10 @@ public static class ReportTableFooterContract
 
     // One accumulator per logical scope. Memory depends on referenced columns,
     // not row population. The future group evaluator will reuse this contract.
-    private sealed class FooterAccumulator
+    internal sealed class FooterAccumulator
     {
         private readonly int width;
+        private readonly ReportTableLayout table;
         private readonly ReportTableFooter frozen;
         private readonly Dictionary<Guid,TableLayoutColumn> columns;
         private readonly Dictionary<int,TableLayoutField> numericFields;
@@ -140,7 +141,7 @@ public static class ReportTableFooterContract
         private long rowCount;
         public FooterAccumulator(int width,ReportTableLayout table,ReportTableFooter frozen)
         {
-            this.width=width;this.frozen=frozen;
+            this.width=width;this.table=table;this.frozen=frozen;
             columns=table.Columns.ToDictionary(c=>c.ColumnGuid);
             // Scan each referenced ordinal once, independent of how often it is used in the footer.
             var aggregateCells=frozen.Rows.SelectMany(row=>row.Cells).Where(c=>c.Kind=="aggregate").ToArray();
@@ -151,6 +152,10 @@ public static class ReportTableFooterContract
             stats=numericFields.ToDictionary(pair=>pair.Key,pair=>new NumericStats(NumericScale(pair.Value)));
             counts=countOrdinals.ToDictionary(n=>n,_=>0L);
         }
+        internal FooterAccumulator Empty()=>new(width,table,frozen);
+        internal long RowCount=>rowCount;
+        internal int CellCount=>frozen.Rows.Sum(r=>r.Cells.Count);
+
         public void Add(IReadOnlyList<string?> row)
         {
             if(row==null||row.Count!=width)throw Denied();
