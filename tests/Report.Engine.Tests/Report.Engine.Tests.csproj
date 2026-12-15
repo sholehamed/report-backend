@@ -16,5 +16,6 @@
     <None Include="../../docs/sql/RPT-33B1-parameter-profile.sql" Link="RPT-33B1-parameter-profile.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-35C3-independent-report.sql" Link="RPT-35C3-independent-report.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-36D1-independent-layout.sql" Link="RPT-36D1-independent-layout.sql" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../docs/sql/RPT-36E6b-export-job.sql" Link="RPT-36E6b-export-job.sql" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
