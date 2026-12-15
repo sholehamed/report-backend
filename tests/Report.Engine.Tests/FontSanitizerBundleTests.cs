@@ -65,6 +65,14 @@ public class FontSanitizerBundleTests
                 ["ReportExport:Fonts:Sanitizer:BundleRoot"]=bundle,
                 ["ReportExport:Fonts:Sanitizer:WorkRoot"]=root
             }).Build();
+            var launcher=Environment.GetEnvironmentVariable("REPORT_FONT_OTS_LAUNCHER");
+            if(Environment.GetEnvironmentVariable("REPORT_FONT_REQUIRE_ISOLATION")=="true")
+            {
+                Assert.False(string.IsNullOrWhiteSpace(launcher));
+                config["ReportExport:Fonts:Sanitizer:RequireIsolationLauncher"]="true";
+            }
+            if(!string.IsNullOrWhiteSpace(launcher))
+                config["ReportExport:Fonts:Sanitizer:IsolationLauncherPath"]=launcher;
             var service=new OtsPrintFontSanitizer(config);
             await using var input=File.OpenRead(sample);
             var result=await service.SanitizeAsync(input);
