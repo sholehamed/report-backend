@@ -9,6 +9,7 @@ on:
       - 'scripts/package-offline-ots.ps1'
       - 'scripts/run-ots-isolated-linux.sh'
       - 'tests/Report.Engine.Tests/FontSanitizerBundleTests.cs'
+      - 'tests/Report.Engine.Tests/CustomPrintFontLifecycleTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontHttpTests.cs'
       - 'web/Endpoints/CustomPrintFont*.cs'
       - 'tests/fixtures/ots-isolation-probe.c'

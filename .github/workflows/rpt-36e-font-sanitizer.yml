@@ -27,6 +27,7 @@ on:
       - 'Application/Core/Report_core/Queries/CustomPrintFont*.cs'
       - 'tests/Report.Engine.Tests/PrintFontSanitizerTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontRenderingTests.cs'
+      - 'tests/Report.Engine.Tests/CustomPrintFontLifecycleTests.cs'
       - 'Application/Core/Report_core/Queries/IndependentPrintFont*.cs'
       - 'Application/Core/Report_core/Queries/IndependentReportPrintHtml.cs'
       - 'Application/Core/Report_core/Queries/IndependentReportFontPdfService.cs'
@@ -82,13 +83,17 @@ jobs:
       - name: Provision Linux isolation and real font sanitizer
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends bubblewrap util-linux opentype-sanitizer fonts-dejavu-core gcc libc6-dev
+          sudo apt-get install -y --no-install-recommends bubblewrap util-linux opentype-sanitizer fonts-dejavu-core gcc libc6-dev poppler-utils
           mkdir -p "$RUNNER_TEMP/ots-source"
           cp -L "$(command -v ots-sanitize)" "$RUNNER_TEMP/ots-source/ots-sanitize"
           cp /usr/share/doc/opentype-sanitizer/copyright "$RUNNER_TEMP/ots-source/LICENSE.txt"
           install -m 0755 scripts/run-ots-isolated-linux.sh "$RUNNER_TEMP/ots-launcher"
           echo "REPORT_FONT_SAMPLE=$(fc-match -f '%{file}' 'DejaVu Sans')" >> "$GITHUB_ENV"
           echo "REPORT_FONT_OTS_LAUNCHER=$RUNNER_TEMP/ots-launcher" >> "$GITHUB_ENV"
+          echo "REPORT_FONT_BOLD_SAMPLE=$(fc-match -f '%{file}' 'DejaVu Sans:style=Bold')" >> "$GITHUB_ENV"
+          chrome="$(command -v google-chrome || command -v chromium)"
+          test -x "$chrome"
+          echo "REPORT_FONT_CHROME=$chrome" >> "$GITHUB_ENV"
       - name: Verify namespace support and isolation policy without privileged fallback
         run: |
           mkdir -p "$RUNNER_TEMP/probe-bundle" "$RUNNER_TEMP/probe-work"
@@ -109,4 +114,5 @@ jobs:
           export REPORT_FONT_OTS_BUNDLE="$RUNNER_TEMP/ots-bundle"
           export REPORT_FONT_REQUIRE_BUNDLE=true
           export REPORT_FONT_REQUIRE_ISOLATION=true
-          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter FullyQualifiedName~FontSanitizerBundleTests
+          export REPORT_FONT_REQUIRE_LIFECYCLE=true
+          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~FontSanitizerBundleTests|FullyQualifiedName~CustomPrintFontLifecycleTests'
