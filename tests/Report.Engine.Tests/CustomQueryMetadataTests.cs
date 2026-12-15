@@ -574,6 +574,75 @@ public class CustomQueryMetadataTests
                         FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d;
                         """,new{org});
                     await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.ReadComplete(savedTwo.Guid,twoRuntime));
+                    // RPT-36E.7b: stream both independently parameterized query
+                    // instances without retaining the joined result population.
+                    long streamed=0;
+                    decimal sum=0;
+                    ValueTask Collect(IReadOnlyList<string?> row,CancellationToken token)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Assert.Equal(2,row.Count);
+                        Assert.Null(row[1]);
+                        sum+=decimal.Parse(row[0]!,System.Globalization.CultureInfo.InvariantCulture);
+                        streamed++;
+                        return ValueTask.CompletedTask;
+                    }
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.StreamRows(savedTwo.Guid,twoRuntime,Collect));
+                    Assert.Equal(0L,streamed);
+                    config["Report:EnableIndependentStreaming"]="true";
+                    try
+                    {
+                        Assert.Equal(10104L,await composedDesigns.StreamRows(savedTwo.Guid,twoRuntime,Collect));
+                        Assert.Equal(10104L,streamed);
+                        Assert.Equal(124683.36m,sum);
+                        long matched=0;
+                        Assert.Equal(10104L,await composedDesigns.StreamRows(savedTwo.Guid,
+                            twoRuntime with{Right=new Dictionary<string,string?>{{"@min","0.1"}}},(row,token)=>{
+                                Assert.Equal(new string?[]{"12.34","12.34"},row.ToArray());
+                                matched++;
+                                return ValueTask.CompletedTask;
+                            }));
+                        Assert.Equal(10104L,matched);
+                        var joined=new List<IReadOnlyList<string?>>();
+                        Assert.Equal(2L,await composedDesigns.StreamRows(savedComposition.Guid,runtime,
+                            (row,token)=>{joined.Add(row);return ValueTask.CompletedTask;}));
+                        Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(joined.Where(row=>row[0]=="One")).ToArray());
+                        Assert.Equal(new string?[]{"Two",null,null},Assert.Single(joined.Where(row=>row[0]=="Two")).ToArray());
+                        var innerDesign=await composedDesigns.Create("طرح جریان داخلی",definition with{JoinKind="inner"},runtime);
+                        var innerRows=new List<IReadOnlyList<string?>>();
+                        Assert.Equal(1L,await composedDesigns.StreamRows(innerDesign.Guid,runtime,
+                            (row,token)=>{innerRows.Add(row);return ValueTask.CompletedTask;}));
+                        Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(innerRows).ToArray());
+                        using(var cancelStream=new CancellationTokenSource())
+                        {
+                            int delivered=0;
+                            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>composedDesigns.StreamRows(savedTwo.Guid,twoRuntime,
+                                (row,token)=>{
+                                    if(++delivered==3)cancelStream.Cancel();
+                                    return ValueTask.CompletedTask;
+                                },cancelStream.Token));
+                            Assert.Equal(3,delivered);
+                        }
+                        int denied=0;
+                        projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                        try
+                        {
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.StreamRows(savedComposition.Guid,runtime,
+                                (row,token)=>{denied++;return ValueTask.CompletedTask;}));
+                            Assert.Equal(0,denied);
+                        }
+                        finally{projectGrants[1].IsDelete=false;await db.SaveChangesAsync();}
+                        // Revoke the streaming capability during consumption:
+                        // no successful completion count may leave this path.
+                        int partial=0;
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.StreamRows(savedTwo.Guid,twoRuntime,
+                            (row,token)=>{
+                                if(++partial==2)config["Report:EnableIndependentStreaming"]="false";
+                                return ValueTask.CompletedTask;
+                            }));
+                        Assert.Equal(2,partial);
+                    }
+                    finally{config["Report:EnableIndependentStreaming"]="false";}
                     var unchangedPreview=await composedDesigns.Preview(savedTwo.Guid,twoRuntime);
                     Assert.Equal(100,unchangedPreview.Rows.Count);Assert.True(unchangedPreview.HasMore);
                 }
