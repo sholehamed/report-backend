@@ -17,6 +17,8 @@ on:
       - 'tests/Report.Engine.Tests/IndependentExportJobRepositoryTests.cs'
       - 'Infrastructure/Services/IndependentExportJob*.cs'
       - 'Infrastructure/Services/IndependentExportArtifactStorage.cs'
+      - 'Infrastructure/Services/IndependentExportRowSpool.cs'
+      - 'tests/Report.Engine.Tests/IndependentExportRowSpoolTests.cs'
       - 'Infrastructure/Services/IndependentExportArtifactCoordinator.cs'
       - 'Application/Core/Report_core/Queries/IIndependentExportAccess.cs'
       - 'tests/Report.Engine.Tests/IndependentExportArtifactCoordinatorTests.cs'
