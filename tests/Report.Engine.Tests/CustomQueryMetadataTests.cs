@@ -340,6 +340,60 @@ public class CustomQueryMetadataTests
                         FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d;
                         """,new{org});
                     await Assert.ThrowsAsync<ServiceExeption>(()=>designs.ReadComplete(totalsDesign.Guid,totalsValues));
+                    // RPT-36E.7a: only a private streaming consumer may read beyond
+                    // the buffered complete-read guard; the legacy paths stay unchanged.
+                    long streamed=0,nulls=0;
+                    decimal sum=0;
+                    ValueTask Collect(IReadOnlyList<string?> row,CancellationToken token)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Assert.Equal(2,row.Count);
+                        var id=int.Parse(row[1]!,System.Globalization.CultureInfo.InvariantCulture);
+                        Assert.True(id is >=1 and <=105 or >=20000 and <30000);
+                        if(row[0]==null)nulls++;
+                        else sum+=decimal.Parse(row[0]!,System.Globalization.CultureInfo.InvariantCulture);
+                        streamed++;
+                        return ValueTask.CompletedTask;
+                    }
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>designs.StreamRows(totalsDesign.Guid,totalsValues,Collect));
+                    Assert.Equal(0,streamed);
+                    config["Report:EnableIndependentStreaming"]="true";
+                    try
+                    {
+                        Assert.Equal(10105L,await designs.StreamRows(totalsDesign.Guid,totalsValues,Collect));
+                        Assert.Equal(10105L,streamed);
+                        Assert.Equal(1L,nulls);
+                        Assert.Equal(124683.36m,sum);
+                        using(var cancelStream=new CancellationTokenSource())
+                        {
+                            int delivered=0;
+                            await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>designs.StreamRows(totalsDesign.Guid,totalsValues,
+                                (row,token)=>{
+                                    if(++delivered==3)cancelStream.Cancel();
+                                    return ValueTask.CompletedTask;
+                                },cancelStream.Token));
+                            Assert.Equal(3,delivered);
+                        }
+                        int deniedRows=0;
+                        grants[1].IsDelete=true;await db.SaveChangesAsync();
+                        try
+                        {
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>designs.StreamRows(totalsDesign.Guid,totalsValues,
+                                (row,token)=>{deniedRows++;return ValueTask.CompletedTask;}));
+                            Assert.Equal(0,deniedRows);
+                        }
+                        finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                        // Disable during the sink callback; no successful count
+                        // may escape even though provisional rows were consumed.
+                        int partial=0;
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>designs.StreamRows(totalsDesign.Guid,totalsValues,
+                            (row,token)=>{
+                                if(++partial==2)config["Report:EnableIndependentStreaming"]="false";
+                                return ValueTask.CompletedTask;
+                            }));
+                        Assert.Equal(2,partial);
+                    }
+                    finally{config["Report:EnableIndependentStreaming"]="false";}
                     var stillCapped=await designs.Preview(totalsDesign.Guid,totalsValues);
                     Assert.Equal(100,stillCapped.Rows.Count);Assert.True(stillCapped.HasMore);
                 }
