@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
+      - 'Application/Core/Report_core/Queries/PersianPrintFontCoverage.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
       - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
       - 'tests/Report.Engine.Tests/PrivateCustomPrintFontStorageTests.cs'

@@ -51,7 +51,9 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
             family=CustomPrintFontContract.ParseFamily(previous);
         }
         var r=await sanitizer.SanitizeAsync(regular,ct);
+        PersianPrintFontCoverage.Require(r);
         var b=bold==null?null:await sanitizer.SanitizeAsync(bold,ct);
+        if(b!=null)PersianPrintFontCoverage.Require(b);
         ct.ThrowIfCancellationRequested();
         if(await CurrentScope()!=scope)throw CustomPrintFontContract.Denied();
         ct.ThrowIfCancellationRequested();

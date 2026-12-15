@@ -70,6 +70,57 @@ public class PrintFontSanitizerTests
         Assert.Equal(0,accepted.Bytes[0]);
     }
 
+
+    // Synthetic Unicode mapping fixtures test coverage only, not rendering or OTS.
+    private static SanitizedPrintFont CoverageFace(bool format12,bool missing=false,bool malformed=false)
+    {
+        const int start=60;
+        var length=format12?28:32;
+        var bytes=new byte[start+16+12+length];
+        bytes[1]=1;
+        void W16(int offset,ushort value)=>BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(offset),value);
+        void W32(int offset,uint value)=>BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(offset),value);
+        W16(4,3);
+        void Table(int index,string tag,int offset,int size)
+        {
+            Encoding.ASCII.GetBytes(tag).CopyTo(bytes,12+16*index);
+            W32(20+16*index,(uint)offset);W32(24+16*index,(uint)size);
+        }
+        Table(0,"OS/2",start,10);
+        Table(1,"maxp",start+10,6);
+        Table(2,"cmap",start+16,12+length);
+        W32(start+10,0x00005000);W16(start+14,4096);
+        var cmap=start+16;W16(cmap+2,1);W16(cmap+4,3);
+        W16(cmap+6,(ushort)(format12?10:1));W32(cmap+8,12);
+        var p=cmap+12;
+        if(format12)
+        {
+            W16(p,12);W32(p+4,(uint)length);W32(p+12,1);
+            W32(p+16,32);W32(p+20,missing?127u:0x6ffu);
+            W32(p+24,malformed?4096u:32u);
+        }
+        else
+        {
+            W16(p,4);W16(p+2,(ushort)length);W16(p+6,4);
+            W16(p+14,(ushort)(missing?127:0x6ff));W16(p+16,0xffff);
+            W16(p+20,32);W16(p+22,0xffff);W16(p+26,1);
+            W16(p+28,(ushort)(malformed?2:0));
+        }
+        return PrintFontBinaryContract.ValidateSanitized(bytes,1024);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PersianCoverageRequiresCompleteUnicodeMapAndValidGlyphIndices(bool format12)
+    {
+        PersianPrintFontCoverage.Require(CoverageFace(format12));
+        Assert.Throws<ServiceExeption>(()=>PersianPrintFontCoverage.Require(CoverageFace(format12,missing:true)));
+        Assert.Throws<ServiceExeption>(()=>PersianPrintFontCoverage.Require(CoverageFace(format12,malformed:true)));
+        var changed=CoverageFace(format12);changed.Bytes[^1]^=1;
+        Assert.Throws<ServiceExeption>(()=>PersianPrintFontCoverage.Require(changed));
+    }
+
     private static IConfiguration Config(Dictionary<string,string?> values)
         =>new ConfigurationBuilder().AddInMemoryCollection(values).Build();
 
@@ -106,6 +157,7 @@ public class PrintFontSanitizerTests
             var result=await service.SanitizeAsync(input);
             Assert.True(result.Bytes.Length>1000);
             Assert.Equal(64,result.Sha256.Length);
+            PersianPrintFontCoverage.Require(result);
             using var invalid=new MemoryStream(Sfnt());
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.SanitizeAsync(invalid));
             Assert.Empty(Directory.GetFileSystemEntries(root));
