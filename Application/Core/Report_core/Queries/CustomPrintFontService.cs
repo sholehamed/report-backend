@@ -8,20 +8,12 @@ namespace Application.Core.Report_core.Queries;
 public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalService external,
     IConfiguration configuration,IPrintFontSanitizer sanitizer,ICustomPrintFontStorage storage)
 {
-    private sealed record Scope(Guid Organization,Guid Role);
-
-    private async Task<Scope> CurrentScope()
+    private async Task<CustomPrintFontScope> CurrentScope()
     {
-        if(!configuration.GetValue<bool>("ReportExport:Fonts:EnableCustomAuthoring"))
-            throw CustomPrintFontContract.Denied();
-        var role=policy.Role;
-        if(!role.HasValue||role.Value==Guid.Empty||
-            !configuration.GetSection("ReportExport:Fonts:AuthorRoles").GetChildren()
-                .Any(c=>Guid.TryParse(c.Value,out var id)&&id==role.Value))
-            throw CustomPrintFontContract.Denied();
+        CustomPrintFontAuthorization.RequireAuthoringEnabled(configuration);
+        var role=CustomPrintFontAuthorization.RequireAuthorRole(configuration,policy.Role);
         var organization=await external.GetCurrentOrgLocation();
-        if(organization==Guid.Empty)throw CustomPrintFontContract.Denied();
-        return new(organization,role.Value);
+        return CustomPrintFontAuthorization.RequireScope(configuration,role,organization);
     }
 
     public async Task<CustomPrintFontDescriptor> Create(string displayName,string licenseDeclaration,
@@ -55,7 +47,7 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         var b=bold==null?null:await sanitizer.SanitizeAsync(bold,ct);
         if(b!=null)PersianPrintFontCoverage.Require(b);
         ct.ThrowIfCancellationRequested();
-        if(await CurrentScope()!=scope)throw CustomPrintFontContract.Denied();
+        CustomPrintFontAuthorization.RequireUnchanged(scope,await CurrentScope());
         ct.ThrowIfCancellationRequested();
         return storage.Retain(scope.Organization,scope.Role,family,displayName,licenseDeclaration,r,b);
     }
@@ -65,7 +57,7 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         ct.ThrowIfCancellationRequested();
         var scope=await CurrentScope();
         var result=storage.List(scope.Organization,ct);
-        if(await CurrentScope()!=scope)throw CustomPrintFontContract.Denied();
+        CustomPrintFontAuthorization.RequireUnchanged(scope,await CurrentScope());
         ct.ThrowIfCancellationRequested();
         return result;
     }
@@ -75,7 +67,7 @@ public sealed class CustomPrintFontService(ReportFieldPolicy policy,ExternalServ
         ct.ThrowIfCancellationRequested();
         var scope=await CurrentScope();
         var result=storage.Resolve(scope.Organization,reference);
-        if(await CurrentScope()!=scope)throw CustomPrintFontContract.Denied();
+        CustomPrintFontAuthorization.RequireUnchanged(scope,await CurrentScope());
         ct.ThrowIfCancellationRequested();
         return result;
     }
