@@ -2813,6 +2813,65 @@ public class CustomQueryMetadataTests
                                 new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
                             Assert.All(emptyExport.Datasets,d=>Assert.Empty(d.Rows));
                             Assert.All(emptyExport.Datasets,d=>Assert.Equal(0,d.PreviewSampleRowCount));
+                            // RPT-36E.7d: capture the real saved query and composed
+                            // datasets as one private, revision-pinned spool set.
+                            var multiSpoolRoot=Directory.CreateTempSubdirectory("report-multi-spool-").FullName;
+                            config["ReportExport:Jobs:Spool:Root"]=multiSpoolRoot;
+                            config["ReportExport:Jobs:Spool:Enabled"]="true";
+                            try
+                            {
+                                var streamingSource=new IndependentReportStreamingSource(independentStore,layoutStore,
+                                    independentResolver,designs,composedDesigns,policy,external,config,lookup,queryLookup);
+                                var capture=new IndependentReportSpoolCapture(streamingSource,new IndependentExportRowSpoolStorage(config),config);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>capture.Capture(wideSaved.Guid,savedLayout.RevisionGuid,null));
+                                config["Report:EnableIndependentStreaming"]="true";
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>capture.Capture(wideSaved.Guid,Guid.NewGuid(),null));
+                                long firstBytes;
+                                await using(var spooled=await capture.Capture(wideSaved.Guid,savedLayout.RevisionGuid,null))
+                                {
+                                    Assert.Equal(wideSaved.Guid,spooled.Report.ReportGuid);
+                                    Assert.Equal(savedLayout.RevisionGuid,spooled.Report.RevisionGuid);
+                                    Assert.Equal(JsonSerializer.Serialize(savedLayout.Document),JsonSerializer.Serialize(spooled.Report.Layout));
+                                    Assert.Equal(wideSaved.Schemas.Select(s=>s.DatasetGuid),spooled.Datasets.Select(d=>d.Dataset.DatasetGuid));
+                                    Assert.Equal(2,spooled.Datasets.Count);
+                                    firstBytes=spooled.Datasets[0].Rows.Bytes;
+                                    Assert.True(firstBytes>0&&spooled.Bytes>firstBytes);
+                                    foreach(var dataset in spooled.Datasets)
+                                    {
+                                        var expected=Assert.Single(wideSaved.Schemas.Where(s=>s.DatasetGuid==dataset.Dataset.DatasetGuid));
+                                        Assert.Equal(expected.Columns.ToArray(),dataset.Dataset.Columns.ToArray());
+                                        Assert.Equal(104L,dataset.Rows.Rows);
+                                        var isQuery=dataset.Dataset.DatasetGuid==wideQuery.DatasetGuid;
+                                        Assert.Equal(104L,await dataset.Rows.Replay((row,token)=>{
+                                            Assert.Equal(isQuery?new string?[]{"1","12.34"}:new string?[]{"12.34",null},row.ToArray());
+                                            return ValueTask.CompletedTask;
+                                        }));
+                                    }
+                                }
+                                Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                // The cumulative budget must fail on the second
+                                // dataset, releasing both private handles.
+                                config["ReportExport:Jobs:Spool:MaxReportBytes"]=firstBytes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>capture.Capture(wideSaved.Guid,savedLayout.RevisionGuid,null));
+                                Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                // Empty datasets remain valid, with zero disk payload.
+                                await using(var noRows=await capture.Capture(wideSaved.Guid,savedLayout.RevisionGuid,
+                                    new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}))
+                                {
+                                    Assert.Equal(2,noRows.Datasets.Count);
+                                    Assert.All(noRows.Datasets,d=>Assert.Equal(0L,d.Rows.Rows));
+                                    Assert.Equal(0L,noRows.Bytes);
+                                }
+                                Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                            }
+                            finally
+                            {
+                                config["Report:EnableIndependentStreaming"]="false";
+                                config["ReportExport:Jobs:Spool:Enabled"]="false";
+                                config["ReportExport:Jobs:Spool:Root"]=null;
+                                config["ReportExport:Jobs:Spool:MaxReportBytes"]=null;
+                                Directory.Delete(multiSpoolRoot,true);
+                            }
                         }
                         finally{config["Report:EnableIndependentLayoutExport"]="false";}
                         var changed=await layoutRuntime.Preview(wideSaved.Guid,
