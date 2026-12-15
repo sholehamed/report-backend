@@ -234,4 +234,57 @@ public class IndependentReportPdfDocumentTests
         finally{Directory.Delete(root,true);}
     }
 
+    [Fact]
+    public async Task StreamingChunksBoundSerializedPayloadAndSplitGroupSummaries()
+    {
+        var root=Directory.CreateTempSubdirectory("report-pdf-chunk-budget-").FullName;
+        try
+        {
+            var config=ChunkConfig(root);
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var producer=ChunkProducer(storage,config);
+            var designed=Designed("group");var t=designed.Table!;
+            var text=new string('آ',500);
+            await using var spool=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=0;i<5;i++)await sink(new[]{i.ToString(),"12.34"},ct);
+                return 5;
+            });
+            await using var snapshot=new Infrastructure.Services.IndependentSpooledReport(
+                new IndependentStreamingReport(Guid.NewGuid(),"گزارش",Guid.NewGuid(),
+                    new IndependentLayoutDocument(1,new[]{new IndependentTableDesign(t.Header.Layout,t.Footer,t.Grouping)})),
+                new[]{new Infrastructure.Services.IndependentSpooledDataset(
+                    new(designed.DatasetGuid,designed.Label,designed.Columns.OrderBy(c=>c.Ordinal).ToArray()),spool)});
+            config["ReportExport:Jobs:StreamingPdf:MaxSummariesPerChunk"]="2";
+            var groupCounts=new List<int>();
+            long covered=0;
+            Assert.Equal(4L,await producer.Produce(snapshot,(doc,ct)=>{
+                var d=Assert.Single(doc.Datasets);
+                if(d.Chunk!.SummaryOnly)
+                {
+                    groupCounts.Add(d.Footer!.Summaries.Count);
+                    covered+=d.Footer.Summaries.Sum(s=>s.RowCount);
+                }
+                return ValueTask.CompletedTask;
+            }));
+            Assert.Equal(new[]{2,2,1},groupCounts);Assert.Equal(5L,covered);
+            await using var large=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=0;i<4;i++)await sink(new[]{text,"12.34"},ct);
+                return 4;
+            });
+            await using var plain=new Infrastructure.Services.IndependentSpooledReport(
+                new IndependentStreamingReport(Guid.NewGuid(),"گزارش",null,null),
+                new[]{new Infrastructure.Services.IndependentSpooledDataset(
+                    new(Guid.NewGuid(),"مجموعه",new[]{Field(1,"عنوان"),Field(2,"مقدار")}),large)});
+            config["ReportExport:Jobs:StreamingPdf:MaxDocumentBytes"]="5000";
+            Assert.Equal(4L,await producer.Produce(plain,(doc,ct)=>{
+                Assert.Single(Assert.Single(doc.Datasets).Rows);
+                Assert.True(JsonSerializer.SerializeToUtf8Bytes(doc,new JsonSerializerOptions(JsonSerializerDefaults.Web)).Length<=5000);
+                return ValueTask.CompletedTask;
+            }));
+            config["ReportExport:Jobs:StreamingPdf:MaxDocumentBytes"]="1024";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(plain,(doc,ct)=>ValueTask.CompletedTask));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
 }
