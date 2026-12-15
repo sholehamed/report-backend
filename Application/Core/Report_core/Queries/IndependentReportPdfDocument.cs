@@ -10,12 +10,18 @@ namespace Application.Core.Report_core.Queries;
 public sealed record IndependentPdfColumn(int Width,string Alignment);
 public sealed record IndependentPdfCell(int Row,int Column,int RowSpan,int ColSpan,string? Text);
 public sealed record IndependentPdfKey(string Label,string? Value);
-public sealed record IndependentPdfSummary(int RowCount,IReadOnlyList<IndependentPdfKey> Keys,
+public sealed record IndependentPdfSummary(long RowCount,IReadOnlyList<IndependentPdfKey> Keys,
     IReadOnlyList<IndependentPdfCell> Cells);
 public sealed record IndependentPdfFooter(string Scope,int Rows,IReadOnlyList<IndependentPdfSummary> Summaries);
 public sealed record IndependentPdfDataset(string Label,IReadOnlyList<IndependentPdfColumn> Columns,
     int HeaderRows,IReadOnlyList<IndependentPdfCell> Headers,bool RepeatHeader,
-    IReadOnlyList<IReadOnlyList<string?>> Rows,IndependentPdfFooter? Footer,int PreviewSampleRowCount);
+    IReadOnlyList<IReadOnlyList<string?>> Rows,IndependentPdfFooter? Footer,int PreviewSampleRowCount)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndependentPdfChunkInfo? Chunk {get;init;}
+}
+// Streaming-only metadata; row ranges are one-based, or zero for empty/summary chunks.
+public sealed record IndependentPdfChunkInfo(long DatasetRows,long FirstRow,long LastRow,bool SummaryOnly);
 public sealed record IndependentPdfDocument(string Title,IReadOnlyList<IndependentPdfDataset> Datasets)
 {
     public IndependentPrintSettings? PrintSettings {get;init;}
