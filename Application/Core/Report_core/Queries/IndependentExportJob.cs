@@ -98,6 +98,29 @@ public sealed record IndependentExportJob
             Revision=1,Created=now,Updated=now};
     }
 
+    // Rehydrate only a trusted persistence record after verifying its request fingerprint.
+    public static IndependentExportJob Restore(Guid id,IndependentExportJobRequest request,IndependentExportJobStatus status,
+        long revision,int attempts,Guid? lease,DateTimeOffset? leaseUntil,DateTimeOffset created,DateTimeOffset updated,
+        IndependentExportArtifact? artifact)
+    {
+        if(id==Guid.Empty||request==null||!Enum.IsDefined(status)||revision<1||attempts is <0 or >10||
+            updated<created||revision<=attempts)throw Denied();
+        if(status==IndependentExportJobStatus.Running)
+        {
+            if(lease==null||lease==Guid.Empty||leaseUntil==null||leaseUntil<=updated||attempts<1)throw Denied();
+        }
+        else if(lease!=null||leaseUntil!=null)throw Denied();
+        if(status==IndependentExportJobStatus.Succeeded)
+        {
+            if(attempts<1||artifact==null||artifact.Length<=0||!IndependentExportJobRequest.IsHash(artifact.Sha256))throw Denied();
+        }
+        else if(artifact!=null)throw Denied();
+        if(revision==1&&(status!=IndependentExportJobStatus.Queued||attempts!=0||updated!=created))throw Denied();
+        if(status==IndependentExportJobStatus.Failed&&attempts<1)throw Denied();
+        return new(){Id=id,Request=request,Status=status,Revision=revision,Attempts=attempts,Lease=lease,
+            LeaseUntil=leaseUntil,Created=created,Updated=updated,Artifact=artifact};
+    }
+
     private void CheckTime(DateTimeOffset now)
     {
         if(now<Updated||Revision==long.MaxValue)throw Denied();
