@@ -140,7 +140,7 @@ public static class IndependentReportCsvArchive
     }
 
     private static string Number(int n)=>n.ToString(CultureInfo.InvariantCulture);
-    private static string ScopeLabel(string? scope)=>scope switch
+    public static string ScopeLabel(string? scope)=>scope switch
     {
         "dataset"=>"کل داده مجاز",
         "visibleRows"=>"فقط نمونه پیش‌نمایش (نه کل خروجی)",
@@ -148,7 +148,7 @@ public static class IndependentReportCsvArchive
         null=>"",
         _=>throw Denied()
     };
-    private static string Quote(string? input)
+    public static string Quote(string? input)
     {
         var value=input??"";
         var first=0;
