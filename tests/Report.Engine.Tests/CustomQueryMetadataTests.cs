@@ -3000,6 +3000,52 @@ public class CustomQueryMetadataTests
                                     workerAccess.DenyAt=workerAccess.Calls+2;
                                     await Assert.ThrowsAsync<ServiceExeption>(()=>workerRenderer.Render(Request("csv")));
                                     Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                    // Construct independent report dependencies with an explicit
+                                    // background identity scope and no HTTP principal or demo role.
+                                    var identityAuthority=new ExportIdentityFixture(workerOwner);
+                                    using var identityScope=await IndependentExportExecutionScope.Open(workerOwner,identityAuthority,
+                                        IndependentExportAccessOperation.Execute);
+                                    var jobExternal=new ExternalService(new EmptyExportAccessor(),builder.Environment,config,identityScope);
+                                    var jobPolicy=new ReportFieldPolicy(db,jobExternal);
+                                    var jobDrafts=new CustomQueryDraftStore(db,jobPolicy,jobExternal,config);
+                                    var jobMetadata=new CustomQueryMetadataService(db,jobDrafts,jobPolicy,jobExternal,config,new CustomQueryMetadataVerifier(config));
+                                    var jobDesigns=new QueryReportDesignService(db,jobMetadata,config);
+                                    var jobComposition=new CustomQueryCompositionService(db,jobDrafts,jobPolicy,jobExternal,config,new CustomQueryMetadataVerifier(config));
+                                    var jobComposed=new ComposedReportDesignService(db,jobComposition,jobDrafts,jobPolicy,jobExternal,config);
+                                    var jobLookup=new ReportParameterTableLookup(db,jobPolicy,jobExternal,jobDrafts,config,new CustomQueryMetadataVerifier(config));
+                                    var jobQueryLookup=new ReportParameterQueryLookup(jobMetadata,config,new CustomQueryMetadataVerifier(config));
+                                    var jobResolver=new IndependentDatasetSourceResolver(db,jobDrafts,jobMetadata,jobComposed,jobPolicy,jobExternal,config);
+                                    var jobPreflight=new IndependentDatasetPreflight(jobResolver,jobDesigns,jobComposed,jobPolicy,jobExternal,config,jobLookup,jobQueryLookup);
+                                    var jobReports=new IndependentReportDesignStore(db,jobPreflight,jobDrafts,jobPolicy,jobExternal,config);
+                                    var jobLayouts=new IndependentReportLayoutStore(db,jobReports,jobPolicy,jobExternal,config);
+                                    var currentAccess=new IndependentExportCurrentAccess(identityScope,jobExternal,jobReports,jobLayouts,null!,config);
+                                    config["ReportExport:Jobs:Enabled"]="true";
+                                    config["ReportExport:Jobs:Storage:Enabled"]="true";
+                                    try
+                                    {
+                                        var pinnedRequest=Request("csv");
+                                        await currentAccess.RequireCurrent(pinnedRequest,IndependentExportAccessOperation.Publish);
+                                        Assert.Equal(3,identityAuthority.Calls);
+                                        await Assert.ThrowsAsync<ServiceExeption>(()=>currentAccess.RequireCurrent(
+                                            Request("csv",new string('0',64)),IndependentExportAccessOperation.Download));
+                                        identityAuthority.DenyAt=identityAuthority.Calls+2;
+                                        await Assert.ThrowsAsync<ServiceExeption>(()=>currentAccess.RequireCurrent(
+                                            pinnedRequest,IndependentExportAccessOperation.Download));
+                                        identityAuthority.DenyAt=int.MaxValue;
+                                        // Revoke one source field after the job was pinned.
+                                        grants[1].IsDelete=true;await db.SaveChangesAsync();
+                                        try
+                                        {
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>currentAccess.RequireCurrent(
+                                                pinnedRequest,IndependentExportAccessOperation.Download));
+                                        }
+                                        finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+                                    }
+                                    finally
+                                    {
+                                        config["ReportExport:Jobs:Enabled"]="false";
+                                        config["ReportExport:Jobs:Storage:Enabled"]="false";
+                                    }
                                 }
                                 finally
                                 {
@@ -4044,6 +4090,22 @@ public class CustomQueryMetadataTests
             request.RequireOwner(owner);
             if(++Calls>=DenyAt)throw new ServiceExeption("fixture access revoked");
             return Task.CompletedTask;
+        }
+    }
+
+    private sealed class EmptyExportAccessor:IHttpContextAccessor
+    {
+        public HttpContext? HttpContext{get;set;}
+    }
+    private sealed class ExportIdentityFixture(IndependentExportOwner current):IIndependentExportIdentityAuthority
+    {
+        public int Calls{get;private set;}
+        public int DenyAt{get;set;}=int.MaxValue;
+        public Task<IndependentExportOwner?> ResolveCurrent(IndependentExportOwner requested,
+            IndependentExportAccessOperation operation,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult<IndependentExportOwner?>(++Calls<DenyAt&&requested==current?current:null);
         }
     }
 
