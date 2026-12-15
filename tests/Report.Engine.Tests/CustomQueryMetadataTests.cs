@@ -3032,6 +3032,32 @@ public class CustomQueryMetadataTests
                                         await Assert.ThrowsAsync<ServiceExeption>(()=>currentAccess.RequireCurrent(
                                             pinnedRequest,IndependentExportAccessOperation.Download));
                                         identityAuthority.DenyAt=int.MaxValue;
+                                        // Exercise the real factory with the SQL fixture: fresh
+                                        // data contexts, no request identity, private CSV/XLSX.
+                                        var factory=new IndependentExportJobScopeFactory(options,identityAuthority,builder.Environment,config,
+                                            new PrintFontFixtureRegistry(),new OtsPrintFontSanitizer(config),
+                                            new PrivateCustomPrintFontStorage(config),new PrintPreviewFixtureRenderer());
+                                        await Assert.ThrowsAsync<ServiceExeption>(()=>factory.Open(
+                                            Request("csv",owner:workerOwner with{User=Guid.NewGuid()})));
+                                        var firstScope=await factory.Open(pinnedRequest);
+                                        await using(firstScope)
+                                        {
+                                            await firstScope.Access.RequireCurrent(pinnedRequest,IndependentExportAccessOperation.Execute);
+                                            await using var jobOutput=await firstScope.Renderer.Render(pinnedRequest);
+                                            using var archive=new System.IO.Compression.ZipArchive(jobOutput,System.IO.Compression.ZipArchiveMode.Read,true);
+                                            Assert.NotNull(archive.GetEntry("report-index.csv"));
+                                        }
+                                        Assert.Throws<ObjectDisposedException>(()=>{_=firstScope.Access;});
+                                        Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                        var xlsxRequest=Request("xlsx");
+                                        await using(var secondScope=await factory.Open(xlsxRequest))
+                                        {
+                                            Assert.NotSame(firstScope,secondScope);
+                                            await using var jobOutput=await secondScope.Renderer.Render(xlsxRequest);
+                                            using var archive=new System.IO.Compression.ZipArchive(jobOutput,System.IO.Compression.ZipArchiveMode.Read,true);
+                                            Assert.NotNull(archive.GetEntry("xl/workbook.xml"));
+                                        }
+                                        Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
                                         // Revoke one source field after the job was pinned.
                                         grants[1].IsDelete=true;await db.SaveChangesAsync();
                                         try
