@@ -1,6 +1,6 @@
 namespace Application.Core.Report_core.Queries;
 
-public enum IndependentExportAccessOperation { Publish, Download }
+public enum IndependentExportAccessOperation { Publish, Download, Execute }
 
 // Required current authorization boundary, not a stored authorization decision.
 // The implementation must re-establish the authenticated user, role, organization,
