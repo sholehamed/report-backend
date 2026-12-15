@@ -26,7 +26,11 @@ public class IndependentExportJobTests
         Assert.True(request.MatchesRetry(Freeze(owner,"xlsx",new[]{second,first})));
         Assert.False(request.MatchesRetry(Freeze(owner,"csv",new[]{first,second})));
         Assert.False(request.MatchesRetry(Freeze(owner with{User=Guid.NewGuid()},"xlsx",new[]{first,second})));
+        var snapshot=IndependentExportJobRequest.SnapshotInputs(new[]{first,second});
+        Assert.Throws<ServiceExeption>(()=>IndependentExportJobRequest.SnapshotInputs(new[]{first,first}));
         values[0]="changed";
+        Assert.Equal(new[]{"1","2"},snapshot.Single(i=>i.ParameterId==first.ParameterId).Value.Values);
+        Assert.True(request.MatchesRetry(Freeze(owner,"xlsx",snapshot)));
         Assert.Equal(new[]{"1","2"},request.ReadInputs().Single(i=>i.ParameterId==first.ParameterId).Value.Values);
         Assert.False(request.MatchesRetry(Freeze(owner,"xlsx",new[]{first,second})));
         Assert.Throws<ServiceExeption>(()=>Freeze(owner,"xlsx",new[]{first,first}));

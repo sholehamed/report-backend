@@ -38,7 +38,17 @@ public sealed class IndependentExportJobRequest
     {
         if(owner==null||owner.User==Guid.Empty||owner.Role==Guid.Empty||owner.Organization==Guid.Empty||
             report==Guid.Empty||revision==Guid.Empty||idempotencyKey==Guid.Empty||
-            !IsHash(definitionStamp)||format is not ("csv" or "xlsx" or "pdf")||supplied?.Count>100)throw Denied();
+            !IsHash(definitionStamp)||format is not ("csv" or "xlsx" or "pdf"))throw Denied();
+        return new(owner,report,revision,definitionStamp,format,idempotencyKey,EncodeInputs(supplied));
+    }
+
+    // Snapshot untrusted inputs before any asynchronous metadata reads.
+    public static IReadOnlyList<ReportParameterInput> SnapshotInputs(IReadOnlyList<ReportParameterInput>? supplied)
+        =>JsonSerializer.Deserialize<ReportParameterInput[]>(EncodeInputs(supplied),Json)??throw Denied();
+
+    private static string EncodeInputs(IReadOnlyList<ReportParameterInput>? supplied)
+    {
+        if(supplied?.Count>100)throw Denied();
         var ids=new HashSet<Guid>();
         var inputs=new List<ReportParameterInput>();
         foreach(var input in supplied??Array.Empty<ReportParameterInput>())
@@ -53,7 +63,7 @@ public sealed class IndependentExportJobRequest
         // Canonicalize only parameter IDs; never reorder a range or multi-value payload.
         var json=JsonSerializer.Serialize(inputs.OrderBy(i=>i.ParameterId).ToArray(),Json);
         if(Encoding.UTF8.GetByteCount(json)>1_000_000)throw Denied();
-        return new(owner,report,revision,definitionStamp,format,idempotencyKey,json);
+        return json;
     }
 
     // Structural capture is not typed binding or permission validation.
