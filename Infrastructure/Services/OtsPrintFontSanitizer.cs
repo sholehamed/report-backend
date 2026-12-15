@@ -11,13 +11,14 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
     private readonly IConfiguration configuration;
     private readonly SemaphoreSlim slots;
     private readonly int maxInput,maxExpanded,timeoutSeconds;
-    private readonly string? executable,workRoot;
+    private readonly string? executable,workRoot,bundleRoot;
 
     public OtsPrintFontSanitizer(IConfiguration configuration)
     {
         this.configuration=configuration;
         var section=configuration.GetSection("ReportExport:Fonts:Sanitizer");
         executable=section["ExecutablePath"];
+        bundleRoot=section["BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources","FontSanitizer");
         workRoot=section["WorkRoot"];
         maxInput=section.GetValue("MaxInputBytes",8_000_000);
         maxExpanded=section.GetValue("MaxExpandedBytes",32_000_000);
@@ -33,7 +34,6 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
     {
         ct.ThrowIfCancellationRequested();
         if(!configuration.GetValue<bool>("ReportExport:Fonts:Sanitizer:Enabled")||
-            string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable)||
             string.IsNullOrWhiteSpace(workRoot)||!Path.IsPathFullyQualified(workRoot)||!Directory.Exists(workRoot)||
             (File.GetAttributes(workRoot)&FileAttributes.ReparsePoint)!=0||input==null||!input.CanRead)
             throw PrintFontBinaryContract.Denied();
@@ -44,6 +44,9 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
         string? work=null;
         try
         {
+            var selected=string.IsNullOrWhiteSpace(executable)?FontSanitizerBundle.Load(bundleRoot!):executable;
+            if(!Path.IsPathFullyQualified(selected)||!File.Exists(selected))throw PrintFontBinaryContract.Denied();
+            token.ThrowIfCancellationRequested();
             using var buffer=new MemoryStream();
             var chunk=new byte[64*1024];
             while(true)
@@ -61,7 +64,7 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
             var target=Path.Combine(work,"output.sfnt");
             await File.WriteAllBytesAsync(source,bytes,token);
             var start=new ProcessStartInfo{
-                FileName=executable,WorkingDirectory=work,UseShellExecute=false,
+                FileName=selected,WorkingDirectory=work,UseShellExecute=false,
                 RedirectStandardOutput=true,RedirectStandardError=true,CreateNoWindow=true
             };
             start.ArgumentList.Add(source);
@@ -97,7 +100,7 @@ public sealed class OtsPrintFontSanitizer : IPrintFontSanitizer
             return PrintFontBinaryContract.ValidateSanitized(output,maxExpanded);
         }
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw PrintFontBinaryContract.Denied();}
-        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        catch(Exception ex) when(ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
         {throw PrintFontBinaryContract.Denied();}
         finally
         {
