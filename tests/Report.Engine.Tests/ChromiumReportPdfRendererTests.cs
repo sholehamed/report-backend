@@ -90,4 +90,88 @@ public class ChromiumReportPdfRendererTests
         }
         finally{Directory.Delete(dir,true);}
     }
+
+    private static IndependentLayoutPreview Sample()
+    {
+        var report=Guid.NewGuid();var dataset=Guid.NewGuid();
+        var columns=new[]{new CustomQueryVerifiedColumn(1,"نام",231,"nvarchar",100,0,0,true),
+            new CustomQueryVerifiedColumn(2,"مقدار",231,"nvarchar",100,0,0,true)};
+        var schema=new IndependentDatasetSchema(dataset,columns);
+        var leaf=new TableLayoutColumn(Guid.NewGuid(),TableLayoutField.From(columns[1]),120,"end");
+        var layout=new ReportTableLayout(1,Guid.NewGuid(),dataset,new[]{leaf},
+            new[]{new TableHeaderNode(Guid.NewGuid(),"SAMPLE-HEADER",leaf.ColumnGuid,Array.Empty<TableHeaderNode>())},true);
+        var header=ReportTableLayoutContract.Compile(layout,schema);
+        var footerCell=new TableFooterCell(Guid.NewGuid(),leaf.ColumnGuid,1,"aggregate",Operation:"countRows");
+        var footer=new ReportTableFooter(1,layout.TableGuid,dataset,"dataset",null,new[]{new TableFooterRow(new[]{footerCell})});
+        var rendered=new IndependentRenderedTable(header,footer,null,
+            new[]{new TableFooterValue(footerCell.CellGuid,0,0,1,"aggregate","FULL-TOTAL-104")},Array.Empty<TableGroupSubtotal>());
+        var rows=Enumerable.Range(1,100).Select(i=>(IReadOnlyList<string?>)new string?[]{"OMITTED-COLUMN","SAMPLE-"+i.ToString("D3")}).ToArray();
+        return new(report,Guid.NewGuid(),new(report,"گزارش",new[]{new IndependentDatasetPreview(dataset,"نمونه",columns,rows,true)}),
+            new[]{rendered});
+    }
+
+    [Fact]
+    public void PrintPreviewProjectsAuthorizedSampleAndNeverRelabelsFullTotals()
+    {
+        var settings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait"};
+        var doc=IndependentPrintPdfPreview.Build(Sample(),settings);
+        Assert.Equal(settings,doc.PrintSettings);
+        Assert.StartsWith("پیش‌نمایش چاپ",doc.Title);
+        var dataset=Assert.Single(doc.Datasets);
+        Assert.Contains("ردیف‌های بیشتر",dataset.Label);
+        Assert.Contains("خروجی کامل",dataset.Label);
+        Assert.Equal(100,dataset.Rows.Count);
+        Assert.Equal("SAMPLE-100",Assert.Single(dataset.Rows[^1]));
+        Assert.Single(dataset.Columns);
+        Assert.Null(dataset.Footer);
+        var source=Sample();
+        var table=Assert.Single(source.Tables);
+        var visible=table with{Footer=table.Footer! with{Scope="visibleRows"},
+            Cells=new[]{table.Cells[0] with{Value="100"}}};
+        var visibleDoc=IndependentPrintPdfPreview.Build(source with{Tables=new[]{visible}},null);
+        Assert.Equal("visibleRows",visibleDoc.Datasets[0].Footer!.Scope);
+        Assert.Equal("100",Assert.Single(Assert.Single(visibleDoc.Datasets[0].Footer!.Summaries).Cells).Text);
+    }
+
+    [Fact]
+    public async Task ProvisionedBrowserPrintsSampleWithProposedPageSettings()
+    {
+        var executable=Environment.GetEnvironmentVariable("REPORT_PDF_CHROMIUM");
+        if(string.IsNullOrWhiteSpace(executable))
+        {
+            Assert.NotEqual("true",Environment.GetEnvironmentVariable("REPORT_PDF_REQUIRE_LIVE"));
+            return;
+        }
+        await using var renderer=new ChromiumReportPdfRenderer(Config(
+            ("ReportExport:Pdf:Enabled","true"),("ReportExport:Pdf:ExecutablePath",executable),
+            ("ReportExport:Pdf:ChromiumSandbox",Environment.GetEnvironmentVariable("REPORT_PDF_SANDBOX")??"true")));
+        var settings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait",BodySizePt=12};
+        var pdf=await renderer.RenderAsync(IndependentPrintPdfPreview.Build(Sample(),settings));
+        var dir=Path.Combine(Path.GetTempPath(),"print-preview-"+Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path=Path.Combine(dir,"preview.pdf");
+            await File.WriteAllBytesAsync(path,pdf);
+            using var process=new Process{StartInfo=new ProcessStartInfo{
+                FileName="pdftotext",UseShellExecute=false,RedirectStandardOutput=true,
+                RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8}};
+            process.StartInfo.ArgumentList.Add("-layout");
+            process.StartInfo.ArgumentList.Add(path);
+            process.StartInfo.ArgumentList.Add("-");
+            Assert.True(process.Start());
+            var output=process.StandardOutput.ReadToEndAsync();
+            var error=process.StandardError.ReadToEndAsync();
+            using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try{await process.WaitForExitAsync(budget.Token);}
+            catch(OperationCanceledException){process.Kill(true);throw;}
+            Assert.True(process.ExitCode==0,await error);
+            var text=await output;
+            for(var i=1;i<=100;i++)Assert.Contains("SAMPLE-"+i.ToString("D3"),text);
+            Assert.DoesNotContain("SAMPLE-101",text);
+            Assert.DoesNotContain("OMITTED-COLUMN",text);
+            Assert.DoesNotContain("FULL-TOTAL-104",text);
+        }
+        finally{Directory.Delete(dir,true);}
+    }
 }
