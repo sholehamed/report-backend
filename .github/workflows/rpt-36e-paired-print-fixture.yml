@@ -18,6 +18,8 @@ on:
       - 'Infrastructure/Services/IndependentExportJob*.cs'
       - 'Infrastructure/Services/IndependentExportArtifactStorage.cs'
       - 'Infrastructure/Services/IndependentExportRowSpool.cs'
+      - 'Infrastructure/Services/IndependentReportSpoolCapture.cs'
+      - 'Application/Core/Report_core/Queries/IndependentReportStreamingSource.cs'
       - 'tests/Report.Engine.Tests/IndependentExportRowSpoolTests.cs'
       - 'Infrastructure/Services/IndependentExportArtifactCoordinator.cs'
       - 'Application/Core/Report_core/Queries/IIndependentExportAccess.cs'
