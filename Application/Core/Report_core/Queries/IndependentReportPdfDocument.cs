@@ -16,7 +16,10 @@ public sealed record IndependentPdfFooter(string Scope,int Rows,IReadOnlyList<In
 public sealed record IndependentPdfDataset(string Label,IReadOnlyList<IndependentPdfColumn> Columns,
     int HeaderRows,IReadOnlyList<IndependentPdfCell> Headers,bool RepeatHeader,
     IReadOnlyList<IReadOnlyList<string?>> Rows,IndependentPdfFooter? Footer,int PreviewSampleRowCount);
-public sealed record IndependentPdfDocument(string Title,IReadOnlyList<IndependentPdfDataset> Datasets);
+public sealed record IndependentPdfDocument(string Title,IReadOnlyList<IndependentPdfDataset> Datasets)
+{
+    public IndependentPrintSettings? PrintSettings {get;init;}
+}
 
 public static class IndependentReportPdfDocument
 {
