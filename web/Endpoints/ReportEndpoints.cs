@@ -107,6 +107,9 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentLayoutOpenQuery,IndependentLayoutState>(group,"Layout/Open",IndependentLayoutOpen);
         MapIndependent<IndependentLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Save",IndependentLayoutSave);
         MapIndependent<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(group,"Layout/Preview",IndependentLayoutPreview);
+        MapIndependent<IndependentPrintSettingsSaveCommand,IndependentLayoutState>(group,"Print/Save",IndependentPrintSettingsSave);
+        MapIndependent<IndependentPrintFontListQuery,IndependentPrintFontCatalog>(group,"Print/Fonts",IndependentPrintFontList);
+        MapIndependent<IndependentPrintFontPreviewQuery,IndependentPrintFontPreview>(group,"Print/FontPreview",IndependentPrintFontPreview);
     }
 
     private static void MapIndependent<TRequest,TResponse>(IEndpointRouteBuilder group,string suffix,Delegate handler)
@@ -226,6 +229,12 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentLayoutSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutPreview(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentPrintSettingsSave(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentPrintSettingsSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentPrintFontList(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentPrintFontListQuery,IndependentPrintFontCatalog>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentPrintFontPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentPrintFontPreviewQuery,IndependentPrintFontPreview>(context,(request,token)=>sender.Send(request,token),ct);
 
     public Task<IResult> CustomQueryCreate(ISender sender,HttpContext context,CustomQueryDraft draft,CancellationToken ct)
         =>DraftResponse(context,()=>sender.Send(new CustomQueryCreateCommand(draft),ct));
