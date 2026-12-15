@@ -16,6 +16,7 @@ on:
       - 'Infrastructure/Services/PrivateCustomPrintFontStorage.cs'
       - 'tests/Report.Engine.Tests/PrivateCustomPrintFontStorageTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontAuthorizationTests.cs'
+      - 'tests/Report.Engine.Tests/CustomPrintFontManagementTests.cs'
       - 'Application/Core/Report_core/Queries/CustomPrintFont*.cs'
       - 'tests/Report.Engine.Tests/PrintFontSanitizerTests.cs'
       - 'tests/Report.Engine.Tests/CustomPrintFontRenderingTests.cs'
@@ -61,7 +62,7 @@ jobs:
           echo "REPORT_FONT_OTS_BUNDLE=$RUNNER_TEMP/ots-bundle" >> "$GITHUB_ENV"
           echo "REPORT_FONT_REQUIRE_BUNDLE=true" >> "$GITHUB_ENV"
       - name: Run real font sanitizer acceptance
-        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests|FullyQualifiedName~FontSanitizerProcessTests|FullyQualifiedName~CustomPrintFontAuthorizationTests'
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~PrintFontSanitizerTests|FullyQualifiedName~CustomPrintFontRenderingTests|FullyQualifiedName~PrivateCustomPrintFontStorageTests|FullyQualifiedName~FontSanitizerBundleTests|FullyQualifiedName~FontSanitizerProcessTests|FullyQualifiedName~CustomPrintFontAuthorizationTests|FullyQualifiedName~CustomPrintFontManagementTests'
 
   isolate:
     runs-on: ubuntu-22.04
