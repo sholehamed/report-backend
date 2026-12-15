@@ -31,6 +31,16 @@ public class CustomQueryMetadataTests
         public override DateTimeOffset GetUtcNow()=>Now;
     }
 
+    private sealed class AdmissionCaller(IndependentExportOwner owner):IIndependentExportAuthenticatedCaller
+    {
+        public IndependentExportOwner? Owner=owner;
+        public Task<IndependentExportOwner?> Resolve(CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(Owner);
+        }
+    }
+
     // Structural font fixture; actual font decoding and PDF embedding have dedicated live CI.
     private sealed class PrintFontFixtureRegistry : IIndependentPrintFontRegistry
     {
@@ -3039,6 +3049,59 @@ public class CustomQueryMetadataTests
                                             new PrivateCustomPrintFontStorage(config),new PrintPreviewFixtureRenderer());
                                         await Assert.ThrowsAsync<ServiceExeption>(()=>factory.Open(
                                             Request("csv",owner:workerOwner with{User=Guid.NewGuid()})));
+                                        // Admission uses the concrete authorization and pinning graph,
+                                        // then a separate metadata context for transactional enqueue.
+                                        var admissionCaller=new AdmissionCaller(workerOwner);
+                                        var admissionKey=Guid.NewGuid();
+                                        async Task<IndependentExportJobView> Admit(Guid? revision,string format,
+                                            IReadOnlyList<ReportParameterInput>? supplied=null)
+                                        {
+                                            await using var jobDb=new ApplicationDbContext(options,null!);
+                                            var admission=new IndependentExportJobAdmission(
+                                                new IndependentExportJobRepository(jobDb,TimeProvider.System),admissionCaller,factory,config);
+                                            return await admission.Enqueue(wideSaved.Guid,revision,format,admissionKey,supplied);
+                                        }
+                                        await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"csv"));
+                                        config["ReportExport:Jobs:Management:Enabled"]="true";
+                                        config["ReportExport:Jobs:Admission:Enabled"]="true";
+                                        try
+                                        {
+                                            admissionCaller.Owner=null;
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"csv"));
+                                            admissionCaller.Owner=workerOwner with{Organization=Guid.NewGuid()};
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"csv"));
+                                            admissionCaller.Owner=workerOwner;
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(Guid.NewGuid(),"csv"));
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(null,"csv"));
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"invalid"));
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"csv",
+                                                new[]{new ReportParameterInput(Guid.Empty,new("value",new[]{"1"}))}));
+                                            await using var jobVerify=new ApplicationDbContext(options,null!);
+                                            var repo=new IndependentExportJobRepository(jobVerify,TimeProvider.System);
+                                            Assert.False(await jobVerify.IndependentExportJob.AnyAsync());
+                                            var admitted=await Admit(savedLayout.RevisionGuid,"csv");
+                                            Assert.Equal("Queued",admitted.Status);
+                                            Assert.False(admitted.CanDownload);
+                                            Assert.Equal(admitted.Id,(await Admit(savedLayout.RevisionGuid,"csv")).Id);
+                                            await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"xlsx"));
+                                            var stored=await repo.Find(workerOwner,admitted.Id);
+                                            Assert.NotNull(stored);
+                                            Assert.Equal(workerStamp,stored.Request.DefinitionStamp);
+                                            Assert.Equal(savedLayout.RevisionGuid,stored.Request.RevisionGuid);
+                                            Assert.Equal(admissionKey,stored.Request.IdempotencyKey);
+                                            Assert.Equal(workerOwner,stored.Request.Owner);
+                                            Assert.Equal(1,await jobVerify.IndependentExportJob.CountAsync());
+                                            Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                            identityAuthority.DenyAt=identityAuthority.Calls+1;
+                                            try{await Assert.ThrowsAsync<ServiceExeption>(()=>Admit(savedLayout.RevisionGuid,"csv"));}
+                                            finally{identityAuthority.DenyAt=int.MaxValue;}
+                                            Assert.NotNull(await repo.Cancel(workerOwner,admitted.Id,admitted.Revision));
+                                        }
+                                        finally
+                                        {
+                                            config["ReportExport:Jobs:Admission:Enabled"]="false";
+                                            config["ReportExport:Jobs:Management:Enabled"]="false";
+                                        }
                                         var firstScope=await factory.Open(pinnedRequest);
                                         await using(firstScope)
                                         {
