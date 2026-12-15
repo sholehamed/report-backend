@@ -30,13 +30,21 @@ public sealed class IndependentExportRowSpoolStorage(IConfiguration configuratio
         return(root,max);
     }
 
-    public async Task<IndependentExportRowSpool> Capture(int columns,
+    public Task<IndependentExportRowSpool> Capture(int columns,
         Func<Func<IReadOnlyList<string?>,CancellationToken,ValueTask>,CancellationToken,Task<long>> produce,
         CancellationToken ct=default)
+        =>CaptureWithin(columns,produce,long.MaxValue,ct);
+
+    // Per-report remaining bytes are enforced before every write, not after
+    // capturing an oversized dataset. A zero remaining budget permits empty data.
+    internal async Task<IndependentExportRowSpool> CaptureWithin(int columns,
+        Func<Func<IReadOnlyList<string?>,CancellationToken,ValueTask>,CancellationToken,Task<long>> produce,
+        long remainingBytes,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
-        if(columns is <1 or >64||produce==null)throw Denied();
+        if(columns is <1 or >64||produce==null||remainingBytes<0)throw Denied();
         var policy=Policy();
+        var maxBytes=Math.Min(policy.MaxBytes,remainingBytes);
         var path=Path.Combine(policy.Root,".rows-"+Guid.NewGuid().ToString("N"));
         // Exclusive handle for both writing and replay; no filename is returned.
         // DeleteOnClose handles normal disposal; crash cleanup is an operator concern.
@@ -71,7 +79,7 @@ public sealed class IndependentExportRowSpoolStorage(IConfiguration configuratio
                             offset+=IndependentExportRowSpool.Utf8.GetBytes(value!.AsSpan(),buffer.AsSpan(offset,length));
                         }
                     }
-                    if(offset>policy.MaxBytes-bytes)throw Denied();
+                    if(offset>maxBytes-bytes)throw Denied();
                     if(token==ct||!ct.CanBeCanceled||!token.CanBeCanceled)
                         await file.WriteAsync(buffer.AsMemory(0,offset),token.CanBeCanceled?token:ct);
                     else
