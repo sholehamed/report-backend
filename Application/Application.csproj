@@ -22,6 +22,11 @@
         <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.7.0" />
     </ItemGroup>
 
+    <!-- The trusted layout binding contract stays internal to Application. -->
+    <ItemGroup>
+        <InternalsVisibleTo Include="Report.Engine.Tests" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="..\Domain\Domain.csproj" />
     </ItemGroup>
