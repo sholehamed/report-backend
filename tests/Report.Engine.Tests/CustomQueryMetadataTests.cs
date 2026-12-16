@@ -4443,53 +4443,53 @@ public class CustomQueryMetadataTests
                             // Separate report; no mutation of the layout/print or export fixtures.
                             var browserPivot=await independentStore.Create("گزارش پذیرش جدول متقاطع",
                                 wideSaved.Identity,wideSaved.Parameters,null);
-                            var schema=browserPivot.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
-                            var count=new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows");
-                            var sum=new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",TableLayoutField.From(schema.Columns[^1]));
-                            var formula=new ReportPivotMeasure(Guid.NewGuid(),"میانگین ترکیبی","formula",
-                                Formula:new("divide",Left:new("measure",MeasureGuid:sum.MeasureGuid),
-                                    Right:new("measure",MeasureGuid:count.MeasureGuid)));
-                            var definition=new ReportAdvancedPivotDefinition(2,schema.DatasetGuid,
-                                new[]{TableLayoutField.From(schema.Columns[0])},new[]{TableLayoutField.From(schema.Columns[^1])},
-                                new[]{count,sum,formula}){RowSubtotals=true};
-                            var save=new IndependentPivotSaveCommand(browserPivot.Guid,null,new[]{definition});
-                            await IndependentDenied("Pivot/Save",save);
+                            var pivotSchema=browserPivot.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                            var pivotCount=new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows");
+                            var pivotSum=new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",TableLayoutField.From(pivotSchema.Columns[^1]));
+                            var pivotFormula=new ReportPivotMeasure(Guid.NewGuid(),"میانگین ترکیبی","formula",
+                                Formula:new("divide",Left:new("measure",MeasureGuid:pivotSum.MeasureGuid),
+                                    Right:new("measure",MeasureGuid:pivotCount.MeasureGuid)));
+                            var pivotDefinition=new ReportAdvancedPivotDefinition(2,pivotSchema.DatasetGuid,
+                                new[]{TableLayoutField.From(pivotSchema.Columns[0])},new[]{TableLayoutField.From(pivotSchema.Columns[^1])},
+                                new[]{pivotCount,pivotSum,pivotFormula}){RowSubtotals=true};
+                            var pivotSave=new IndependentPivotSaveCommand(browserPivot.Guid,null,new[]{pivotDefinition});
+                            await IndependentDenied("Pivot/Save",pivotSave);
                             config["Report:EnableIndependentPivotPreview"]="true";
-                            var before=await IndependentPost<IndependentLayoutState>("Layout/Open",new IndependentLayoutOpenQuery(browserPivot.Guid));
-                            Assert.Null(before.RevisionGuid);
-                            var saved=await IndependentPost<IndependentLayoutState>("Pivot/Save",save);
-                            Assert.NotNull(saved.RevisionGuid);
-                            Assert.Equal(formula,Assert.Single(saved.Document!.Pivots!).Measures[^1]);
-                            var request=new IndependentSavedPivotPreviewQuery(browserPivot.Guid,saved.RevisionGuid!.Value,schema.DatasetGuid);
-                            var result=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",request);
-                            Assert.Equal(browserPivot.Guid,result.ReportGuid);
-                            Assert.Equal(saved.RevisionGuid,result.RevisionGuid);
-                            Assert.Equal(104,result.Result.SourceRows);
-                            Assert.Equal(new[]{"104","1283.36","12.34"},result.Result.GrandTotals.ToArray());
-                            var empty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",request with{
+                            var pivotBefore=await IndependentPost<IndependentLayoutState>("Layout/Open",new IndependentLayoutOpenQuery(browserPivot.Guid));
+                            Assert.Null(pivotBefore.RevisionGuid);
+                            var pivotSaved=await IndependentPost<IndependentLayoutState>("Pivot/Save",pivotSave);
+                            Assert.NotNull(pivotSaved.RevisionGuid);
+                            Assert.Equal(pivotFormula,Assert.Single(pivotSaved.Document!.Pivots!).Measures[^1]);
+                            var pivotRequest=new IndependentSavedPivotPreviewQuery(browserPivot.Guid,pivotSaved.RevisionGuid!.Value,pivotSchema.DatasetGuid);
+                            var pivotResult=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",pivotRequest);
+                            Assert.Equal(browserPivot.Guid,pivotResult.ReportGuid);
+                            Assert.Equal(pivotSaved.RevisionGuid,pivotResult.RevisionGuid);
+                            Assert.Equal(104,pivotResult.Result.SourceRows);
+                            Assert.Equal(new[]{"104","1283.36","12.34"},pivotResult.Result.GrandTotals.ToArray());
+                            var pivotEmpty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",pivotRequest with{
                                 Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
-                            Assert.Equal(0,empty.Result.SourceRows);
-                            Assert.Equal(new string?[]{"0",null,null},empty.Result.GrandTotals.ToArray());
-                            await IndependentDenied("Pivot/SavedPreview",request with{ExpectedRevisionGuid=Guid.NewGuid()});
-                            await IndependentDenied("Pivot/Save",save);
-                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=schema.DatasetGuid});
-                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=schema.DatasetGuid,
-                                expectedRevisionGuid=saved.RevisionGuid,definition});
+                            Assert.Equal(0,pivotEmpty.Result.SourceRows);
+                            Assert.Equal(new string?[]{"0",null,null},pivotEmpty.Result.GrandTotals.ToArray());
+                            await IndependentDenied("Pivot/SavedPreview",pivotRequest with{ExpectedRevisionGuid=Guid.NewGuid()});
+                            await IndependentDenied("Pivot/Save",pivotSave);
+                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=pivotSchema.DatasetGuid});
+                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=pivotSchema.DatasetGuid,
+                                expectedRevisionGuid=pivotSaved.RevisionGuid,definition=pivotDefinition});
                             config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
                             http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
-                            try{await IndependentDenied("Pivot/SavedPreview",request);}
+                            try{await IndependentDenied("Pivot/SavedPreview",pivotRequest);}
                             finally
                             {
                                 http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
                                 config["Report:CustomQueryAuthorRoles:1"]=null;
                             }
-                            // The browser starts with an empty pivot list and an observed revision.
-                            var cleared=await IndependentPost<IndependentLayoutState>("Pivot/Save",
-                                new IndependentPivotSaveCommand(browserPivot.Guid,saved.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>()));
-                            Assert.NotNull(cleared.RevisionGuid);Assert.Null(cleared.Document!.Pivots);
-                            await IndependentDenied("Pivot/SavedPreview",request);
-                            pivotFixture=new{reportGuid=browserPivot.Guid,initialRevisionGuid=cleared.RevisionGuid,
-                                datasetGuid=schema.DatasetGuid,sharedParameterId=sharedDecimal.Id,
+                            // The browser starts with an pivotEmpty pivot list and an observed revision.
+                            var pivotCleared=await IndependentPost<IndependentLayoutState>("Pivot/Save",
+                                new IndependentPivotSaveCommand(browserPivot.Guid,pivotSaved.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>()));
+                            Assert.NotNull(pivotCleared.RevisionGuid);Assert.Null(pivotCleared.Document!.Pivots);
+                            await IndependentDenied("Pivot/SavedPreview",pivotRequest);
+                            pivotFixture=new{reportGuid=browserPivot.Guid,initialRevisionGuid=pivotCleared.RevisionGuid,
+                                datasetGuid=pivotSchema.DatasetGuid,sharedParameterId=sharedDecimal.Id,
                                 emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34"};
                         }
                         if(browserExports!=null)
