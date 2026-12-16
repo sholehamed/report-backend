@@ -50,16 +50,17 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
     }
 
     private sealed class Scope(ApplicationDbContext db,IndependentExportExecutionScope identity,
-        IIndependentExportAccess access,IIndependentExportRenderer renderer,
-        IndependentReportDesignStore reports,IndependentReportLayoutStore layouts):IIndependentExportJobScope
+        IIndependentExportAccess? access,IIndependentExportRenderer? renderer,
+        IndependentReportDesignStore reports,IndependentReportLayoutStore layouts,
+        IndependentPivotExportService? pivot=null):IIndependentExportJobScope
     {
         private int disposed;
         private void RequireOpen()
         {
             if(Volatile.Read(ref disposed)!=0)throw new ObjectDisposedException(nameof(Scope));
         }
-        public IIndependentExportAccess Access{get{RequireOpen();return access;}}
-        public IIndependentExportRenderer Renderer{get{RequireOpen();return renderer;}}
+        public IIndependentExportAccess Access{get{RequireOpen();return access??throw IndependentExportRowSpoolStorage.Denied();}}
+        public IIndependentExportRenderer Renderer{get{RequireOpen();return renderer??throw IndependentExportRowSpoolStorage.Denied();}}
         public async Task<IndependentExportJobRequest> Pin(Guid report,Guid? expectedRevision,string format,
             Guid key,IReadOnlyList<ReportParameterInput> inputs,CancellationToken ct)
         {
@@ -71,8 +72,15 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
             var request=IndependentExportJobRequest.Freeze(identity.Owner,report,layout?.RevisionGuid,
                 IndependentExportDefinitionStamp.Compute(definition,layout),format,key,inputs);
             // Re-read and reauthorize the pinned definition, inputs and layout.
-            await access.RequireCurrent(request,IndependentExportAccessOperation.Execute,ct);
+            await Access.RequireCurrent(request,IndependentExportAccessOperation.Execute,ct);
             return request;
+        }
+
+        public Task<IndependentPivotDownload> RenderPivot(Guid report,Guid revision,Guid dataset,string format,
+            IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
+        {
+            RequireOpen();
+            return (pivot??throw IndependentExportRowSpoolStorage.Denied()).Render(report,revision,dataset,format,supplied,ct);
         }
 
         public async ValueTask DisposeAsync()
@@ -100,11 +108,21 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
         return await scope.Pin(report,expectedRevision,format,key,inputs,ct);
     }
 
-    private async Task<Scope> OpenOwner(IndependentExportOwner owner,CancellationToken ct)
+    public async Task<IndependentPivotDownload> RenderPivot(IndependentExportOwner owner,Guid report,Guid revision,Guid dataset,
+        string format,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
-        if(!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
-            !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled")||
+        var inputs=supplied==null?null:IndependentExportJobRequest.SnapshotInputs(supplied);
+        await using var scope=await OpenOwner(owner,ct,true);
+        return await scope.RenderPivot(report,revision,dataset,format,inputs,ct);
+    }
+
+    private async Task<Scope> OpenOwner(IndependentExportOwner owner,CancellationToken ct,bool pivot=false)
+    {
+        ct.ThrowIfCancellationRequested();
+        if((pivot?!IndependentPivotExportService.Enabled(configuration):
+            !configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
+            !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled"))||
             dataOptions==null||authority==null||registry==null||sanitizer==null||fontStorage==null||pdfRenderer==null)
             throw IndependentExportRowSpoolStorage.Denied();
 
@@ -134,6 +152,15 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
             var fonts=new IndependentReportFontPdfService(registry,
                 new CustomPrintFontService(policy,external,configuration,sanitizer,fontStorage),pdfRenderer);
             var layouts=new IndependentReportLayoutStore(db,reports,policy,external,configuration,fonts);
+            if(pivot)
+            {
+                ct.ThrowIfCancellationRequested();
+                if(!IndependentPivotExportService.Enabled(configuration))throw IndependentExportRowSpoolStorage.Denied();
+                var previews=new IndependentReportPreviewService(reports,resolver,designs,composed,policy,external,configuration,lookup,queryLookup);
+                var runtime=new IndependentReportLayoutRuntime(layouts,previews,policy,external,configuration);
+                return new Scope(db,identity,null,null,reports,layouts,
+                    new IndependentPivotExportService(identity,external,layouts,runtime,fonts,configuration));
+            }
             var access=new IndependentExportCurrentAccess(identity,external,reports,layouts,fonts,configuration);
             var source=new IndependentReportStreamingSource(reports,layouts,resolver,designs,composed,policy,
                 external,configuration,lookup,queryLookup);
