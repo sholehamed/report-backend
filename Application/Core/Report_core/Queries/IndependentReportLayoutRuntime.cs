@@ -145,7 +145,10 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             await CheckScope();
             var saved=await layouts.Open(id,inputs,token);
             if(export!=null&&saved?.RevisionGuid!=expectedRevision)throw Denied();
-            var complete=export!=null||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+            var renderExpressions=export==null&&configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")&&
+                saved?.Document.Expressions?.Count>0;
+            var complete=export!=null||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true||
+                (renderExpressions&&saved!.Document.Expressions!.Any(p=>p.Bindings.Any(b=>b.SourceKind=="aggregate")));
             await CheckScope(complete);
             var result=export==null?await previews.PreviewSavedLayout(id,inputs,saved,token):
                 await previews.ReadForExport(id,inputs,saved,export,token);
@@ -156,6 +159,9 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             if(result.ReportGuid!=id||result.RevisionGuid!=saved?.RevisionGuid||
                 JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
             await CheckScope(complete);
+            if(export==null&&saved?.Document.Expressions?.Count>0&&
+                (renderExpressions!=configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")||
+                 (renderExpressions?result.Expressions?.Count!=saved.Document.Expressions.Count:result.Expressions!=null)))throw Denied();
             return (result,saved?.Document.PrintSettings);
         }
         catch(JsonException){throw Denied();}
