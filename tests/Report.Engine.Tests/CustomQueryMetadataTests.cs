@@ -3587,6 +3587,28 @@ public class CustomQueryMetadataTests
                     Assert.Equal(new string?[]{"1283.36",null,"104"},totals.Tables[0].Cells.Select(cell=>cell.Value));
                     Assert.Equal(new[]{"104","1283.36","104"},totals.Tables[1].Cells.Select(cell=>cell.Value));
 
+                    // RPT-37a: the pivot uses all 104 authorized rows, not the 100-row sample.
+                    var pivotSchema=wideSaved.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                    var pivotDefinition=new ReportPivotDefinition(1,pivotSchema.DatasetGuid,
+                        TableLayoutField.From(pivotSchema.Columns[0]),TableLayoutField.From(pivotSchema.Columns[^1]),"countRows");
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,null));
+                    config["Report:EnableIndependentPivotPreview"]="true";
+                    try
+                    {
+                        var pivot=await independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,null);
+                        Assert.Equal(104,pivot.SourceRows);Assert.Equal("104",pivot.GrandTotal);
+                        Assert.Equal("12.34",Assert.Single(pivot.Columns));
+                        var pivotRow=Assert.Single(pivot.Rows);
+                        Assert.Equal("104",Assert.Single(pivotRow.Cells));
+                        var filtered=await independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,
+                            new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                        Assert.Equal(0,filtered.SourceRows);Assert.Equal("0",filtered.GrandTotal);Assert.Empty(filtered.Rows);
+                        config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                        try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,null));}
+                        finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    }
+                    finally{config["Report:EnableIndependentPivotPreview"]="false";}
+
                     // RPT-36B.5: derive membership from complete authorized data, never from preview rows.
                     var groupedFooters=wideFooters.Select(req=>{
                         var grouping=new TableGrouping(1,Guid.NewGuid(),new[]{req.Table.Columns[^1].ColumnGuid});

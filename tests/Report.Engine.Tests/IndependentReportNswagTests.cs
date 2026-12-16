@@ -75,6 +75,7 @@ public class IndependentReportNswagTests
             ("Definition",new[]{"reportGuid"},new[]{"guid","name","catalogGuid","manifest","targets","parameters","metadataVerified","executionAllowed"}),
             ("Options",new[]{"reportGuid","parameterId","inputs","page","search"},Array.Empty<string>()),
             ("Preview",new[]{"reportGuid","inputs"},Array.Empty<string>()),
+            ("Pivot/Preview",new[]{"reportGuid","definition","inputs"},new[]{"datasetGuid","sourceRows","columns","rows","columnTotals","grandTotal"}),
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables"}),
