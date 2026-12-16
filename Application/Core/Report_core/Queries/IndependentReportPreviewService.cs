@@ -22,8 +22,17 @@ public sealed record IndependentReportPreview(Guid Guid,string Name,IReadOnlyLis
 
 public sealed record IndependentRenderedTable(CompiledTableLayout Header,ReportTableFooter? Footer,TableGrouping? Grouping,
     IReadOnlyList<TableFooterValue> Cells,IReadOnlyList<TableGroupSubtotal> Groups);
+public sealed record IndependentRenderedExpressionColumn(Guid CellGuid,string Label,string ValueType);
+public sealed record IndependentRenderedExpression(Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
+    IReadOnlyList<IndependentRenderedExpressionColumn> Columns,IReadOnlyList<IReadOnlyList<LayoutExpressionValue>> Rows,
+    IReadOnlyList<LayoutExpressionValue> Values);
 public sealed record IndependentLayoutPreview(Guid ReportGuid,Guid? RevisionGuid,IndependentReportPreview Preview,
-    IReadOnlyList<IndependentRenderedTable> Tables);
+    IReadOnlyList<IndependentRenderedTable> Tables)
+{
+    // Presentation only; never expose the saved AST, bindings or effective parameters.
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IndependentRenderedExpression>? Expressions{get;init;}
+}
 
 // Private authoring preview: computed values only, no raw row/parameter snapshot.
 public sealed record IndependentExpressionPreview(Guid ReportGuid,Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
@@ -143,14 +152,22 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                     !configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
                 expressionPlan=ReportLayoutExpressionBindingContract.Compile(saved,expressionProgram,token);
             }
+            // The persisted layout is already revision-owned and revalidated. Compute
+            // its formulas from the very same authorized snapshot used by the tables.
+            // Export integration is intentionally separate; retain its existing contract.
+            var renderedPlans=export==null&&configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")
+                ?(document?.Expressions??Array.Empty<LayoutExpressionProgram>()).Select(p=>ReportLayoutExpressionBindingContract.Compile(saved,p,token)).ToArray()
+                :Array.Empty<ReportLayoutExpressionBindingContract.Plan>();
+            var renderedExpressions=new List<IndependentRenderedExpression>();
+            long expressionBytes=0;
             var selectedDataset=pivotDataset??expressionProgram?.DatasetGuid;
             var needsComplete=export!=null||pivotDataset.HasValue||expressionPlan?.RequiresComplete==true||
-                document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+                renderedPlans.Any(p=>p.RequiresComplete)||document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
             void RequireComplete()
             {
                 if(needsComplete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
                 if(pivotDataset.HasValue&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
-                if(expressionPlan!=null&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
+                if((expressionPlan!=null||renderedPlans.Length>0)&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
             }
             RequireComplete();
             var source=await resolver.Reopen(saved.Identity,token);
@@ -176,8 +193,9 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 var local=routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
                 var expected=saved.Schemas.Single(s=>s.DatasetGuid==dataset.DatasetGuid);
                 var table=document?.Tables.SingleOrDefault(t=>t.Table.DatasetGuid==dataset.DatasetGuid);
+                var datasetPlans=renderedPlans.Where(p=>p.Program.DatasetGuid==dataset.DatasetGuid).ToArray();
                 var complete=export!=null||pivotDataset.HasValue||expressionPlan?.RequiresComplete==true||
-                    table?.Footer?.Scope is "dataset" or "group";
+                    datasetPlans.Any(p=>p.RequiresComplete)||table?.Footer?.Scope is "dataset" or "group";
                 RequireComplete();
                 IReadOnlyList<CustomQueryVerifiedColumn> columns;
                 IReadOnlyList<IReadOnlyList<string?>> rows;
@@ -268,6 +286,31 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                         complete||!hasMore,rows.Count,hasMore,expressionPlan.Symbols,computed.AsReadOnly(),values));
                     continue;
                 }
+                foreach(var plan in datasetPlans)
+                {
+                    RequireComplete();
+                    if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+                    var prepared=plan.Prepare(saved.Guid,expected,rows,complete||!hasMore,bound,token);
+                    var computed=new List<IReadOnlyList<LayoutExpressionValue>>();
+                    IReadOnlyList<LayoutExpressionValue> values=Array.Empty<LayoutExpressionValue>();
+                    IReadOnlyList<LayoutExpressionValue> Evaluate(int? index)
+                    {
+                        var cells=prepared.Evaluate(index,token);
+                        foreach(var cell in cells)
+                        {
+                            expressionBytes+=Encoding.UTF8.GetByteCount(cell.Value??"")+128L;
+                            if(expressionBytes>2_000_000)throw Denied();
+                        }
+                        return cells;
+                    }
+                    if(plan.Program.Scope=="row")
+                        for(var i=0;i<Math.Min(rows.Count,100);i++)computed.Add(Evaluate(i));
+                    else values=Evaluate(null);
+                    var expressionColumns=Array.AsReadOnly(plan.Program.Definitions.Select(d=>
+                        new IndependentRenderedExpressionColumn(d.CellGuid,d.Label,d.ValueType)).ToArray());
+                    renderedExpressions.Add(new(dataset.DatasetGuid,plan.Program.Scope,complete||!hasMore,
+                        rows.Count,hasMore,expressionColumns,computed.AsReadOnly(),values));
+                }
                 var sample=Array.AsReadOnly(rows.Take(100).Select(r=>(IReadOnlyList<string?>)Array.AsReadOnly(r.ToArray())).ToArray());
                 if(complete&&sample.Sum(row=>row.Sum(value=>(long)(value?.Length??0)))>250_000)throw Denied();
                 totalRows+=sample.Count;
@@ -319,7 +362,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             }
             token.ThrowIfCancellationRequested();
             // Revalidate the persisted definition and schema as well as all source revisions.
-            if(selectedDataset.HasValue)
+            if(selectedDataset.HasValue||renderedPlans.Length>0)
             {
                 var reopened=await store.Open(id,inputs,token);
                 if(reopened.Guid!=saved.Guid||
@@ -333,8 +376,10 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             token.ThrowIfCancellationRequested();
             RequireComplete();
-            return new(saved.Guid,layout?.RevisionGuid,new(saved.Guid,saved.Name,results.AsReadOnly()),
-                Array.AsReadOnly(document?.Tables.Select(t=>rendered[t.Table.TableGuid]).ToArray()??Array.Empty<IndependentRenderedTable>()));
+            if(renderedExpressions.Count!=renderedPlans.Length)throw Denied();
+            return new IndependentLayoutPreview(saved.Guid,layout?.RevisionGuid,new(saved.Guid,saved.Name,results.AsReadOnly()),
+                Array.AsReadOnly(document?.Tables.Select(t=>rendered[t.Table.TableGuid]).ToArray()??Array.Empty<IndependentRenderedTable>()))
+                {Expressions=renderedExpressions.Count==0?null:renderedExpressions.AsReadOnly()};
         }
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
