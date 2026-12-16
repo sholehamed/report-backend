@@ -3586,6 +3586,28 @@ public class CustomQueryMetadataTests
                                 Assert.Equal(persistedPivot.RowDimensions.ToArray(),savedPivot.RowDimensions.ToArray());
                                 Assert.Equal(persistedPivot.ColumnDimensions.ToArray(),savedPivot.ColumnDimensions.ToArray());
                                 Assert.Equal(persistedPivot.Measures.ToArray(),savedPivot.Measures.ToArray());
+                                var runtimeHandler=new IndependentReportLayoutHandler(layoutStore,layoutRuntime);
+                                var request=new IndependentSavedPivotPreviewQuery(wideSaved.Guid,pivotSaved.RevisionGuid,persistedSchema.DatasetGuid);
+                                var executed=await runtimeHandler.Handle(request,default);
+                                Assert.Equal(wideSaved.Guid,executed.ReportGuid);
+                                Assert.Equal(pivotSaved.RevisionGuid,executed.RevisionGuid);
+                                Assert.Equal(persistedSchema.DatasetGuid,executed.Result.DatasetGuid);
+                                Assert.Equal(104,executed.Result.SourceRows);
+                                Assert.Equal(new[]{"104","1283.36","12.34"},executed.Result.GrandTotals.ToArray());
+                                Assert.Equal(executed.Result.GrandTotals.ToArray(),Assert.Single(Assert.Single(executed.Result.Rows).Cells).ToArray());
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=tableOnly.RevisionGuid},default));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=Guid.Empty},default));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{DatasetGuid=Guid.NewGuid()},default));
+                                config["Report:EnableTableFooterDatasetTotals"]="false";
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request,default));}
+                                finally{config["Report:EnableTableFooterDatasetTotals"]="true";}
+                                config["Report:EnableIndependentPivotPreview"]="false";
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request,default));}
+                                finally{config["Report:EnableIndependentPivotPreview"]="true";}
+                                grants[1].IsDelete=true;await db.SaveChangesAsync();
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request,default));}
+                                finally{grants[1].IsDelete=false;await db.SaveChangesAsync();}
+
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,tableOnly.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null));
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,pivotSaved.RevisionGuid,new[]{persistedPivot,persistedPivot},null));
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,pivotSaved.RevisionGuid,new[]{persistedPivot with{DatasetGuid=Guid.NewGuid()}},null));
@@ -3597,10 +3619,15 @@ public class CustomQueryMetadataTests
                                 visibleLayout=await layoutStore.SavePrintSettings(wideSaved.Guid,preserved.RevisionGuid,null,null);
                                 Assert.Equal(persistedFormula,Assert.Single(visibleLayout.Document.Pivots!).Measures[^1]);
                                 config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
-                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,visibleLayout.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null));}
+                                try
+                                {
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,visibleLayout.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null));
+                                    await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=visibleLayout.RevisionGuid},default));
+                                }
                                 finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
                                 visibleLayout=await layoutStore.SavePivots(wideSaved.Guid,visibleLayout.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null);
                                 Assert.Null(visibleLayout.Document.Pivots);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=visibleLayout.RevisionGuid},default));
                                 Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.Pivots);
                             }
                             finally{config["Report:EnableIndependentPivotPreview"]="false";}
