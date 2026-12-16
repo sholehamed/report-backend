@@ -23,6 +23,9 @@ public sealed record IndependentReportPreviewQuery(Guid ReportGuid,
 public sealed record IndependentPivotPreviewQuery(Guid ReportGuid,ReportPivotDefinition Definition,
     IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<ReportPivotResult>,ISensitiveRequest;
 
+public sealed record IndependentAdvancedPivotPreviewQuery(Guid ReportGuid,ReportAdvancedPivotDefinition Definition,
+    IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<ReportAdvancedPivotResult>,ISensitiveRequest;
+
 public sealed class IndependentReportHandler(IndependentReportDraftService drafts,IndependentReportDesignStore store,
     IndependentReportOptionsService options,IndependentReportPreviewService preview):
     IRequestHandler<IndependentDraftCaptureCommand,IndependentReportDraftDto>,
@@ -38,7 +41,8 @@ public sealed class IndependentReportHandler(IndependentReportDraftService draft
     IRequestHandler<IndependentReportDefinitionQuery,IndependentReportSavedDefinition>,
     IRequestHandler<IndependentReportOptionsQuery,ReportParameterLookupPage>,
     IRequestHandler<IndependentReportPreviewQuery,IndependentReportPreview>,
-    IRequestHandler<IndependentPivotPreviewQuery,ReportPivotResult>
+    IRequestHandler<IndependentPivotPreviewQuery,ReportPivotResult>,
+    IRequestHandler<IndependentAdvancedPivotPreviewQuery,ReportAdvancedPivotResult>
 {
     public Task<IndependentReportDraftDto> Handle(IndependentDraftCaptureCommand r,CancellationToken ct)
         =>drafts.Capture(r.Manifest,ct);
@@ -68,4 +72,6 @@ public sealed class IndependentReportHandler(IndependentReportDraftService draft
         =>preview.Preview(r.ReportGuid,r.Inputs,ct);
     public Task<ReportPivotResult> Handle(IndependentPivotPreviewQuery r,CancellationToken ct)
         =>preview.PreviewPivot(r.ReportGuid,r.Definition,r.Inputs,ct);
+    public Task<ReportAdvancedPivotResult> Handle(IndependentAdvancedPivotPreviewQuery r,CancellationToken ct)
+        =>preview.PreviewAdvancedPivot(r.ReportGuid,r.Definition,r.Inputs,ct);
 }
