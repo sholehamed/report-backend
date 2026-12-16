@@ -1,0 +1,7 @@
+# RPT-37d — hierarchical pivot subtotals
+
+Backend #168 exact head 9c1b1d91a4fc796810f6ee24b1d5689592f25fd0 passed baseline 49720888795 (498/498), native PDF 49720888738, paired HTTP 49720888754; merged b7354e3ac5b357e103fb3cddde045594f9502af9.
+
+V2 adds optional boolean rowSubtotals and columnSubtotals (default false). Each enabled axis contains the full dimension tuples and their nonempty proper prefixes. A prefix is represented by a shorter key array, never a placeholder string or NULL padding. Subtotals follow their descendants, keeping lexicographic ordinal category order (NULL first). With one dimension there are no intermediate levels. Grand totals remain separate. Every intersection (including prefix x prefix), row total and column total is accumulated directly from the same authorized raw rows; AVG and calculated ratios never sum or average displayed cells. A row contributes once per relevant scope. Missing intersections preserve existing empty aggregate semantics. Existing V1 and V2 without flags retain their wire shape and semantics.
+
+Existing leaf limits (256 row tuples, 64 column tuples) remain, and the 65,536-value matrix budget includes all subtotal entries, their totals and grand totals. Reject excessive matrices, do not truncate. No migration, new route, persistence, export or permission change. Next frontend stage uses key length to identify subtotal rows/columns and provides explicit toggles. Preview only.
