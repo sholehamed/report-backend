@@ -90,6 +90,8 @@ public class CustomQueryMetadataTests
         Assert.True(!layoutBrowser||(extended&&live),"Layout browser fixtures require the isolated extended ready/done handshake.");
         var printBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PRINT")=="true";
         Assert.True(!printBrowser||layoutBrowser,"Print browser fixtures require the isolated layout handshake.");
+        var exportBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORTS")=="true";
+        Assert.True(!exportBrowser||printBrowser,"Export browser fixtures require the isolated native print handshake.");
         var printBundle=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
         if(printBrowser)
             Assert.True(!string.IsNullOrWhiteSpace(printBundle)&&Path.IsPathFullyQualified(printBundle)&&Directory.Exists(printBundle),
@@ -130,6 +132,7 @@ public class CustomQueryMetadataTests
         var config=builder.Configuration;
         var role=DemoIdentityRoles.Roles.Single(r=>r.Code==101).Guid;
         var org=Guid.NewGuid();
+        using var browserExports=exportBrowser?new IndependentExportBrowserFixture(role,org):null;
         config["Report:EnableDemoRole"]="true";config["Report:EnableDemoOrganization"]="true";
         config["Report:DemoOrganizationGuid"]=org.ToString();
         config["Report:EnableCustomQueryDrafts"]="true";
@@ -1507,10 +1510,12 @@ public class CustomQueryMetadataTests
                 builder.Services.AddScoped<CustomPrintFontService>();
                 builder.Services.AddScoped<IndependentReportFontPdfService>();
             }
+            browserExports?.Register(builder,options);
             if(live)builder.Services.AddCors(o=>o.AddPolicy("Rpt34BindingBrowser",p=>p.WithOrigins("http://localhost:9876","http://127.0.0.1:9876").AllowAnyHeader().AllowAnyMethod()));
             await using(var app=builder.Build())
             {
                 if(live)app.UseCors("Rpt34BindingBrowser");
+                browserExports?.Map(app);
                 new global::Web.Endpoints.Report().Map(app);
                 await app.StartAsync();
                 using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(35)};
@@ -4223,6 +4228,7 @@ public class CustomQueryMetadataTests
                         // Opt-in layout journey uses a separate report; do not mutate the existing
                         // independent browser seeds or expose fixture access outside the handshake.
                         object? layoutFixture=null;
+                        object? exportFixture=null;
                         if(layoutBrowser)
                         {
                             Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
@@ -4301,6 +4307,16 @@ public class CustomQueryMetadataTests
                                 alternateRight="0.1",emptyShared="13"
                             };
                         }
+                        if(browserExports!=null)
+                        {
+                            // Separate report: layout/print journeys may mutate their own revisions.
+                            var browserExport=await independentStore.Create("گزارش پذیرش خروجی غیرهم‌زمان",
+                                wideSaved.Identity,wideSaved.Parameters,null);
+                            var exportLayout=await layoutStore.Save(browserExport.Guid,null,
+                                new(1,Array.Empty<IndependentTableDesign>()),null);
+                            browserExports.Enable(config);
+                            exportFixture=await browserExports.Prepare(app.Urls.Single(),browserExport.Guid,exportLayout.RevisionGuid);
+                        }
                         // Publish only semantic identities and known disposable test values.
                         await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                             designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
@@ -4314,10 +4330,11 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            },layout=layoutFixture,printEnabled=printBrowser});
+                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture});
                     }
                     finally
                     {
+                        if(browserExports!=null)await app.StopAsync();
                         if(printBrowser)
                         {
                             config["Report:EnableIndependentPrintSettings"]="false";
