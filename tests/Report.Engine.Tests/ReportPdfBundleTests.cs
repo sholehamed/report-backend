@@ -11,6 +11,20 @@ namespace Report.Engine.Tests;
 
 public class ReportPdfBundleTests
 {
+    [Theory]
+    [InlineData("--unknown",null)]
+    [InlineData("--require-tools","--require-tools")]
+    [InlineData("--no-sandbox","--no-sandbox")]
+    public async Task PublishedPreflightRejectsUnexpectedOrDuplicateArguments(string first,string? second)
+    {
+        var args=second==null?new[]{"--verify-pdf-runtime",first}:new[]{"--verify-pdf-runtime",first,second};
+        using var output=new StringWriter();
+        using var errors=new StringWriter();
+        Assert.Equal(2,await global::Web.Infrastructure.PdfRuntimePreflight.Run(args,output,errors));
+        Assert.Empty(output.ToString());
+        Assert.StartsWith("Usage:",errors.ToString());
+    }
+
     [Fact]
     public void ManifestResolvesLocalAssetsAndRejectsChangedBytesAndTraversal()
     {

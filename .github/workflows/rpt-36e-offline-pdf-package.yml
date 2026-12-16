@@ -12,6 +12,8 @@ on:
       - 'Application/Core/Report_core/Queries/IndependentReportPrintHtml.cs'
       - 'tests/Report.Engine.Tests/ReportPdfBundleTests.cs'
       - 'web/web.csproj'
+      - 'web/Program.cs'
+      - 'web/Infrastructure/PdfRuntimePreflight.cs'
   workflow_dispatch:
 permissions:
   contents: read
@@ -106,6 +108,7 @@ jobs:
           # starts with loopback DOWN. Bring up ONLY lo before dropping privileges.
           sudo unshare --net -- bash -c 'ip link set lo up && exec "$@"' _ runuser -u "$(id -un)" -- env \
             -u PLAYWRIGHT_NODEJS_PATH PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-/usr/share/dotnet}" \
+            REPORT_PDF_PREFLIGHT_WEB="$target/web.dll" \
             REPORT_PDF_BUNDLE_ROOT="$target/Resources" \
             REPORT_PDF_REQUIRE_BUNDLE=true REPORT_PDF_REQUIRE_TOOLS=true \
             REPORT_PDF_SANDBOX=false PLAYWRIGHT_DRIVER_SEARCH_PATH="$target" \
@@ -116,7 +119,15 @@ jobs:
               test -z "$(ip route show)"
               test -z "$(ip -6 route show default)"
               python3 -c "import socket; s=socket.socket(); s.bind((socket.inet_ntoa(bytes([127,0,0,1])),0)); s.listen(); c=socket.create_connection(s.getsockname(),2); a,_=s.accept(); a.close(); c.close(); s.close()"
-              dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests'
+              dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests
+              # Run the published entry point from outside its install directory.
+              cd /tmp
+              env -u PLAYWRIGHT_DRIVER_SEARCH_PATH dotnet "$REPORT_PDF_PREFLIGHT_WEB" --verify-pdf-runtime --require-tools --no-sandbox
+              set +e
+              env -u PLAYWRIGHT_DRIVER_SEARCH_PATH dotnet "$REPORT_PDF_PREFLIGHT_WEB" --verify-pdf-runtime --unknown
+              code=$?
+              set -e
+              test "$code" -eq 2'
           test -z "$(ls -A "$cache")"
       - name: Run relocated Windows Chromium and fonts with empty browser cache
         if: runner.os == 'Windows'
@@ -134,4 +145,43 @@ jobs:
           Remove-Item Env:PLAYWRIGHT_NODEJS_PATH -ErrorAction SilentlyContinue
           dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:PLAYWRIGHT_DRIVER_SEARCH_PATH -ErrorAction SilentlyContinue
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --no-sandbox
+            if ($LASTEXITCODE -ne 0) { throw 'Published PDF runtime preflight failed.' }
+            # Expected nonzero exits must not propagate into the Actions
+            # PowerShell wrapper or be treated as native stderr errors.
+            function Assert-PreflightFailure([string[]]$Options, [int]$ExpectedCode, [string]$ExpectedText) {
+              $start = [System.Diagnostics.ProcessStartInfo]::new()
+              $start.FileName = (Get-Command dotnet -CommandType Application).Source
+              $start.UseShellExecute = $false
+              $start.RedirectStandardOutput = $true
+              $start.RedirectStandardError = $true
+              $start.ArgumentList.Add((Join-Path $target 'web.dll'))
+              $start.ArgumentList.Add('--verify-pdf-runtime')
+              foreach ($option in $Options) { $start.ArgumentList.Add($option) }
+              $process = [System.Diagnostics.Process]::Start($start)
+              try {
+                $stdout = $process.StandardOutput.ReadToEndAsync()
+                $stderr = $process.StandardError.ReadToEndAsync()
+                if (-not $process.WaitForExit(30000)) {
+                  $process.Kill($true)
+                  throw 'Diagnostic rejection timed out.'
+                }
+                $message = $stderr.GetAwaiter().GetResult()
+                $normal = $stdout.GetAwaiter().GetResult()
+                Write-Host "Diagnostic rejection exit: $($process.ExitCode); expected: $ExpectedCode"
+                if ($process.ExitCode -ne $ExpectedCode -or -not $message.Contains($ExpectedText) -or $normal.Length -ne 0) {
+                  throw 'Unexpected published diagnostic rejection.'
+                }
+              } finally {
+                $process.Dispose()
+              }
+            }
+            Assert-PreflightFailure -Options @('--require-tools','--no-sandbox') -ExpectedCode 1 -ExpectedText 'stage=tools-manifest'
+            Assert-PreflightFailure -Options @('--unknown') -ExpectedCode 2 -ExpectedText 'Usage:'
+          } finally {
+            Pop-Location
+          }
           if (@(Get-ChildItem -LiteralPath $cache -Force).Count -ne 0) { throw 'Unexpected browser cache population.' }
