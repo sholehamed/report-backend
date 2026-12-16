@@ -1,0 +1,11 @@
+# RPT-38d — authorized expression preview and prepared execution
+
+Backend #180 passed 532/532 engine regression and native PDF after fixing the test assembly visibility; merged c13f51bd442fb9b2c87c6a2aed75a0f796680a24.
+
+Introduce an internal prepared execution snapshot. Copy row collections, capture bound parameter values and calculate each requested exact aggregate once per authorized execution, not once per displayed row. Subsequent row evaluation uses the same immutable snapshot and exact fractions; no cross-report, cross-user or cross-request cache. Existing single-evaluation method delegates to preparation. Test mutation of source rows and bound input after preparation, repeated evaluation, invalid indexes and cancellation.
+
+Add an internal draft expression preview to the existing independent report preview service, behind Report:EnableIndependentLayoutExpressions (off by default). Freeze the proposed program, reopen the saved report through existing source and permission preflight, compile against verified schema, use the existing typed parameter/lookup binder and select only the requested dataset occurrence. Read the complete dataset only when required by aggregates, under the existing complete-read gate and row bounds. Return computed values and semantic binding info only, not the raw row snapshot or SQL parameter map. Row results are capped at 100; dataset values evaluated once. Report RowsRead and Complete separately from HasMore (the latter indicates more rows than the sample). Bound retained computed output to an estimated 2 MB; reuse the existing 25 second execution budget, scope rechecks and final source/definition revalidation. No HTTP endpoint or persisted expression programs yet.
+
+Extend real SQL fixture with 104-row count, sum 1283.36, bound parameter default 0.1, row subtraction 12.24 and Persian calculated text; verify sample-only 100 rows, aggregate over all 104 rows, filtered empty dataset, invalid field ordinal, disabled complete-read gate and other organization denial. One additional isolated test plus live SQL acceptance. CI pending. No legacy layout or renderer changes.
+
+Next: persist revision-bound expression programs with CAS and preservation across table/pivot/print edits, then saved execution, conditional style and Angular authoring.

@@ -3670,6 +3670,53 @@ public class CustomQueryMetadataTests
                     Assert.Equal(new string?[]{"1283.36",null,"104"},totals.Tables[0].Cells.Select(cell=>cell.Value));
                     Assert.Equal(new[]{"104","1283.36","104"},totals.Tables[1].Cells.Select(cell=>cell.Value));
 
+                    // RPT-38d: real authorized query, actual bound defaults, full-snapshot aggregates and capped row results.
+                    var exprSchema=wideSaved.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                    var exprField=TableLayoutField.From(exprSchema.Columns[^1]);
+                    var exprCount=new LayoutExpressionBinding(Guid.NewGuid(),"aggregate",Operation:"countRows");
+                    var exprSum=new LayoutExpressionBinding(Guid.NewGuid(),"aggregate",exprField,Operation:"sum");
+                    var exprParam=new LayoutExpressionBinding(Guid.NewGuid(),"parameter",ParameterId:sharedDecimal.Id);
+                    var exprRow=new LayoutExpressionBinding(Guid.NewGuid(),"field",exprField);
+                    LayoutExpression ExprRef(LayoutExpressionBinding b)=>new("reference",ReferenceGuid:b.SymbolGuid);
+                    LayoutExpressionDefinition ExprCell(string type,LayoutExpression expression)=>new(Guid.NewGuid(),"محاسبه",type,expression);
+                    var exprProgram=new LayoutExpressionProgram(1,exprSchema.DatasetGuid,"dataset",new[]{exprCount,exprSum,exprParam},new[]{
+                        ExprCell("number",ExprRef(exprCount)),ExprCell("number",ExprRef(exprSum)),ExprCell("number",ExprRef(exprParam))});
+                    await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,null));
+                    config["Report:EnableIndependentLayoutExpressions"]="true";
+                    try
+                    {
+                        var expr=await independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,null);
+                        Assert.Equal(wideSaved.Guid,expr.ReportGuid);Assert.Equal(exprSchema.DatasetGuid,expr.DatasetGuid);
+                        Assert.True(expr.Complete);Assert.Equal(104,expr.RowsRead);Assert.True(expr.HasMore);
+                        Assert.Empty(expr.Rows);Assert.Equal(new[]{"104","1283.36","0.1"},expr.Values.Select(v=>v.Value));
+                        var rowProgram=exprProgram with{Scope="row",Bindings=new[]{exprRow,exprCount,exprParam},
+                            Definitions=new[]{
+                                ExprCell("number",new("subtract",Left:ExprRef(exprRow),Right:ExprRef(exprParam))),
+                                ExprCell("text",new("concat",Left:new("literal",LiteralType:"text",Literal:"تعداد: "),
+                                    Right:new("toText",Left:ExprRef(exprCount))))}};
+                        var rowExpr=await independentPreview.PreviewExpressions(wideSaved.Guid,rowProgram,null);
+                        Assert.True(rowExpr.Complete);Assert.Equal(104,rowExpr.RowsRead);Assert.Equal(100,rowExpr.Rows.Count);
+                        Assert.Empty(rowExpr.Values);
+                        Assert.All(rowExpr.Rows,r=>Assert.Equal(new[]{"12.24","تعداد: 104"},r.Select(v=>v.Value)));
+                        var sampleProgram=rowProgram with{Bindings=new[]{exprRow,exprParam},Definitions=new[]{rowProgram.Definitions[0]}};
+                        var sampleExpr=await independentPreview.PreviewExpressions(wideSaved.Guid,sampleProgram,null);
+                        Assert.False(sampleExpr.Complete);Assert.True(sampleExpr.HasMore);Assert.Equal(100,sampleExpr.RowsRead);
+                        Assert.All(sampleExpr.Rows,r=>Assert.Equal("12.24",Assert.Single(r).Value));
+                        var filteredExpr=await independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,
+                            new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                        Assert.True(filteredExpr.Complete);Assert.Equal(0,filteredExpr.RowsRead);Assert.False(filteredExpr.HasMore);
+                        Assert.Equal(new string?[]{"0",null,"13"},filteredExpr.Values.Select(v=>v.Value));
+                        await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,
+                            rowProgram with{Bindings=new[]{exprRow with{Field=exprField with{Ordinal=99}},exprCount,exprParam}},null));
+                        config["Report:EnableTableFooterDatasetTotals"]="false";
+                        try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,null));}
+                        finally{config["Report:EnableTableFooterDatasetTotals"]="true";}
+                        config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                        try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,null));}
+                        finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                    }
+                    finally{config["Report:EnableIndependentLayoutExpressions"]="false";}
+
                     // RPT-37a: the pivot uses all 104 authorized rows, not the 100-row sample.
                     var pivotSchema=wideSaved.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
                     var pivotDefinition=new ReportPivotDefinition(1,pivotSchema.DatasetGuid,

@@ -151,4 +151,28 @@ public sealed class ReportLayoutExpressionBindingTests
         bound.SqlValues[schema.DatasetGuid]["@second"]="1";
         Assert.Throws<ServiceExeption>(()=>Evaluate(plan,report,schema,Rows(),bound:bound));
     }
+
+    [Fact]
+    public void PreparedExecutionFreezesRowsAndBoundParametersAndReusesCompleteAggregates()
+    {
+        var (report,schema,target,p)=Setup();
+        var field=Field(schema,2);var sum=Agg(schema,"sum",2);var parameter=new LayoutExpressionBinding(Guid.NewGuid(),"parameter",ParameterId:p.Id);
+        var plan=ReportLayoutExpressionBindingContract.Compile(report,Program(schema,"row",new[]{field,sum,parameter},
+            Cell("number",Op("add",Ref(field.SymbolGuid),Ref(sum.SymbolGuid))),
+            Cell("number",Ref(parameter.SymbolGuid))));
+        var first=new string?[]{"A","1","2",null,null};
+        var second=new string?[]{"B","3","4",null,null};
+        var rows=Rows(first,second);
+        var bound=ReportParameterContract.Bind(report.Parameters,new[]{target},null,Guid.NewGuid());
+        var prepared=plan.Prepare(report.Guid,schema,rows,true,bound);
+        first[1]="999";second[1]="999";
+        bound.SqlValues[target.Binding.DatasetGuid]["@threshold"]="99";
+        Assert.Equal(new[]{"5","5"},prepared.Evaluate(0).Select(v=>v.Value));
+        Assert.Equal(new[]{"7","5"},prepared.Evaluate(1).Select(v=>v.Value));
+        Assert.Equal(new[]{"5","5"},prepared.Evaluate(0).Select(v=>v.Value));
+        Assert.Throws<ServiceExeption>(()=>prepared.Evaluate(null));
+        Assert.Throws<ServiceExeption>(()=>prepared.Evaluate(2));
+        using var cts=new CancellationTokenSource();cts.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(()=>prepared.Evaluate(0,cts.Token));
+    }
 }
