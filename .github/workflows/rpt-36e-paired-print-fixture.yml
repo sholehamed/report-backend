@@ -100,6 +100,7 @@ jobs:
           export REPORT_BINDING_BROWSER_DONE_FILE="$work/done"
           export REPORT_BINDING_BROWSER_EXTENDED=true
           export REPORT_BINDING_BROWSER_LAYOUTS=true
+          export REPORT_BINDING_BROWSER_PIVOT=true
           export REPORT_BINDING_BROWSER_PRINT=true
           export REPORT_BINDING_BROWSER_EXPORTS=true
           export REPORT_BINDING_BROWSER_EXPORT_LOAD=true
@@ -131,7 +132,7 @@ jobs:
             sleep 1
           done
           test -f "$REPORT_BINDING_BROWSER_READY_FILE"
-          jq -e '.printEnabled == true and (.layout.reportGuid | type == "string")' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
+          jq -e '.printEnabled == true and (.layout.reportGuid | type == "string") and (.pivot.reportGuid | type == "string") and (.pivot.initialRevisionGuid | type == "string") and .pivot.completeRowCount == 104' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
           # Real large SQL rows, all three native formats and per-format process measurements.
           python3 tests/fixtures/verify-real-export-load.py
           printf 'success\n' > "$REPORT_BINDING_BROWSER_DONE_FILE"
