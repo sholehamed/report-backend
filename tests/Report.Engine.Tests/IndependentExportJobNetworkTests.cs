@@ -48,7 +48,12 @@ public sealed class IndependentExportJobNetworkTests
         }
     }
 
-    private sealed class Scope:IIndependentExportJobScope,IIndependentExportAccess,IIndependentExportRenderer
+    private sealed class AccessPolicy
+    {
+        public System.Collections.Concurrent.ConcurrentDictionary<Guid,bool> DeniedKeys {get;}=new();
+    }
+
+    private sealed class Scope(AccessPolicy policy):IIndependentExportJobScope,IIndependentExportAccess,IIndependentExportRenderer
     {
         public IIndependentExportAccess Access=>this;
         public IIndependentExportRenderer Renderer=>this;
@@ -56,6 +61,8 @@ public sealed class IndependentExportJobNetworkTests
         public Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,CancellationToken ct=default)
         {
             ct.ThrowIfCancellationRequested();
+            if(policy.DeniedKeys.ContainsKey(request.IdempotencyKey))
+                throw new Application.Common.Exceptions.ServiceExeption("fixture denied");
             return Task.CompletedTask;
         }
         public Task<Stream> Render(IndependentExportJobRequest request,CancellationToken ct=default)
@@ -65,12 +72,12 @@ public sealed class IndependentExportJobNetworkTests
         }
     }
 
-    private sealed class Factory:IIndependentExportJobScopeFactory
+    private sealed class Factory(AccessPolicy policy):IIndependentExportJobScopeFactory
     {
         public Task<IIndependentExportJobScope> Open(IndependentExportJobRequest request,CancellationToken ct=default)
         {
             ct.ThrowIfCancellationRequested();
-            return Task.FromResult<IIndependentExportJobScope>(new Scope());
+            return Task.FromResult<IIndependentExportJobScope>(new Scope(policy));
         }
     }
 
@@ -123,7 +130,8 @@ public sealed class IndependentExportJobNetworkTests
             builder.Services.AddIndependentExportJobRuntime(options);
             builder.Services.AddScoped<IIndependentExportAuthenticatedCaller>(sp=>new Caller(sp.GetRequiredService<IHttpContextAccessor>()));
             builder.Services.AddScoped<IIndependentExportJobPinning>(_=>new Pinning());
-            builder.Services.AddScoped<IIndependentExportJobScopeFactory>(_=>new Factory());
+            var accessPolicy=new AccessPolicy();
+            builder.Services.AddScoped<IIndependentExportJobScopeFactory>(_=>new Factory(accessPolicy));
             builder.Services.AddIndependentExportJobHostedProcessing();
             await using var app=builder.Build();
             app.UseAuthentication();
@@ -211,7 +219,52 @@ public sealed class IndependentExportJobNetworkTests
                 Authenticate(owner,true);
                 await Expect(await http.GetAsync($"{route}/{next.Id}/Download",ct),HttpStatusCode.Unauthorized);
                 Authenticate(owner);
+                // History is reloaded from SQL, not from client session state.
+                builder.Configuration["ReportExport:Jobs:Worker:Enabled"]="false";
+                var expectedIds=new HashSet<Guid>{queued.Id,next.Id};
+                var hiddenKey=Guid.NewGuid();
+                Guid hiddenId=Guid.Empty;
+                for(var i=0;i<10;i++)
+                {
+                    var extra=await Admit(body with{IdempotencyKey=i==0?hiddenKey:Guid.NewGuid()});
+                    if(i==0)hiddenId=extra.Id;else expectedIds.Add(extra.Id);
+                }
+                accessPolicy.DeniedKeys.TryAdd(hiddenKey,true);
+                var otherReport=await Admit(body with{ReportGuid=Guid.NewGuid(),IdempotencyKey=Guid.NewGuid()});
+                string HistoryUrl(int page)=>$"{route}/History?reportGuid={body.ReportGuid:D}&page={page}";
+                var seen=new HashSet<Guid>();
+                for(var page=1;page<=2;page++)
+                {
+                    using var response=await http.GetAsync(HistoryUrl(page),ct);
+                    response.EnsureSuccessStatusCode();
+                    Assert.True(response.Headers.CacheControl?.NoStore);
+                    var history=(await response.Content.ReadFromJsonAsync<IndependentExportJobHistory>(cancellationToken:ct))!;
+                    Assert.Equal(page,history.Page);
+                    Assert.Equal(page==1,history.HasMore);
+                    Assert.InRange(history.Items.Count,1,10);
+                    foreach(var item in history.Items)
+                    {
+                        Assert.True(seen.Add(item.Id));
+                        Assert.DoesNotContain(item.Id,new[]{hiddenId,otherReport.Id});
+                    }
+                }
+                Assert.True(expectedIds.SetEquals(seen));
+                await Expect(await http.GetAsync($"{route}/{hiddenId}",ct),HttpStatusCode.NotFound);
+                await Expect(await http.GetAsync(HistoryUrl(0),ct),HttpStatusCode.BadRequest);
+                await Expect(await http.GetAsync(HistoryUrl(101),ct),HttpStatusCode.BadRequest);
+                await Expect(await http.GetAsync(HistoryUrl(1)+"&owner="+owner.User,ct),HttpStatusCode.BadRequest);
+                foreach(var other in new[]{owner with{User=Guid.NewGuid()},owner with{Role=Guid.NewGuid()},owner with{Organization=Guid.NewGuid()}})
+                {
+                    Authenticate(other);
+                    var history=await http.GetFromJsonAsync<IndependentExportJobHistory>(HistoryUrl(1),ct);
+                    Assert.Empty(history!.Items);
+                    Assert.False(history.HasMore);
+                }
+                Authenticate(owner,true);
+                await Expect(await http.GetAsync(HistoryUrl(1),ct),HttpStatusCode.Unauthorized);
+                Authenticate(owner);
                 builder.Configuration["ReportExport:Jobs:Http:Enabled"]="false";
+                await Expect(await http.GetAsync(HistoryUrl(1),ct),HttpStatusCode.NotFound);
                 await Expect(await http.GetAsync($"{route}/{next.Id}",ct),HttpStatusCode.NotFound);
             }
             finally
