@@ -100,25 +100,34 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(document==null)throw Denied();
-        return SaveCore(id,expectedRevision,document,null,false,null,supplied,ct);
+        return SaveCore(id,expectedRevision,document,null,false,null,null,supplied,ct);
     }
 
     // Separate operation: table-only clients cannot erase or change print settings.
     // Passing null explicitly resets print settings to legacy defaults.
     public Task<IndependentSavedLayout> SavePrintSettings(Guid id,Guid? expectedRevision,
         IndependentPrintSettings? settings,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
-        =>SaveCore(id,expectedRevision,null,settings,true,null,supplied,ct);
+        =>SaveCore(id,expectedRevision,null,settings,true,null,null,supplied,ct);
 
     public Task<IndependentSavedLayout> SavePivots(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportAdvancedPivotDefinition> pivots,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(pivots==null)throw Denied();
-        return SaveCore(id,expectedRevision,null,null,false,pivots,supplied,ct);
+        return SaveCore(id,expectedRevision,null,null,false,pivots,null,supplied,ct);
+    }
+
+    // Separate revision-CAS operation: an empty list explicitly clears expressions.
+    // Other edit paths preserve them even when the expression feature is disabled.
+    internal Task<IndependentSavedLayout> SaveExpressions(Guid id,Guid? expectedRevision,
+        IReadOnlyList<LayoutExpressionProgram> expressions,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        if(expressions==null)throw Denied();
+        return SaveCore(id,expectedRevision,null,null,false,null,expressions,supplied,ct);
     }
 
     private async Task<IndependentSavedLayout> SaveCore(Guid id,Guid? expectedRevision,IndependentLayoutDocument? document,
         IndependentPrintSettings? settings,bool printOnly,IReadOnlyList<ReportAdvancedPivotDefinition>? pivots,
-        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
+        IReadOnlyList<LayoutExpressionProgram>? expressions,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -127,13 +136,14 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         {
             token.ThrowIfCancellationRequested();
             if(id==Guid.Empty||expectedRevision==Guid.Empty||
-                (!printOnly&&pivots==null&&(document==null||document.Tables==null||
+                (!printOnly&&pivots==null&&expressions==null&&(document==null||document.Tables==null||
                 document.Tables.Count>IndependentDatasetContract.MaxDatasets))||
                 (printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))||
-                (pivots!=null&&(pivots.Count>IndependentDatasetContract.MaxDatasets||!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))))throw Denied();
+                (pivots!=null&&(pivots.Count>IndependentDatasetContract.MaxDatasets||!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")))||
+                (expressions!=null&&(expressions.Count>2*IndependentDatasetContract.MaxDatasets||!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))))throw Denied();
             var scope=await Scope();
             var inputs=FreezeInputs(supplied,out var inputBytes);
-            var json=pivots!=null?Encode(pivots):printOnly?Encode(settings):Encode(document);
+            var json=expressions!=null?Encode(expressions):pivots!=null?Encode(pivots):printOnly?Encode(settings):Encode(document);
             if((long)inputBytes+Encoding.UTF8.GetByteCount(json)>MaxBytes)throw Denied();
             var (report,stamp)=await Verify(id,inputs,scope,token);
             var row=await db.IndependentReportLayout.AsNoTracking().SingleOrDefaultAsync(r=>r.ReportDesignGuid==id,token);
@@ -156,12 +166,18 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
                 proposed=(current??new IndependentLayoutDocument(IndependentReportLayoutContract.Version,
                     Array.Empty<IndependentTableDesign>())) with{Pivots=Decode<ReportAdvancedPivotDefinition[]>(json)};
             }
+            else if(expressions!=null)
+            {
+                proposed=(current??new IndependentLayoutDocument(IndependentReportLayoutContract.Version,
+                    Array.Empty<IndependentTableDesign>())) with{Expressions=Decode<LayoutExpressionProgram[]>(json)};
+            }
             else
             {
                 proposed=Decode<IndependentLayoutDocument>(json);
                 if(proposed.PrintSettings!=null&&proposed.PrintSettings!=current?.PrintSettings)throw Denied();
                 if(proposed.Pivots!=null&&Encode(proposed.Pivots)!=Encode(current?.Pivots))throw Denied();
-                proposed=proposed with{PrintSettings=current?.PrintSettings,Pivots=current?.Pivots};
+                if(proposed.Expressions!=null&&Encode(proposed.Expressions)!=Encode(current?.Expressions))throw Denied();
+                proposed=proposed with{PrintSettings=current?.PrintSettings,Pivots=current?.Pivots,Expressions=current?.Expressions};
             }
             var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
             var canonical=Encode(frozen);
@@ -174,6 +190,7 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
             await Recheck(id,stamp,scope,token);
             if(printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))throw Denied();
             if(pivots!=null&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
+            if(expressions!=null&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
             var revision=Guid.NewGuid();
             if(row==null)
             {
