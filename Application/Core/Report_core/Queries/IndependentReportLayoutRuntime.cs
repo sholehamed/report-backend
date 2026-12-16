@@ -62,6 +62,53 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
+    // Saved expressions are executed only from the server-owned revision. No caller
+    // program, raw rows or bound SQL values are accepted by this method.
+    internal async Task<IndependentSavedExpressionPreview> PreviewSavedExpressions(Guid id,Guid expectedRevision,
+        Guid datasetGuid,string expressionScope,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if(id==Guid.Empty||expectedRevision==Guid.Empty||datasetGuid==Guid.Empty||
+                expressionScope is not ("row" or "dataset")||supplied?.Count>100)throw Denied();
+            var json=JsonSerializer.Serialize(supplied,Json);
+            if(Encoding.UTF8.GetByteCount(json)>1_000_000)throw Denied();
+            var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(json,Json);
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            async Task CheckScope(bool complete=false)
+            {
+                if(!configuration.GetValue<bool>("Report:EnableIndependentTableLayouts")||
+                    !configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")||
+                    (complete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))||
+                    policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+                token.ThrowIfCancellationRequested();
+            }
+            await CheckScope();
+            var saved=await layouts.Open(id,inputs,token);
+            if(saved==null||saved.ReportGuid!=id||saved.RevisionGuid!=expectedRevision)throw Denied();
+            var program=saved.Document.Expressions?.SingleOrDefault(p=>p.DatasetGuid==datasetGuid&&p.Scope==expressionScope)??throw Denied();
+            var complete=program.Bindings.Any(b=>b.SourceKind=="aggregate");
+            await CheckScope(complete);
+            var result=await previews.PreviewExpressions(id,program,inputs,token);
+            if(result.ReportGuid!=id||result.DatasetGuid!=datasetGuid||result.Scope!=expressionScope||
+                (complete&&!result.Complete)||
+                Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(result,Json))>16_000_000)throw Denied();
+            var refreshed=await layouts.Open(id,inputs,token);
+            if(refreshed==null||refreshed.RevisionGuid!=expectedRevision||
+                JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
+            await CheckScope(complete);
+            return new(id,expectedRevision,result);
+        }
+        catch(JsonException){throw Denied();}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
     // Not exposed as an HTTP endpoint. Callers must pin the layout revision observed by the user.
     public async Task<IndependentExportSnapshot> CaptureExport(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
@@ -115,3 +162,5 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 }
+
+internal sealed record IndependentSavedExpressionPreview(Guid ReportGuid,Guid RevisionGuid,IndependentExpressionPreview Result);
