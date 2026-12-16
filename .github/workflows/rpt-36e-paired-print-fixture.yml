@@ -49,6 +49,10 @@ on:
       - 'tests/Report.Engine.Tests/CustomPrintFontHttpTests.cs'
       - 'web/Endpoints/CustomPrintFont*.cs'
       - 'web/Endpoints/IndependentExportJob*.cs'
+      - 'web/Endpoints/IndependentPivotExportHttp.cs'
+      - 'web/Endpoints/IndependentReportHttp.cs'
+      - 'Application/Core/Report_core/Queries/IndependentPivot*.cs'
+      - 'tests/Report.Engine.Tests/IndependentPivotExportHttpTests.cs'
       - 'tests/Report.Engine.Tests/IndependentExportJobHttpTests.cs'
       - 'tests/Report.Engine.Tests/IndependentExportJobNetworkTests.cs'
       - 'tests/fixtures/ots-isolation-probe.c'
@@ -126,13 +130,13 @@ jobs:
           trap cleanup EXIT
           dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter 'FullyQualifiedName~CustomQueryMetadataTests.VerifiesSavedRevisionWithRestrictedLoginAndLiveMetadata' > "$work/test.log" 2>&1 &
           pid=$!
-          for ((i=0;i<600;i++)); do
+          for ((i=0;i<900;i++)); do
             [[ -f "$REPORT_BINDING_BROWSER_READY_FILE" ]] && break
             kill -0 "$pid" 2>/dev/null || { echo "Fixture exited before readiness"; exit 1; }
             sleep 1
           done
           test -f "$REPORT_BINDING_BROWSER_READY_FILE"
-          jq -e '.printEnabled == true and (.layout.reportGuid | type == "string") and (.pivot.reportGuid | type == "string") and (.pivot.initialRevisionGuid | type == "string") and .pivot.completeRowCount == 104' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
+          jq -e '.printEnabled == true and (.layout.reportGuid | type == "string") and (.pivot.reportGuid | type == "string") and (.pivot.initialRevisionGuid | type == "string") and .pivot.completeRowCount == 104 and .pivot.exportHttpVerified == true' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
           # Real large SQL rows, all three native formats and per-format process measurements.
           python3 tests/fixtures/verify-real-export-load.py
           printf 'success\n' > "$REPORT_BINDING_BROWSER_DONE_FILE"
