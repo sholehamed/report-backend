@@ -134,7 +134,7 @@ public static class ReportLayoutExpressionContract
             };
             return (node with{Left=left,Right=right},result);
         }
-        foreach(var item in definitions)CompileCell(item.CellGuid);
+        foreach(var id in byId.Keys)CompileCell(id);
         return new Plan(symbols,ordered.ToArray());
     }
 
