@@ -3225,8 +3225,15 @@ public class CustomQueryMetadataTests
                                                 config["ReportExport:Jobs:StreamingPdf:AssemblyEnabled"]="true";
                                                 config["ReportExport:Jobs:StreamingPdf:WorkingRoot"]=multiSpoolRoot;
                                                 config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="60";
+                                                // The Chromium packaging script does not include the optional
+                                                // native merger bundle. CI provisions the trusted OS tools.
+                                                config["ReportExport:Jobs:StreamingPdf:PdfUnitePath"]=Environment.GetEnvironmentVariable("REPORT_TEST_PDFUNITE");
+                                                config["ReportExport:Jobs:StreamingPdf:PdfInfoPath"]=Environment.GetEnvironmentVariable("REPORT_TEST_PDFINFO");
                                                 try
                                                 {
+                                                    // Fail with the actual provisioning error rather than only
+                                                    // observing the worker's intentionally generic failure.
+                                                    _=new IndependentPdfPageMerger(config);
                                                     var nativeFactory=new IndependentExportJobScopeFactory(options,identityAuthority,builder.Environment,config,
                                                         app.Services.GetRequiredService<IIndependentPrintFontRegistry>(),new OtsPrintFontSanitizer(config),
                                                         new PrivateCustomPrintFontStorage(config),app.Services.GetRequiredService<IIndependentReportPdfRenderer>());
@@ -3273,6 +3280,8 @@ public class CustomQueryMetadataTests
                                                     config["ReportExport:Jobs:StreamingPdf:AssemblyEnabled"]="false";
                                                     config["ReportExport:Jobs:StreamingPdf:WorkingRoot"]=null;
                                                     config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]=null;
+                                                    config["ReportExport:Jobs:StreamingPdf:PdfUnitePath"]=null;
+                                                    config["ReportExport:Jobs:StreamingPdf:PdfInfoPath"]=null;
                                                 }
                                                 Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
                                             }
