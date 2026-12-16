@@ -3600,6 +3600,15 @@ public class CustomQueryMetadataTests
                         Assert.Equal("12.34",Assert.Single(pivot.Columns));
                         var pivotRow=Assert.Single(pivot.Rows);
                         Assert.Equal("104",Assert.Single(pivotRow.Cells));
+                        var advanced=new ReportAdvancedPivotDefinition(2,pivotSchema.DatasetGuid,
+                            new[]{pivotDefinition.Row},new[]{pivotDefinition.Column},new[]{
+                                new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows"),
+                                new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",pivotDefinition.Column),
+                                new ReportPivotMeasure(Guid.NewGuid(),"میانگین","avg",pivotDefinition.Column)});
+                        var multi=await independentPreview.PreviewAdvancedPivot(wideSaved.Guid,advanced,null);
+                        Assert.Equal(104,multi.SourceRows);
+                        Assert.Equal(new[]{"104","1283.36","12.34"},multi.GrandTotals);
+                        Assert.Equal(new[]{"104","1283.36","12.34"},Assert.Single(Assert.Single(multi.Rows).Cells));
                         var filtered=await independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,
                             new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
                         Assert.Equal(0,filtered.SourceRows);Assert.Equal("0",filtered.GrandTotal);Assert.Empty(filtered.Rows);
