@@ -86,6 +86,7 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapIndependentExportJobs();
+        app.MapIndependentPivotExports();
         if(concurrent)
         {
             // Disposable fixture-only durable snapshot; never expose job internals to production clients.
@@ -179,6 +180,81 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         // Ephemeral signed tokens for the disposable loopback browser only;
         // never serialize signing keys or fixture SQL credentials.
         return new{reportGuid=report,revisionGuid=revision,token,otherToken,expiredToken,cancelledId=queued.Id};
+    }
+
+    public async Task VerifyPivotDownloads(string baseUrl,IConfiguration config,Guid report,Guid revision,Guid dataset,
+        Guid emptyParameter)
+    {
+        const string route="/Report/IndependentPivotExports/Download";
+        var flags=new[]{"ReportExport:Pivot:Enabled","ReportExport:Pivot:Http:Enabled","Report:EnableIndependentLayoutExport"};
+        var original=flags.ToDictionary(f=>f,f=>config[f]);
+        using var http=new HttpClient{BaseAddress=new Uri(baseUrl),Timeout=TimeSpan.FromSeconds(100)};
+        var body=new IndependentPivotExportBody(report,revision,dataset,"csv");
+        void Auth(string value)=>http.DefaultRequestHeaders.Authorization=new AuthenticationHeaderValue("Bearer",value);
+        async Task Denied(object request,HttpStatusCode expected)
+        {
+            using var response=await http.PostAsJsonAsync(route,request);
+            Assert.Equal(expected,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Null(response.Content.Headers.ContentDisposition);
+        }
+        async Task<byte[]> Download(IndependentPivotExportBody request,string mime)
+        {
+            using var response=await http.PostAsJsonAsync(route,request);
+            response.EnsureSuccessStatusCode();
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.Equal(mime,response.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("attachment",response.Content.Headers.ContentDisposition?.DispositionType);
+            Assert.Contains("pivot-"+report.ToString("N")+"."+request.Format,response.Content.Headers.ContentDisposition!.ToString());
+            return await response.Content.ReadAsByteArrayAsync();
+        }
+        try
+        {
+            config[flags[0]]="false";
+            Auth(Token(Owner));
+            await Denied(body,HttpStatusCode.NotFound);
+            foreach(var flag in flags)config[flag]="true";
+            http.DefaultRequestHeaders.Authorization=null;
+            // A demo role header must never substitute for validated identity.
+            http.DefaultRequestHeaders.Add("UserRole","101");
+            await Denied(body,HttpStatusCode.Unauthorized);
+            Auth(Token(Owner,true));
+            await Denied(body,HttpStatusCode.Unauthorized);
+            Auth(Token(Owner with{User=Guid.NewGuid()}));
+            await Denied(body,HttpStatusCode.BadRequest);
+            Auth(Token(Owner with{Role=Guid.NewGuid()}));
+            await Denied(body,HttpStatusCode.BadRequest);
+            Auth(Token(Owner with{Organization=Guid.NewGuid()}));
+            await Denied(body,HttpStatusCode.BadRequest);
+            Auth(Token(Owner));
+            await Denied(body with{ExpectedRevisionGuid=Guid.NewGuid()},HttpStatusCode.BadRequest);
+            await Denied(new{reportGuid=report,datasetGuid=dataset,format="csv"},HttpStatusCode.BadRequest);
+            await Denied(body with{DatasetGuid=Guid.NewGuid()},HttpStatusCode.BadRequest);
+            await Denied(body with{Format="zip"},HttpStatusCode.BadRequest);
+            await Denied(new{reportGuid=report,expectedRevisionGuid=revision,datasetGuid=dataset,format="csv",
+                rows=new[]{new[]{"forged"}}},HttpStatusCode.BadRequest);
+            var csv=System.Text.Encoding.UTF8.GetString(await Download(body,"text/csv"));
+            Assert.EndsWith("\"104\",\"1283.36\",\"12.34\"\r\n",csv);
+            var empty=System.Text.Encoding.UTF8.GetString(await Download(body with{
+                Inputs=new[]{new ReportParameterInput(emptyParameter,new("value",new[]{"13"}))}},"text/csv"));
+            Assert.EndsWith("\"جمع کل\",\"\",\"0\",\"\",\"\"\r\n",empty);
+            var excel=await Download(body with{Format="xlsx"},"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+            using(var buffer=new MemoryStream(excel))
+            using(var zip=new System.IO.Compression.ZipArchive(buffer,System.IO.Compression.ZipArchiveMode.Read))
+            using(var stream=zip.GetEntry("xl/worksheets/sheet1.xml")!.Open())
+            {
+                System.Xml.Linq.XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                var doc=System.Xml.Linq.XDocument.Load(stream);
+                Assert.Equal(new[]{"104","1283.36","12.34"},doc.Descendants(ns+"row").Last().Elements(ns+"c").TakeLast(3)
+                    .Select(c=>c.Element(ns+"v")?.Value).ToArray());
+            }
+            var pdf=await Download(body with{Format="pdf"},"application/pdf");
+            Assert.True(pdf.AsSpan(0,5).SequenceEqual("%PDF-"u8));
+        }
+        finally
+        {
+            foreach(var flag in flags)config[flag]=original[flag];
+        }
     }
 
     public void Dispose()=>Directory.Delete(root,true);
