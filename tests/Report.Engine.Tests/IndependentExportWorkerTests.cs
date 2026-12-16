@@ -70,9 +70,11 @@ public sealed class IndependentExportWorkerTests
 
     private sealed class HostedClock(DateTimeOffset initial):TimeProvider
     {
-        private long ticks=initial.UtcTicks;
-        public override DateTimeOffset GetUtcNow()=>new(Interlocked.Read(ref ticks),TimeSpan.Zero);
-        public void Advance(TimeSpan amount)=>Interlocked.Add(ref ticks,amount.Ticks);
+        private readonly long started=System.Diagnostics.Stopwatch.GetTimestamp();
+        private long offset;
+        public override DateTimeOffset GetUtcNow()=>initial+
+            System.Diagnostics.Stopwatch.GetElapsedTime(started)+TimeSpan.FromTicks(Interlocked.Read(ref offset));
+        public void Advance(TimeSpan amount)=>Interlocked.Add(ref offset,amount.Ticks);
     }
 
     [Fact]
@@ -100,7 +102,7 @@ public sealed class IndependentExportWorkerTests
             }
             var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
             var clock=new HostedClock(new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero));
-            var hostBuilder=Host.CreateApplicationBuilder();
+            var hostBuilder=Host.CreateApplicationBuilder(new HostApplicationBuilderSettings{EnvironmentName=Environments.Production});
             hostBuilder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
             {
                 ["ReportExport:Jobs:Enabled"]="true",
