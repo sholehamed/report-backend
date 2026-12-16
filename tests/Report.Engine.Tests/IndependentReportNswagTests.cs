@@ -86,7 +86,7 @@ public class IndependentReportNswagTests
             ("Expressions/SavedPreview",new[]{"reportGuid","expectedRevisionGuid","datasetGuid","scope","inputs"},new[]{"reportGuid","revisionGuid","result"}),
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
-            ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables"}),
+            ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables","expressions"}),
             ("Print/Save",new[]{"reportGuid","expectedRevisionGuid","settings","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Print/Fonts",new[]{"reportGuid","inputs"},new[]{"fonts"}),
             ("Print/FontPreview",new[]{"reportGuid","reference","inputs"},new[]{"reference","regularFormat","regularBase64","hasBold","boldFormat","boldBase64"}),
@@ -104,6 +104,14 @@ public class IndependentReportNswagTests
             if(item.Success.Length>0)Properties(success,item.Success);
             else if(item.Route=="Draft/Discard")Assert.Equal("boolean",success.GetProperty("type").GetString());
             else Assert.Equal("object",success.GetProperty("type").GetString());
+            if(item.Route=="Layout/Preview")
+            {
+                var expressions=Resolve(document,success.GetProperty("properties").GetProperty("expressions"));
+                var rendered=Resolve(document,expressions.GetProperty("items"));
+                Properties(rendered,"datasetGuid","scope","complete","rowsRead","hasMore","columns","rows","values");
+                var columns=Resolve(document,rendered.GetProperty("properties").GetProperty("columns"));
+                Properties(Resolve(document,columns.GetProperty("items")),"cellGuid","label","valueType");
+            }
             foreach(var status in new[]{"400","413","415","500"})
                 Properties(Schema(document,responses.GetProperty(status)),"message");
         }
