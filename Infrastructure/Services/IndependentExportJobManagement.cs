@@ -16,6 +16,8 @@ public interface IIndependentExportAuthenticatedCaller
 public sealed record IndependentExportJobView(Guid Id,string Status,long Revision,
     string Format,DateTimeOffset Created,DateTimeOffset Updated,bool CanDownload);
 
+public sealed record IndependentExportJobHistory(int Page,bool HasMore,IReadOnlyList<IndependentExportJobView> Items);
+
 // Internal request-scoped facade; no HTTP routes or production DI registration.
 // Use a dedicated metadata context and fresh verified data scope per operation.
 public sealed class IndependentExportJobManagement(IndependentExportJobRepository jobs,
@@ -57,8 +59,10 @@ public sealed class IndependentExportJobManagement(IndependentExportJobRepositor
             job.Status==IndependentExportJobStatus.Succeeded&&job.Artifact!=null);
 
     public async Task<IndependentExportJobView> Status(Guid id,CancellationToken ct=default)
+        =>await AuthorizedStatus(await Current(ct),id,ct);
+
+    private async Task<IndependentExportJobView> AuthorizedStatus(IndependentExportOwner owner,Guid id,CancellationToken ct)
     {
-        var owner=await Current(ct);
         var job=await Find(owner,id,ct);
         await using var scope=await scopes.Open(job.Request,ct)??throw Denied();
         await scope.Access.RequireCurrent(job.Request,IndependentExportAccessOperation.Execute,ct);
@@ -67,6 +71,33 @@ public sealed class IndependentExportJobManagement(IndependentExportJobRepositor
         if(!latest.Request.MatchesRetry(job.Request))throw Denied();
         RequireEnabled(ct);
         return View(latest);
+    }
+
+    public async Task<IndependentExportJobHistory> History(Guid report,int page,CancellationToken ct=default)
+    {
+        var owner=await Current(ct);
+        var candidates=await jobs.HistoryCandidates(owner,report,page,ct);
+        var items=new List<IndependentExportJobView>();
+        foreach(var id in candidates.Take(IndependentExportJobRepository.HistoryPageSize))
+        {
+            ct.ThrowIfCancellationRequested();
+            await RequireCaller(owner,ct);
+            try
+            {
+                // Apply the same current report/revision/field/organization
+                // authorization as a direct status request. Never return denied IDs.
+                items.Add(await AuthorizedStatus(owner,id,ct));
+            }
+            catch(ServiceExeption)
+            {
+                // A stale or inaccessible definition is not history metadata
+                // the caller may see. Do not mask caller changes or cancellation.
+            }
+            await RequireCaller(owner,ct);
+        }
+        await RequireCaller(owner,ct);
+        return new(page,page<IndependentExportJobRepository.HistoryMaxPage&&
+            candidates.Count>IndependentExportJobRepository.HistoryPageSize,items.AsReadOnly());
     }
 
     // Exact revision only: no automatic mutation of a newer worker lease.
