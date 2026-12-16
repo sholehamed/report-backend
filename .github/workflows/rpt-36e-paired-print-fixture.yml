@@ -79,6 +79,12 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '9.0.x'
+      - name: Provision independent PDF text acceptance utility
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          echo "REPORT_TEST_PDFUNITE=$(command -v pdfunite)" >> "$GITHUB_ENV"
+          echo "REPORT_TEST_PDFINFO=$(command -v pdfinfo)" >> "$GITHUB_ENV"
       - name: Provision reviewed offline Chromium and Persian font bundle
         shell: pwsh
         run: ./scripts/publish-offline-pdf.ps1 -Output (Join-Path $env:RUNNER_TEMP 'report-publish')
