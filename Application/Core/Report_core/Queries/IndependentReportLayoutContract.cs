@@ -7,6 +7,8 @@ public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IndependentPrintSettings? PrintSettings {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReportAdvancedPivotDefinition>? Pivots {get;init;}
 }
 
 public static class IndependentReportLayoutContract
@@ -44,7 +46,21 @@ public static class IndependentReportLayoutContract
             else if(item.Grouping!=null)throw Denied();
             result.Add(new(table,footer,grouping));
         }
+        var pivots=new List<ReportAdvancedPivotDefinition>();
+        if(document.Pivots!=null)
+        {
+            if(document.Pivots.Count>IndependentDatasetContract.MaxDatasets)throw Denied();
+            var pivotDatasets=new HashSet<Guid>();
+            foreach(var pivot in document.Pivots)
+            {
+                if(pivot==null||!pivotDatasets.Add(pivot.DatasetGuid)||
+                    !report.Identity.Manifest.Datasets.Any(d=>d.DatasetGuid==pivot.DatasetGuid))throw Denied();
+                var schema=report.Schemas.SingleOrDefault(s=>s.DatasetGuid==pivot.DatasetGuid)??throw Denied();
+                pivots.Add(ReportAdvancedPivotContract.Freeze(schema,pivot));
+            }
+        }
         return new(Version,result.AsReadOnly()){PrintSettings=document.PrintSettings==null?null:
-            IndependentPrintSettingsContract.Resolve(document.PrintSettings).Settings};
+            IndependentPrintSettingsContract.Resolve(document.PrintSettings).Settings,
+            Pivots=pivots.Count==0?null:pivots.AsReadOnly()};
     }
 }

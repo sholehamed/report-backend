@@ -7,6 +7,10 @@ public sealed record IndependentLayoutOpenQuery(Guid ReportGuid,
 public sealed record IndependentLayoutSaveCommand(Guid ReportGuid,
     [property:JsonRequired] Guid? ExpectedRevisionGuid,
     IndependentLayoutDocument Document,IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
+public sealed record IndependentPivotSaveCommand(Guid ReportGuid,
+    [property:JsonRequired] Guid? ExpectedRevisionGuid,
+    [property:JsonRequired] IReadOnlyList<ReportAdvancedPivotDefinition> Pivots,
+    IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
 public sealed record IndependentLayoutPreviewQuery(Guid ReportGuid,
     IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutPreview>,ISensitiveRequest;
 public sealed record IndependentLayoutState(Guid ReportGuid,Guid? RevisionGuid,IndependentLayoutDocument? Document);
@@ -14,7 +18,8 @@ public sealed record IndependentLayoutState(Guid ReportGuid,Guid? RevisionGuid,I
 public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore store,IndependentReportLayoutRuntime runtime):
     IRequestHandler<IndependentLayoutOpenQuery,IndependentLayoutState>,
     IRequestHandler<IndependentLayoutSaveCommand,IndependentLayoutState>,
-    IRequestHandler<IndependentLayoutPreviewQuery,IndependentLayoutPreview>
+    IRequestHandler<IndependentLayoutPreviewQuery,IndependentLayoutPreview>,
+    IRequestHandler<IndependentPivotSaveCommand,IndependentLayoutState>
 {
     public Task<IndependentLayoutPreview> Handle(IndependentLayoutPreviewQuery r,CancellationToken ct)
         =>runtime.Preview(r.ReportGuid,r.Inputs,ct);
@@ -22,6 +27,11 @@ public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore 
     {
         var saved=await store.Open(r.ReportGuid,r.Inputs,ct);
         return new(r.ReportGuid,saved?.RevisionGuid,saved?.Document);
+    }
+    public async Task<IndependentLayoutState> Handle(IndependentPivotSaveCommand r,CancellationToken ct)
+    {
+        var saved=await store.SavePivots(r.ReportGuid,r.ExpectedRevisionGuid,r.Pivots,r.Inputs,ct);
+        return new(saved.ReportGuid,saved.RevisionGuid,saved.Document);
     }
     public async Task<IndependentLayoutState> Handle(IndependentLayoutSaveCommand r,CancellationToken ct)
     {

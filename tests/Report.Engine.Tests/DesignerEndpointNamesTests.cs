@@ -38,7 +38,7 @@ public class DesignerEndpointNamesTests
             ["IndependentDraftBoundQuerySourceColumns"]="Draft/BoundQuerySourceColumns",
             ["IndependentReportCreate"]="Create",
             ["IndependentReportList"]="List",["IndependentReportDefinition"]="Definition",
-            ["IndependentReportOptions"]="Options",["IndependentReportPreview"]="Preview",["IndependentPivotPreview"]="Pivot/Preview",["IndependentAdvancedPivotPreview"]="Pivot/AdvancedPreview"
+            ["IndependentReportOptions"]="Options",["IndependentReportPreview"]="Preview",["IndependentPivotPreview"]="Pivot/Preview",["IndependentAdvancedPivotPreview"]="Pivot/AdvancedPreview",["IndependentPivotSave"]="Pivot/Save"
         };
         var routes=((IEndpointRouteBuilder)app).DataSources.SelectMany(s=>s.Endpoints).OfType<RouteEndpoint>().ToArray();
         foreach(var pair in independentRoutes)
