@@ -1,0 +1,144 @@
+using System.Text.Json;
+using Application.Common.Exceptions;
+
+namespace Application.Core.Report_core.Queries;
+
+public sealed record ReportPivotMeasure(Guid MeasureGuid,string Label,string Operation,TableLayoutField? Value=null);
+public sealed record ReportAdvancedPivotDefinition(int ContractVersion,Guid DatasetGuid,
+    IReadOnlyList<TableLayoutField> RowDimensions,IReadOnlyList<TableLayoutField> ColumnDimensions,
+    IReadOnlyList<ReportPivotMeasure> Measures);
+public sealed record ReportAdvancedPivotRow(IReadOnlyList<string?> Key,IReadOnlyList<IReadOnlyList<string?>> Cells,
+    IReadOnlyList<string?> Totals);
+public sealed record ReportAdvancedPivotResult(Guid DatasetGuid,long SourceRows,IReadOnlyList<ReportPivotMeasure> Measures,
+    IReadOnlyList<IReadOnlyList<string?>> Columns,IReadOnlyList<ReportAdvancedPivotRow> Rows,
+    IReadOnlyList<IReadOnlyList<string?>> ColumnTotals,IReadOnlyList<string?> GrandTotals);
+
+public static class ReportAdvancedPivotContract
+{
+    public const int MaxDimensions=4;
+    public const int MaxMeasures=8;
+    public const int MaxValues=65_536;
+    private static ServiceExeption Denied()=>new("ساختار یا حجم جدول متقاطع چندمحوره معتبر نیست.");
+
+    public static ReportAdvancedPivotDefinition Freeze(IndependentDatasetSchema schema,ReportAdvancedPivotDefinition definition)
+    {
+        if(schema==null||definition==null||definition.ContractVersion!=2||definition.DatasetGuid==Guid.Empty||
+            schema.DatasetGuid!=definition.DatasetGuid||definition.RowDimensions==null||
+            definition.ColumnDimensions==null||definition.Measures==null||
+            definition.RowDimensions.Count is <1 or >MaxDimensions||
+            definition.ColumnDimensions.Count is <1 or >MaxDimensions||
+            definition.Measures.Count is <1 or >MaxMeasures)throw Denied();
+        var rows=definition.RowDimensions.ToArray();var columns=definition.ColumnDimensions.ToArray();
+        var measures=definition.Measures.ToArray();
+        var ordinals=new HashSet<int>();
+        foreach(var field in rows.Concat(columns))
+        {
+            if(field==null||!ordinals.Add(field.Ordinal))throw Denied();
+            // The V1 validator checks the complete schema and exact field shape.
+            _=ReportPivotContract.Freeze(schema,new(1,definition.DatasetGuid,
+                field,rows.Contains(field)?columns[0]:rows[0],"countRows"));
+        }
+        var ids=new HashSet<Guid>();
+        for(var i=0;i<measures.Length;i++)
+        {
+            var measure=measures[i];
+            if(measure==null||measure.MeasureGuid==Guid.Empty||!ids.Add(measure.MeasureGuid)||
+                string.IsNullOrWhiteSpace(measure.Label)||measure.Label.Length>256||
+                measure.Label.Any(char.IsControl))throw Denied();
+            _=ReportPivotContract.Freeze(schema,new(1,definition.DatasetGuid,rows[0],columns[0],measure.Operation,measure.Value));
+            measures[i]=measure with{Label=measure.Label.Trim()};
+        }
+        return definition with{RowDimensions=Array.AsReadOnly(rows),ColumnDimensions=Array.AsReadOnly(columns),
+            Measures=Array.AsReadOnly(measures)};
+    }
+
+    private sealed class AxisEntry(string?[] key,ReportPivotContract.Measure[] totals)
+    {
+        public string?[] Key{get;}=key;
+        public ReportPivotContract.Measure[] Totals{get;}=totals;
+    }
+    private sealed class TupleComparer:IComparer<string?[]>
+    {
+        public int Compare(string?[]? a,string?[]? b)
+        {
+            if(ReferenceEquals(a,b))return 0;
+            if(a==null)return -1;
+            if(b==null)return 1;
+            for(var i=0;i<Math.Min(a.Length,b.Length);i++)
+            {
+                var cmp=StringComparer.Ordinal.Compare(a[i],b[i]);
+                if(cmp!=0)return cmp;
+            }
+            return a.Length.CompareTo(b.Length);
+        }
+    }
+
+    public static ReportAdvancedPivotResult Evaluate(IndependentDatasetSchema schema,ReportAdvancedPivotDefinition requested,
+        IReadOnlyList<IReadOnlyList<string?>> rows,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        var def=Freeze(schema,requested);
+        if(rows==null||rows.Count>ReportTableFooterContract.MaxRows)throw Denied();
+        var plans=def.Measures.Select(m=>new ReportPivotDefinition(1,def.DatasetGuid,def.RowDimensions[0],
+            def.ColumnDimensions[0],m.Operation,m.Value)).ToArray();
+        ReportPivotContract.Measure[] NewMeasures()=>plans.Select(p=>new ReportPivotContract.Measure(p)).ToArray();
+        IReadOnlyList<string?> Finish(ReportPivotContract.Measure[] list)=>Array.AsReadOnly(list.Select(m=>m.Result()).ToArray());
+        void Add(ReportPivotContract.Measure[] list,IReadOnlyList<string?> row)
+        {
+            foreach(var m in list)m.Add(row);
+        }
+        var rowKeys=new Dictionary<string,AxisEntry>(StringComparer.Ordinal);
+        var colKeys=new Dictionary<string,AxisEntry>(StringComparer.Ordinal);
+        var cells=new Dictionary<(string Row,string Column),ReportPivotContract.Measure[]>();
+        var grand=NewMeasures();
+        string GetKey(Dictionary<string,AxisEntry> map,IReadOnlyList<TableLayoutField> fields,
+            IReadOnlyList<string?> row,int limit)
+        {
+            var values=fields.Select(f=>row[f.Ordinal-1]).ToArray();
+            if(values.Any(v=>v?.Length>256))throw Denied();
+            // JSON array encoding is injective for well-formed Unicode strings.
+            // Reject invalid surrogate sequences rather than collapsing distinct keys.
+            foreach(var value in values)
+                if(value!=null)
+                    for(var i=0;i<value.Length;i++)
+                        if(char.IsSurrogate(value[i]))
+                        {
+                            if(!char.IsHighSurrogate(value[i])||i+1>=value.Length||!char.IsLowSurrogate(value[i+1]))throw Denied();
+                            i++;
+                        }
+            var key=JsonSerializer.Serialize(values);
+            if(!map.ContainsKey(key))
+            {
+                if(map.Count>=limit)throw Denied();
+                map.Add(key,new(values,NewMeasures()));
+            }
+            return key;
+        }
+        foreach(var row in rows)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(row==null||row.Count!=schema.Columns.Count)throw Denied();
+            var r=GetKey(rowKeys,def.RowDimensions,row,ReportPivotContract.MaxRowCategories);
+            var c=GetKey(colKeys,def.ColumnDimensions,row,ReportPivotContract.MaxColumnCategories);
+            if((long)(rowKeys.Count+1)*(colKeys.Count+1)*plans.Length>MaxValues)throw Denied();
+            if(!cells.TryGetValue((r,c),out var measures))cells.Add((r,c),measures=NewMeasures());
+            Add(measures,row);Add(rowKeys[r].Totals,row);Add(colKeys[c].Totals,row);Add(grand,row);
+        }
+        var comparer=new TupleComparer();
+        var orderedRows=rowKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
+        var orderedColumns=colKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
+        var empty=Finish(NewMeasures());
+        var result=new List<ReportAdvancedPivotRow>(orderedRows.Length);
+        foreach(var r in orderedRows)
+        {
+            ct.ThrowIfCancellationRequested();
+            result.Add(new(Array.AsReadOnly(r.Value.Key),
+                Array.AsReadOnly(orderedColumns.Select(c=>cells.TryGetValue((r.Key,c.Key),out var m)?Finish(m):empty).ToArray()),
+                Finish(r.Value.Totals)));
+        }
+        ct.ThrowIfCancellationRequested();
+        return new(def.DatasetGuid,rows.Count,def.Measures,
+            Array.AsReadOnly(orderedColumns.Select(c=>(IReadOnlyList<string?>)Array.AsReadOnly(c.Value.Key)).ToArray()),
+            result.AsReadOnly(),Array.AsReadOnly(orderedColumns.Select(c=>Finish(c.Value.Totals)).ToArray()),Finish(grand));
+    }
+}

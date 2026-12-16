@@ -43,7 +43,7 @@ public static class ReportPivotContract
     }
 
     private readonly record struct Key(string? Text);
-    private sealed class Measure(ReportPivotDefinition definition)
+    internal sealed class Measure(ReportPivotDefinition definition)
     {
         private long count;
         private readonly NumericStats? numeric=definition.Operation is "countRows" or "count"?null:
