@@ -1,0 +1,94 @@
+using Application.Common.Exceptions;
+using Application.Core.Report_core.Queries;
+using Xunit;
+
+namespace Report.Engine.Tests;
+
+public class ReportAdvancedPivotContractTests
+{
+    private static (IndependentDatasetSchema Schema,ReportAdvancedPivotDefinition Definition) Setup()
+    {
+        var fields=Enumerable.Range(1,4).Select(n=>new CustomQueryVerifiedColumn(n,"محور "+n,231,"nvarchar",40,0,0,true))
+            .Append(new CustomQueryVerifiedColumn(5,"مقدار",106,"decimal",13,28,8,true)).ToArray();
+        var schema=new IndependentDatasetSchema(Guid.NewGuid(),fields);
+        var f=fields.Select(TableLayoutField.From).ToArray();
+        return (schema,new(2,schema.DatasetGuid,new[]{f[0],f[1]},new[]{f[2],f[3]},new[]{
+            new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows"),
+            new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",f[4]),
+            new ReportPivotMeasure(Guid.NewGuid(),"میانگین","avg",f[4])}));
+    }
+
+    [Fact]
+    public void CompositeAxesAndMeasuresHaveIndependentRawRowTotals()
+    {
+        var (schema,def)=Setup();
+        var result=ReportAdvancedPivotContract.Evaluate(schema,def,new string?[][]{
+            new[]{"B","1","Y","2","100"},new[]{"A","1","X","1","10"},
+            new[]{"A","1","X","1","20"},new[]{"A","2","X","2","30"},
+            new string?[]{"A","2","X","1",null}});
+        Assert.Equal(5,result.SourceRows);
+        Assert.Equal(def.Measures.Select(m=>m.MeasureGuid),result.Measures.Select(m=>m.MeasureGuid));
+        Assert.Equal(new[]{"X","1"},result.Columns[0]);
+        Assert.Equal(new[]{"X","2"},result.Columns[1]);
+        Assert.Equal(new[]{"Y","2"},result.Columns[2]);
+        Assert.Equal(new[]{"A","1"},result.Rows[0].Key);
+        Assert.Equal(new[]{"A","2"},result.Rows[1].Key);
+        Assert.Equal(new[]{"B","1"},result.Rows[2].Key);
+        Assert.Equal(new[]{"2","30","15"},result.Rows[0].Cells[0]);
+        Assert.Equal(new string?[]{"0",null,null},result.Rows[0].Cells[1]);
+        Assert.Equal(new string?[]{"1",null,null},result.Rows[1].Cells[0]);
+        Assert.Equal(new[]{"2","30","30"},result.Rows[1].Totals);
+        Assert.Equal(new[]{"3","30","15"},result.ColumnTotals[0]);
+        Assert.Equal(new[]{"5","160","40"},result.GrandTotals);
+    }
+
+    [Fact]
+    public void CompositeKeysNeverCollapseNullEmptyOrDelimiterValues()
+    {
+        var (schema,def)=Setup();
+        var result=ReportAdvancedPivotContract.Evaluate(schema,def,new string?[][]{
+            new string?[]{null,"","X","1","1"},new string?[]{"",null,"X","1","2"},
+            new[]{"a|b","c","X","1","3"},new[]{"a","b|c","X","1","4"},
+            new[]{"A","b|c","X","1","5"}});
+        Assert.Equal(5,result.Rows.Count);
+        Assert.Equal(new string?[]{null,""},result.Rows[0].Key);
+        Assert.Equal(new string?[]{"",null},result.Rows[1].Key);
+        Assert.All(result.Rows,row=>Assert.Equal("1",row.Totals[0]));
+        Assert.Equal(new[]{"5","15","3"},result.GrandTotals);
+    }
+
+    [Fact]
+    public void FreezeDetachesListsAndRejectsDuplicateOrInvalidFieldsAndMeasures()
+    {
+        var (schema,def)=Setup();
+        var fields=def.RowDimensions.ToList();var measures=def.Measures.ToList();
+        var frozen=ReportAdvancedPivotContract.Freeze(schema,def with{RowDimensions=fields,Measures=measures});
+        fields.Clear();measures.Clear();
+        Assert.Equal(2,frozen.RowDimensions.Count);Assert.Equal(3,frozen.Measures.Count);
+        foreach(var bad in new[]{
+            def with{ContractVersion=1},def with{DatasetGuid=Guid.NewGuid()},
+            def with{RowDimensions=Array.Empty<TableLayoutField>()},
+            def with{RowDimensions=new[]{def.RowDimensions[0],def.RowDimensions[0]}},
+            def with{ColumnDimensions=new[]{def.RowDimensions[0]}},
+            def with{ColumnDimensions=new[]{def.ColumnDimensions[0] with{Ordinal=99}}},
+            def with{Measures=new[]{def.Measures[0],def.Measures[0]}},
+            def with{Measures=new[]{def.Measures[0] with{Operation="sum"}}},
+            def with{Measures=new[]{def.Measures[1] with{Value=def.RowDimensions[0]}}},
+            def with{Measures=new[]{def.Measures[0] with{Label=" "}}}})
+            Assert.Throws<ServiceExeption>(()=>ReportAdvancedPivotContract.Freeze(schema,bad));
+    }
+
+    [Fact]
+    public void EmptyAndExcessiveMatricesDoNotReturnPartialResults()
+    {
+        var (schema,def)=Setup();
+        var empty=ReportAdvancedPivotContract.Evaluate(schema,def,Array.Empty<string?[]>());
+        Assert.Empty(empty.Rows);Assert.Empty(empty.Columns);Assert.Equal(new string?[]{"0",null,null},empty.GrandTotals);
+        var large=def with{Measures=Enumerable.Range(0,8).Select(i=>def.Measures[0] with{MeasureGuid=Guid.NewGuid()}).ToArray()};
+        var data=Enumerable.Range(0,256).Select(i=>new[]{i.ToString(),"1",(i%64).ToString(),"1","1"}).ToArray();
+        Assert.Throws<ServiceExeption>(()=>ReportAdvancedPivotContract.Evaluate(schema,large,data));
+        Assert.Throws<ServiceExeption>(()=>ReportAdvancedPivotContract.Evaluate(schema,def,new[]{new[]{"A","1","X","1","bad"}}));
+        using var cancel=new CancellationTokenSource();cancel.Cancel();
+        Assert.ThrowsAny<OperationCanceledException>(()=>ReportAdvancedPivotContract.Evaluate(schema,def,data,cancel.Token));
+    }
+}
