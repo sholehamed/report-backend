@@ -11,7 +11,8 @@ public sealed class ReportLayoutExpressionBindingTests
     private static LayoutExpression Text(string n)=>new("literal",LiteralType:"text",Literal:n);
     private static LayoutExpression Op(string kind,LayoutExpression a,LayoutExpression? b=null)=>new(kind,Left:a,Right:b);
     private static LayoutExpressionDefinition Cell(string type,LayoutExpression e)=>new(Guid.NewGuid(),"محاسبه",type,e);
-    private static ReportParameterBindings Empty=>new(new Dictionary<Guid,Dictionary<string,string?>>(),new());
+    private static ReportParameterBindings Empty=>ReportParameterContract.Bind(new(1,Array.Empty<ReportParameterDefinition>()),
+        Array.Empty<ReportParameterTarget>(),null,Guid.NewGuid());
     private static (IndependentReportDesignDto Report,IndependentDatasetSchema Schema,ReportParameterTarget Target,ReportParameterDefinition Parameter) Setup()
     {
         var dataset=Guid.NewGuid();var design=Guid.NewGuid();var revision=Guid.NewGuid();
