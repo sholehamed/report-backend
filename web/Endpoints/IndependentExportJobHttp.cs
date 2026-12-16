@@ -21,6 +21,8 @@ public static class IndependentExportJobHttp
         group.MapPost("/",Enqueue).WithName("IndependentExportJobEnqueue")
             .WithMetadata(new IndependentReportRequestMetadata(typeof(IndependentExportEnqueueBody)))
             .Produces<IndependentExportJobView>(200);
+        group.MapGet("/History",History).WithName("IndependentExportJobHistory")
+            .Produces<IndependentExportJobHistory>(200);
         group.MapGet("/{id:guid}",Status).WithName("IndependentExportJobStatus")
             .Produces<IndependentExportJobView>(200);
         group.MapPost("/{id:guid}/Cancel",Cancel).WithName("IndependentExportJobCancel")
@@ -83,6 +85,18 @@ public static class IndependentExportJobHttp
         catch(ServiceExeption){return Error(404);}
         catch(Exception){return Error(500);}
     }
+
+    public static Task<IResult> History(HttpContext context,CancellationToken ct)
+        =>Read(context,async(service,token)=>
+        {
+            var query=context.Request.Query;
+            if(query.Count!=2||query["reportGuid"].Count!=1||query["page"].Count!=1||
+                !Guid.TryParseExact(query["reportGuid"].ToString(),"D",out var report)||report==Guid.Empty||
+                !int.TryParse(query["page"].ToString(),System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture,out var page)||
+                page is <1 or >IndependentExportJobRepository.HistoryMaxPage)return Error(400);
+            return Results.Ok(await service.History(report,page,token));
+        },ct);
 
     public static Task<IResult> Status(HttpContext context,Guid id,CancellationToken ct)
         =>Read(context,async(service,token)=>Results.Ok(await service.Status(id,token)),ct);
