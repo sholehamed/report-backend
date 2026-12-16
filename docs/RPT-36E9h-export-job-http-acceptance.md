@@ -1,0 +1,8 @@
+# RPT-36E.9h — export job HTTP acceptance
+
+- Backend #156 passed all three workflows at head febc0859c5cdf138e8b28d04aaaf60153f499f24 (baseline 49682120757, native PDF 49682120754, paired HTTP 49682120716); merged 428af32c401c5969d79d097f07dbde91459792d5.
+- New fixture starts actual Kestrel on a loopback ephemeral port with real JWT bearer authentication (signed ephemeral test key, issuer, audience and lifetime validation, zero clock skew), explicit HTTP route mapping, runtime DI, SQL Server job repository, hosted worker and private artifact storage.
+- Exercise unauthenticated/expired tokens, exact idempotent retry, conflicting request, cross-user/role/organization isolation, unavailable download, stale and correct cancellation revision, asynchronous worker processing, status polling, verified bytes and safe download headers, expired/cross-organization denial after completion, HTTP feature disable and cooperative shutdown.
+- Admission pinning, identity claims-to-owner mapping, access and rendering are test-only probes. The returned PDF bytes are a transport fixture, not a valid native PDF. Concrete definition pinning and native renderer have separate acceptance tests; this fixture does not establish company Identity integration or valid hosted PDF generation.
+- Include this fixture in paired regression workflow path triggers. Baseline runs the actual network test. No production flags, legacy authentication, existing routes or services changed.
+- Remaining: real company Identity contract and strict production token validation; native hosted rendering with actual report definitions; Angular job UX, end-to-end/load and offline acceptance.
