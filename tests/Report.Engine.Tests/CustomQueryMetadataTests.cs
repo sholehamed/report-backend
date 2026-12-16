@@ -4522,7 +4522,8 @@ public class CustomQueryMetadataTests
                             await IndependentDenied("Pivot/SavedPreview",pivotRequest);
                             pivotFixture=new{reportGuid=browserPivot.Guid,initialRevisionGuid=pivotCleared.RevisionGuid,
                                 datasetGuid=pivotSchema.DatasetGuid,sharedParameterId=sharedDecimal.Id,
-                                emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34"};
+                                emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34",
+                                exportHttpVerified=browserExports!=null&&printBrowser};
                         }
                         if(browserExports!=null)
                         {
