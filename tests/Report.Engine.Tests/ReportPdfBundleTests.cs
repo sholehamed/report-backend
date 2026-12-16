@@ -77,6 +77,47 @@ public class ReportPdfBundleTests
         Assert.True(pdf.Length>1000);
     }
     [Fact]
+    public async Task RelocatedPackageUsesBundledBrowserAndNativeMergeTools()
+    {
+        if(Environment.GetEnvironmentVariable("REPORT_PDF_REQUIRE_TOOLS")!="true")return;
+        var root=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
+        Assert.False(string.IsNullOrWhiteSpace(root));
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ReportExport:Pdf:Enabled"]="true",
+            ["ReportExport:Pdf:BundleRoot"]=root,
+            ["ReportExport:Pdf:ChromiumSandbox"]=Environment.GetEnvironmentVariable("REPORT_PDF_SANDBOX")??"true"
+        }).Build();
+        // No explicit executable path; verify resolution from the relocated
+        // package for both Chromium and Poppler, including native dependencies.
+        var tools=ReportPdfToolsBundle.Load(root!);
+        Assert.StartsWith(Path.Combine(root!,"PdfTools"),tools.PdfUnite);
+        Assert.StartsWith(Path.Combine(root!,"PdfTools"),tools.PdfInfo);
+        var merger=new IndependentPdfPageMerger(config);
+        var work=Directory.CreateTempSubdirectory("report-offline-merge-").FullName;
+        using var budget=new CancellationTokenSource(TimeSpan.FromMinutes(2));
+        var ct=budget.Token;
+        try
+        {
+            await using var renderer=new ChromiumReportPdfRenderer(config);
+            var left=Path.Combine(work,"first.pdf");
+            var right=Path.Combine(work,"second.pdf");
+            var merged=Path.Combine(work,"merged.pdf");
+            await File.WriteAllBytesAsync(left,await renderer.RenderAsync(Document(),ct),ct);
+            await File.WriteAllBytesAsync(right,await renderer.RenderAsync(Document(),ct),ct);
+            var a=await merger.Pages(left,ct);
+            var b=await merger.Pages(right,ct);
+            Assert.True(a>0&&b>0);
+            await merger.Merge(left,right,merged,ct);
+            Assert.Equal(a+b,await merger.Pages(merged,ct));
+            Assert.True(new FileInfo(merged).Length>1000);
+            using var file=File.OpenRead(merged);
+            var signature=new byte[5];await file.ReadExactlyAsync(signature,ct);
+            Assert.True(signature.AsSpan().SequenceEqual("%PDF-"u8));
+        }
+        finally{Directory.Delete(work,true);}
+    }
+
+    [Fact]
     public void OfflinePdfToolsRequireCompletePlatformInventoryAndUnchangedFiles()
     {
         if((!OperatingSystem.IsWindows()&&!OperatingSystem.IsLinux())||

@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'scripts/publish-offline-pdf.ps1'
+      - 'scripts/package-offline-pdf-tools.ps1'
       - '.github/workflows/rpt-36e-offline-pdf-package.yml'
       - 'Infrastructure/Services/*Pdf*.cs'
       - 'Infrastructure/Infrastructure.csproj'
@@ -30,14 +31,20 @@ jobs:
       - name: Publish backend and provision private PDF bundle
         shell: pwsh
         run: ./scripts/publish-offline-pdf.ps1 -Output (Join-Path $env:RUNNER_TEMP 'report-publish')
-      - name: Smoke test packaged Chromium and embedded fonts
-        shell: pwsh
+      - name: Prepare Linux distribution Poppler payload for CI
+        if: runner.os == 'Linux'
+        shell: bash
         run: |
-          $env:REPORT_PDF_BUNDLE_ROOT = Join-Path $env:RUNNER_TEMP 'report-publish/Resources'
-          $env:REPORT_PDF_REQUIRE_BUNDLE = 'true'
-          $env:REPORT_PDF_SANDBOX = 'false'
-          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --filter FullyQualifiedName~ReportPdfBundleTests
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          payload="$RUNNER_TEMP/poppler-payload"
+          mkdir -p "$payload/bin"
+          install -m 755 "$(command -v pdfunite)" "$payload/bin/pdfunite"
+          install -m 755 "$(command -v pdfinfo)" "$payload/bin/pdfinfo"
+          cp /usr/share/doc/poppler-utils/copyright "$payload/LICENSES.txt"
+          # CI-only distribution executables; dynamic OS libraries remain prerequisites.
+          pwsh -NoProfile -File scripts/package-offline-pdf-tools.ps1 -ResourcesRoot "$RUNNER_TEMP/report-publish/Resources" -PayloadSource "$payload"
       - name: Archive complete publish output including hidden driver and executable modes
         shell: pwsh
         run: |
@@ -49,3 +56,82 @@ jobs:
           path: ${{ runner.temp }}/report-backend.tar.gz
           if-no-files-found: error
           retention-days: 7
+
+  relocated-acceptance:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: report-offline-pdf-${{ matrix.os }}
+          path: ${{ runner.temp }}/incoming
+      - name: Extract package on a separate runner at a different path
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'relocated report install'
+          New-Item -ItemType Directory -Path $target | Out-Null
+          tar -xzf (Join-Path $env:RUNNER_TEMP 'incoming/report-backend.tar.gz') -C $target
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          foreach ($required in @('.playwright/package/cli.js','Resources/pdf-bundle.json','web.dll','Microsoft.Playwright.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $target $required))) { throw "Missing published asset: $required" }
+          }
+      - name: Install Linux operating-system prerequisites before isolation
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+      - name: Build smoke test harness before offline execution
+        run: dotnet build tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release
+      - name: Run relocated package in a disconnected Linux network namespace
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target="$RUNNER_TEMP/relocated report install"
+          cache="$RUNNER_TEMP/empty-browser-cache"
+          mkdir "$cache"
+          # The actual renderer uses the package browser and driver, not the
+          # test build's driver or any globally downloaded browser.
+          # VSTest and its testhost communicate over local TCP; a fresh netns
+          # starts with loopback DOWN. Bring up ONLY lo before dropping privileges.
+          sudo unshare --net -- bash -c 'ip link set lo up && exec "$@"' _ runuser -u "$(id -un)" -- env \
+            -u PLAYWRIGHT_NODEJS_PATH PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-/usr/share/dotnet}" \
+            REPORT_PDF_BUNDLE_ROOT="$target/Resources" \
+            REPORT_PDF_REQUIRE_BUNDLE=true REPORT_PDF_REQUIRE_TOOLS=true \
+            REPORT_PDF_SANDBOX=false PLAYWRIGHT_DRIVER_SEARCH_PATH="$target" \
+            PLAYWRIGHT_BROWSERS_PATH="$cache" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
+            bash -c 'set -euo pipefail
+              test "$(ip -o link show | wc -l)" -eq 1
+              ip -o link show lo >/dev/null
+              test -z "$(ip route show)"
+              test -z "$(ip -6 route show default)"
+              python3 -c "import socket; s=socket.socket(); s.bind((socket.inet_ntoa(bytes([127,0,0,1])),0)); s.listen(); c=socket.create_connection(s.getsockname(),2); a,_=s.accept(); a.close(); c.close(); s.close()"
+              dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests'
+          test -z "$(ls -A "$cache")"
+      - name: Run relocated Windows Chromium and fonts with empty browser cache
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $target = Join-Path $env:RUNNER_TEMP 'relocated report install'
+          $cache = Join-Path $env:RUNNER_TEMP 'empty-browser-cache'
+          New-Item -ItemType Directory -Path $cache | Out-Null
+          $env:REPORT_PDF_BUNDLE_ROOT = Join-Path $target 'Resources'
+          $env:REPORT_PDF_REQUIRE_BUNDLE = 'true'
+          $env:REPORT_PDF_SANDBOX = 'false'
+          $env:PLAYWRIGHT_DRIVER_SEARCH_PATH = $target
+          $env:PLAYWRIGHT_BROWSERS_PATH = $cache
+          $env:PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = '1'
+          Remove-Item Env:PLAYWRIGHT_NODEJS_PATH -ErrorAction SilentlyContinue
+          dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (@(Get-ChildItem -LiteralPath $cache -Force).Count -ne 0) { throw 'Unexpected browser cache population.' }
