@@ -34,6 +34,7 @@ on:
       - 'Infrastructure/Services/IndependentExportWorker.cs'
       - 'Application/Core/Report_core/Queries/IIndependentExportRenderer.cs'
       - 'tests/Report.Engine.Tests/IndependentExportWorkerTests.cs'
+      - 'tests/Report.Engine.Tests/IndependentExportLoadTests.cs'
       - 'tests/Report.Engine.Tests/IndependentExportRetentionTests.cs'
       - 'tests/Report.Engine.Tests/IndependentExportArtifactStorageTests.cs'
       - 'Application/Core/Report_core/Queries/IndependentExportJob.cs'

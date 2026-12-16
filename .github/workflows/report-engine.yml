@@ -29,4 +29,22 @@ jobs:
         with:
           dotnet-version: '9.0.x'
       - run: dotnet build web/web.csproj --configuration Release
-      - run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj --configuration Release
+      - name: Run full engine regression including multi-worker load
+        run: dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj --configuration Release --logger "trx;LogFileName=engine.trx" --results-directory "${{ runner.temp }}/report-engine-results"
+      - name: Report queue load measurements
+        if: always()
+        shell: bash
+        run: |
+          python3 - "$RUNNER_TEMP/report-engine-results/engine.trx" <<'PY'
+          import pathlib, sys, xml.etree.ElementTree as ET
+          path = pathlib.Path(sys.argv[1])
+          if not path.is_file():
+              print("Engine result file unavailable")
+              sys.exit(0)
+          for result in ET.parse(path).getroot().findall(".//{*}UnitTestResult"):
+              if "FourHostedWorkersDrainBoundedMultiOrganizationQueueWithStreamingArtifacts" in result.get("testName", ""):
+                  print("Queue load outcome:", result.get("outcome"))
+                  for line in "".join(result.itertext()).splitlines():
+                      if line.strip().startswith(("Queue load:", "Admission=")):
+                          print(line.strip())
+          PY
