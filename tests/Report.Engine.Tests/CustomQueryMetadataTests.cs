@@ -4471,12 +4471,27 @@ public class CustomQueryMetadataTests
                             var pivotCsvText=System.Text.Encoding.UTF8.GetString(pivotCsv,3,pivotCsv.Length-3);
                             Assert.Contains("میانگین ترکیبی",pivotCsvText);
                             Assert.EndsWith("\"104\",\"1283.36\",\"12.34\"\r\n",pivotCsvText);
+                            void AssertPivotWorkbook(IndependentSavedPivotPreview savedPivot,IReadOnlyList<string?> expectedTotals)
+                            {
+                                using var workbookBytes=new MemoryStream(IndependentPivotExcel.Render(savedPivot));
+                                using var workbookZip=new System.IO.Compression.ZipArchive(workbookBytes,System.IO.Compression.ZipArchiveMode.Read);
+                                using var pivotSheet=workbookZip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+                                var pivotXml=System.Xml.Linq.XDocument.Load(pivotSheet);
+                                System.Xml.Linq.XNamespace pivotNs="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                                Assert.Empty(pivotXml.Descendants(pivotNs+"f"));
+                                Assert.Equal("1",(string?)pivotXml.Descendants(pivotNs+"sheetView").Single().Attribute("rightToLeft"));
+                                var pivotTotals=pivotXml.Descendants(pivotNs+"row").Last().Elements(pivotNs+"c").TakeLast(expectedTotals.Count)
+                                    .Select(c=>c.Element(pivotNs+"v")?.Value??c.Element(pivotNs+"is")?.Element(pivotNs+"t")?.Value).ToArray();
+                                Assert.Equal(expectedTotals.ToArray(),pivotTotals);
+                            }
+                            AssertPivotWorkbook(pivotResult,new[]{"104","1283.36","12.34"});
                             var pivotEmpty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",pivotRequest with{
                                 Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
                             Assert.Equal(0,pivotEmpty.Result.SourceRows);
                             Assert.Equal(new string?[]{"0",null,null},pivotEmpty.Result.GrandTotals.ToArray());
                             var emptyPivotCsv=System.Text.Encoding.UTF8.GetString(IndependentPivotCsv.Render(pivotEmpty));
                             Assert.EndsWith("\"جمع کل\",\"\",\"0\",\"\",\"\"\r\n",emptyPivotCsv);
+                            AssertPivotWorkbook(pivotEmpty,new string?[]{"0",null,null});
                             await IndependentDenied("Pivot/SavedPreview",pivotRequest with{ExpectedRevisionGuid=Guid.NewGuid()});
                             await IndependentDenied("Pivot/Save",pivotSave);
                             await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=pivotSchema.DatasetGuid});
