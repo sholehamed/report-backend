@@ -3708,6 +3708,79 @@ public class CustomQueryMetadataTests
                         Assert.Equal(new string?[]{"0",null,"13"},filteredExpr.Values.Select(v=>v.Value));
                         await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,
                             rowProgram with{Bindings=new[]{exprRow with{Field=exprField with{Ordinal=99}},exprCount,exprParam}},null));
+                        // RPT-38e: the saved program is revision-owned and survives edits to other sections.
+                        config["Report:EnableIndependentTableLayouts"]="true";
+                        config["Report:EnableIndependentPrintSettings"]="true";
+                        config["Report:EnableIndependentPivotPreview"]="true";
+                        try
+                        {
+                            var original=(await layoutStore.Open(wideSaved.Guid,null))!;
+                            Assert.Null(original.Document.Expressions);
+                            config["Report:EnableIndependentLayoutExpressions"]="false";
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram},null));
+                            config["Report:EnableIndependentLayoutExpressions"]="true";
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,Guid.NewGuid(),new[]{exprProgram},null));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,exprProgram},null));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,original.RevisionGuid,
+                                original.Document with{Expressions=new[]{exprProgram}},null));
+                            var exprSaved=await layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram},null);
+                            Assert.NotEqual(original.RevisionGuid,exprSaved.RevisionGuid);
+                            Assert.Equal(2,exprSaved.Document.Expressions!.Count);
+                            var exprReopened=(await layoutStore.Open(wideSaved.Guid,null))!;
+                            Assert.Equal(exprSaved.RevisionGuid,exprReopened.RevisionGuid);
+                            Assert.Equal(exprProgram.Definitions.Select(c=>c.CellGuid),exprReopened.Document.Expressions![0].Definitions.Select(c=>c.CellGuid));
+                            var savedExpr=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null);
+                            Assert.Equal(exprSaved.RevisionGuid,savedExpr.RevisionGuid);
+                            Assert.Equal(new[]{"104","1283.36","0.1"},savedExpr.Result.Values.Select(c=>c.Value));
+                            var savedRows=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"row",null);
+                            Assert.Equal(100,savedRows.Result.Rows.Count);
+                            Assert.All(savedRows.Result.Rows,r=>Assert.Equal(new[]{"12.24","تعداد: 104"},r.Select(c=>c.Value)));
+                            var exprEmpty=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",
+                                new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                            Assert.Equal(new string?[]{"0",null,"13"},exprEmpty.Result.Values.Select(c=>c.Value));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,original.RevisionGuid,exprSchema.DatasetGuid,"dataset",null));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,Guid.NewGuid(),"dataset",null));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,Array.Empty<LayoutExpressionProgram>(),null));
+
+                            config["Report:EnableIndependentLayoutExpressions"]="false";
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null));
+                            var exprTable=wideFooters.Single(r=>r.Table.DatasetGuid==exprSchema.DatasetGuid).Table;
+                            var editedTables=await layoutStore.Save(wideSaved.Guid,exprSaved.RevisionGuid,
+                                new(1,new[]{new IndependentTableDesign(exprTable)}),null);
+                            Assert.Equal(2,editedTables.Document.Expressions!.Count);
+                            var exprPrint=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait"};
+                            var editedPrint=await layoutStore.SavePrintSettings(wideSaved.Guid,editedTables.RevisionGuid,exprPrint,null);
+                            Assert.Equal(exprPrint,editedPrint.Document.PrintSettings);
+                            Assert.Equal(2,editedPrint.Document.Expressions!.Count);
+                            var exprPivot=new ReportAdvancedPivotDefinition(2,exprSchema.DatasetGuid,
+                                new[]{TableLayoutField.From(exprSchema.Columns[0])},new[]{exprField},
+                                new[]{new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows")});
+                            var editedPivot=await layoutStore.SavePivots(wideSaved.Guid,editedPrint.RevisionGuid,new[]{exprPivot},null);
+                            Assert.Equal(2,editedPivot.Document.Expressions!.Count);
+                            Assert.Equal(exprTable.TableGuid,Assert.Single(editedPivot.Document.Tables).Table.TableGuid);
+                            Assert.Equal(exprPrint,editedPivot.Document.PrintSettings);
+                            config["Report:EnableIndependentLayoutExpressions"]="true";
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null));
+                            var afterEdits=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,editedPivot.RevisionGuid,exprSchema.DatasetGuid,"dataset",null);
+                            Assert.Equal(new[]{"104","1283.36","0.1"},afterEdits.Result.Values.Select(c=>c.Value));
+                            var cleared=await layoutStore.SaveExpressions(wideSaved.Guid,editedPivot.RevisionGuid,Array.Empty<LayoutExpressionProgram>(),null);
+                            Assert.Null(cleared.Document.Expressions);
+                            Assert.Equal(exprTable.TableGuid,Assert.Single(cleared.Document.Tables).Table.TableGuid);
+                            Assert.Equal(exprPrint,cleared.Document.PrintSettings);
+                            Assert.Single(cleared.Document.Pivots!);
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,cleared.RevisionGuid,exprSchema.DatasetGuid,"dataset",null));
+                            var restoredPivot=await layoutStore.SavePivots(wideSaved.Guid,cleared.RevisionGuid,original.Document.Pivots??Array.Empty<ReportAdvancedPivotDefinition>(),null);
+                            var restoredPrint=await layoutStore.SavePrintSettings(wideSaved.Guid,restoredPivot.RevisionGuid,original.Document.PrintSettings,null);
+                            await layoutStore.Save(wideSaved.Guid,restoredPrint.RevisionGuid,new(1,original.Document.Tables),null);
+                        }
+                        finally
+                        {
+                            config["Report:EnableIndependentTableLayouts"]="false";
+                            config["Report:EnableIndependentPrintSettings"]="false";
+                            config["Report:EnableIndependentPivotPreview"]="false";
+                            config["Report:EnableIndependentLayoutExpressions"]="true";
+                        }
+
                         config["Report:EnableTableFooterDatasetTotals"]="false";
                         try{await Assert.ThrowsAsync<ServiceExeption>(()=>independentPreview.PreviewExpressions(wideSaved.Guid,exprProgram,null));}
                         finally{config["Report:EnableTableFooterDatasetTotals"]="true";}
