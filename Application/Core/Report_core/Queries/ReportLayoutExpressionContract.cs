@@ -30,15 +30,29 @@ public static class ReportLayoutExpressionContract
         {this.symbols=symbols;this.ordered=ordered;}
         public IReadOnlyList<LayoutExpressionDefinition> Definitions=>Array.AsReadOnly(ordered);
         public IReadOnlyList<LayoutExpressionValue> Evaluate(IReadOnlyDictionary<Guid,string?> values,CancellationToken ct=default)
+            =>EvaluateExact(values,new Dictionary<Guid,(BigInteger N,BigInteger D)?>(),ct);
+
+        // Only the private binding engine supplies exact server-computed aggregates.
+        internal IReadOnlyList<LayoutExpressionValue> EvaluateExact(IReadOnlyDictionary<Guid,string?> values,
+            IReadOnlyDictionary<Guid,(BigInteger N,BigInteger D)?> exact,CancellationToken ct=default)
         {
             ct.ThrowIfCancellationRequested();
-            if(values==null||values.Count!=symbols.Length)throw Denied();
+            if(values==null||exact==null||values.Count+exact.Count!=symbols.Length)throw Denied();
             var resolved=new Dictionary<Guid,Value>();
             foreach(var symbol in symbols)
             {
                 ct.ThrowIfCancellationRequested();
-                if(!values.TryGetValue(symbol.SymbolGuid,out var raw))throw Denied();
-                resolved.Add(symbol.SymbolGuid,Parse(symbol.ValueType,raw));
+                if(exact.TryGetValue(symbol.SymbolGuid,out var fraction))
+                {
+                    if(symbol.SourceKind!="aggregate"||symbol.ValueType!="number"||values.ContainsKey(symbol.SymbolGuid))throw Denied();
+                    resolved.Add(symbol.SymbolGuid,fraction.HasValue?
+                        new("number",Fraction.Make(fraction.Value.N,fraction.Value.D)):new("number"));
+                }
+                else
+                {
+                    if(!values.TryGetValue(symbol.SymbolGuid,out var raw))throw Denied();
+                    resolved.Add(symbol.SymbolGuid,Parse(symbol.ValueType,raw));
+                }
             }
             var output=new List<LayoutExpressionValue>(ordered.Length);
             foreach(var item in ordered)
