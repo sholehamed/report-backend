@@ -51,9 +51,22 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(definition==null||!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
-        var output=new List<ReportPivotResult>(1);
-        await ReadPreview(id,supplied,null,ct,pivot:definition,pivotOutput:output);
-        return output.Count==1?output[0]:throw Denied();
+        ReportPivotResult? output=null;
+        await ReadPreview(id,supplied,null,ct,pivotDataset:definition.DatasetGuid,
+            validatePivot:schema=>definition=ReportPivotContract.Freeze(schema,definition),
+            evaluatePivot:(schema,rows,token)=>output=ReportPivotContract.Evaluate(schema,definition,rows,token));
+        return output??throw Denied();
+    }
+
+    public async Task<ReportAdvancedPivotResult> PreviewAdvancedPivot(Guid id,ReportAdvancedPivotDefinition definition,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        if(definition==null||!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
+        ReportAdvancedPivotResult? output=null;
+        await ReadPreview(id,supplied,null,ct,pivotDataset:definition.DatasetGuid,
+            validatePivot:schema=>definition=ReportAdvancedPivotContract.Freeze(schema,definition),
+            evaluatePivot:(schema,rows,token)=>output=ReportAdvancedPivotContract.Evaluate(schema,definition,rows,token));
+        return output??throw Denied();
     }
 
     // Only the scoped saved-layout runtime supplies the persisted document.
@@ -67,7 +80,8 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
 
     private async Task<IndependentLayoutPreview> ReadPreview(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         IndependentSavedLayout? layout,CancellationToken ct,List<IndependentExportDataset>? export=null,
-        ReportPivotDefinition? pivot=null,List<ReportPivotResult>? pivotOutput=null)
+        Guid? pivotDataset=null,Action<IndependentDatasetSchema>? validatePivot=null,
+        Action<IndependentDatasetSchema,IReadOnlyList<IReadOnlyList<string?>>,CancellationToken>? evaluatePivot=null)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -91,17 +105,17 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var saved=await store.Open(id,inputs,token);
             if(layout!=null&&(layout.ReportGuid!=id||layout.RevisionGuid==Guid.Empty))throw Denied();
             var document=layout==null?null:IndependentReportLayoutContract.Freeze(saved,layout.Document);
-            if(pivot!=null)
+            if(pivotDataset.HasValue)
             {
-                if(pivotOutput==null||layout!=null||export!=null)throw Denied();
-                var schema=saved.Schemas.SingleOrDefault(s=>s.DatasetGuid==pivot.DatasetGuid)??throw Denied();
-                pivot=ReportPivotContract.Freeze(schema,pivot);
+                if(validatePivot==null||evaluatePivot==null||layout!=null||export!=null)throw Denied();
+                var schema=saved.Schemas.SingleOrDefault(s=>s.DatasetGuid==pivotDataset.Value)??throw Denied();
+                validatePivot(schema);
             }
-            var needsComplete=export!=null||pivot!=null||document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
+            var needsComplete=export!=null||pivotDataset.HasValue||document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
             void RequireComplete()
             {
                 if(needsComplete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
-                if(pivot!=null&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
+                if(pivotDataset.HasValue&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
             }
             RequireComplete();
             var source=await resolver.Reopen(saved.Identity,token);
@@ -123,11 +137,11 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             {
                 token.ThrowIfCancellationRequested();
                 if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
-                if(pivot!=null&&dataset.DatasetGuid!=pivot.DatasetGuid)continue;
+                if(pivotDataset.HasValue&&dataset.DatasetGuid!=pivotDataset.Value)continue;
                 var local=routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
                 var expected=saved.Schemas.Single(s=>s.DatasetGuid==dataset.DatasetGuid);
                 var table=document?.Tables.SingleOrDefault(t=>t.Table.DatasetGuid==dataset.DatasetGuid);
-                var complete=export!=null||pivot!=null||table?.Footer?.Scope is "dataset" or "group";
+                var complete=export!=null||pivotDataset.HasValue||table?.Footer?.Scope is "dataset" or "group";
                 RequireComplete();
                 IReadOnlyList<CustomQueryVerifiedColumn> columns;
                 IReadOnlyList<IReadOnlyList<string?>> rows;
@@ -186,11 +200,11 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 if(!expected.Columns.SequenceEqual(columns)||rows.Count>(complete?ReportTableFooterContract.MaxRows:100)||
                     rows.Any(r=>r==null||r.Count!=columns.Count))throw Denied();
                 if(complete){completeRows+=rows.Count;if(completeRows>20_000)throw Denied();}
-                if(pivot!=null)
+                if(pivotDataset.HasValue)
                 {
                     RequireComplete();
                     if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
-                    pivotOutput!.Add(ReportPivotContract.Evaluate(expected,pivot,rows,token));
+                    evaluatePivot!(expected,rows,token);
                     continue;
                 }
                 var sample=Array.AsReadOnly(rows.Take(100).Select(r=>(IReadOnlyList<string?>)Array.AsReadOnly(r.ToArray())).ToArray());
@@ -244,7 +258,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             }
             token.ThrowIfCancellationRequested();
             // Revalidate the persisted definition and schema as well as all source revisions.
-            if(pivot!=null)
+            if(pivotDataset.HasValue)
             {
                 var reopened=await store.Open(id,inputs,token);
                 if(reopened.Guid!=saved.Guid||
