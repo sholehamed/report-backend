@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'tests/Report.Engine.Tests/CustomQueryMetadataTests.cs'
+      - 'tests/Report.Engine.Tests/IndependentExportBrowserFixture.cs'
       - 'Infrastructure/Data/CustomQueryMetadataVerifier.cs'
       - 'Application/Core/Report_core/Queries/CustomQueryMetadataService.cs'
       - 'Application/Core/Report_core/Queries/QueryReportDesignService.cs'
@@ -98,6 +99,7 @@ jobs:
           export REPORT_BINDING_BROWSER_EXTENDED=true
           export REPORT_BINDING_BROWSER_LAYOUTS=true
           export REPORT_BINDING_BROWSER_PRINT=true
+          export REPORT_BINDING_BROWSER_EXPORTS=true
           export REPORT_PDF_BUNDLE_ROOT="$RUNNER_TEMP/report-publish/Resources"
           export REPORT_PDF_SANDBOX=false
           pid=""
@@ -126,6 +128,63 @@ jobs:
           done
           test -f "$REPORT_BINDING_BROWSER_READY_FILE"
           jq -e '.printEnabled == true and (.layout.reportGuid | type == "string")' "$REPORT_BINDING_BROWSER_READY_FILE" >/dev/null
+          # Verify the exported handshake with the same strict JWT/real hosted worker
+          # that the Angular browser will consume. Do not print fixture tokens.
+          python3 - <<'PY'
+          import json, os, time, uuid, urllib.request, urllib.error, io, zipfile
+          with open(os.environ["REPORT_BINDING_BROWSER_READY_FILE"], encoding="utf-8") as file:
+              fixture = json.load(file)
+          export = fixture["exports"]
+          base = fixture["baseUrl"]
+          root = "/Report/IndependentExportJobs"
+          def call(path, body=None, token=None, expected=200):
+              headers = {"Authorization": "Bearer " + (token or export["token"])}
+              if body is not None:
+                  headers["Content-Type"] = "application/json"
+              request = urllib.request.Request(base + path,
+                  data=json.dumps(body).encode() if body is not None else None, headers=headers)
+              try:
+                  with urllib.request.urlopen(request, timeout=100) as response:
+                      assert response.status == expected
+                      return response.read(), response.headers
+              except urllib.error.HTTPError as error:
+                  assert error.code == expected, f"Unexpected HTTP status {error.code} for {path}"
+                  return b"", error.headers
+          def read(path, body=None, token=None):
+              return json.loads(call(path, body, token)[0])
+          history_path = root + "/History?reportGuid=" + export["reportGuid"] + "&page=1"
+          history = read(history_path)
+          assert any(x["id"] == export["cancelledId"] and x["status"] == "Cancelled" for x in history["items"])
+          assert read(history_path, token=export["otherToken"])["items"] == []
+          jobs = {}
+          for format in ("csv", "xlsx", "pdf"):
+              body = dict(reportGuid=export["reportGuid"], expectedRevision=export["revisionGuid"],
+                          format=format, idempotencyKey=str(uuid.uuid4()), inputs=[])
+              job = read(root + "/", body)
+              assert job["status"] == "Queued"
+              jobs[format] = job["id"]
+          call("/Report/IndependentExportJobsFixture/StartWorker", {}, token=export["otherToken"], expected=404)
+          call("/Report/IndependentExportJobsFixture/StartWorker", {})
+          for format, job_id in jobs.items():
+              deadline = time.monotonic() + 180
+              while True:
+                  status = read(root + "/" + job_id)
+                  if status["status"] == "Succeeded":
+                      assert status["canDownload"]
+                      break
+                  assert status["status"] in ("Queued", "Running"), f"{format}: {status['status']}"
+                  assert time.monotonic() < deadline, f"{format} worker timed out"
+                  time.sleep(2)
+              data, headers = call(root + "/" + job_id + "/Download")
+              assert len(data) > 100 and "no-store" in headers["Cache-Control"]
+              if format == "pdf":
+                  assert data.startswith(b"%PDF-")
+              else:
+                  with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                      assert ("report-index.csv" if format == "csv" else "xl/workbook.xml") in archive.namelist()
+              call(root + "/" + job_id + "/Download", token=export["otherToken"], expected=404)
+          print("Strict JWT, real SQL, hosted worker and three native export downloads verified")
+          PY
           printf 'success\n' > "$REPORT_BINDING_BROWSER_DONE_FILE"
           wait "$pid"
           pid=""
