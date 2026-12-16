@@ -37,4 +37,5 @@ CREATE UNIQUE INDEX IF NOT EXISTS "UX_IndependentExportJob_OwnerKey" ON "Indepen
 CREATE INDEX IF NOT EXISTS "IX_IndependentExportJob_Queue" ON "IndependentExportJob" ("Status","CreatedUtcTicks","GUID");
 CREATE INDEX IF NOT EXISTS "IX_IndependentExportJob_Lease" ON "IndependentExportJob" ("Status","LeaseUntilUtcTicks");
 CREATE INDEX IF NOT EXISTS "IX_IndependentExportJob_Retention" ON "IndependentExportJob" ("Status","UpdatedUtcTicks");
+CREATE INDEX IF NOT EXISTS "IX_IndependentExportJob_OwnerReportHistory" ON "IndependentExportJob" ("UserGuid","RoleGuid","OrganizationGuid","ReportGuid","CreatedUtcTicks","GUID");
 COMMIT;

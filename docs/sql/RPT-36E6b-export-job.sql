@@ -41,4 +41,6 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.Indepen
     CREATE INDEX IX_IndependentExportJob_Lease ON dbo.IndependentExportJob(Status,LeaseUntilUtcTicks);
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.IndependentExportJob') AND name=N'IX_IndependentExportJob_Retention')
     CREATE INDEX IX_IndependentExportJob_Retention ON dbo.IndependentExportJob(Status,UpdatedUtcTicks);
+IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.IndependentExportJob') AND name=N'IX_IndependentExportJob_OwnerReportHistory')
+    CREATE INDEX IX_IndependentExportJob_OwnerReportHistory ON dbo.IndependentExportJob(UserGuid,RoleGuid,OrganizationGuid,ReportGuid,CreatedUtcTicks,GUID);
 COMMIT TRANSACTION;

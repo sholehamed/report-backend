@@ -91,6 +91,22 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
         return row==null?null:IndependentExportJobRowMapper.FromRow(row);
     }
 
+    public const int HistoryPageSize=10;
+    public const int HistoryMaxPage=100;
+
+    // Discover only IDs of this exact owner/report. Frozen inputs and other
+    // sensitive fields are loaded one at a time for current authorization.
+    // Stable ordering for a static inventory, bounded offset for live inserts.
+    public async Task<IReadOnlyList<Guid>> HistoryCandidates(IndependentExportOwner owner,Guid report,
+        int page,CancellationToken ct=default)
+    {
+        if(owner==null||owner.User==Guid.Empty||owner.Role==Guid.Empty||owner.Organization==Guid.Empty||
+            report==Guid.Empty||page is <1 or >HistoryMaxPage)throw Denied();
+        return await Owned(owner).Where(x=>x.ReportGuid==report)
+            .OrderByDescending(x=>x.CreatedUtcTicks).ThenByDescending(x=>x.GUID)
+            .Skip((page-1)*HistoryPageSize).Take(HistoryPageSize+1).Select(x=>x.GUID).ToListAsync(ct);
+    }
+
     // Only the winner of the revision CAS may proceed. Return null on a lost race;
     // scheduler can poll again. No database lock is held during rendering.
     public async Task<IndependentExportJob?> Claim(TimeSpan duration,int maxAttempts,CancellationToken ct=default)

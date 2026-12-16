@@ -33,6 +33,8 @@ public sealed class IndependentExportJobRowConfiguration : IEntityTypeConfigurat
         builder.HasIndex(x=>new{x.Status,x.CreatedUtcTicks,x.GUID}).HasDatabaseName("IX_IndependentExportJob_Queue");
         builder.HasIndex(x=>new{x.Status,x.LeaseUntilUtcTicks}).HasDatabaseName("IX_IndependentExportJob_Lease");
         builder.HasIndex(x=>new{x.Status,x.UpdatedUtcTicks}).HasDatabaseName("IX_IndependentExportJob_Retention");
+        builder.HasIndex(x=>new{x.UserGuid,x.RoleGuid,x.OrganizationGuid,x.ReportGuid,x.CreatedUtcTicks,x.GUID})
+            .HasDatabaseName("IX_IndependentExportJob_OwnerReportHistory");
         // No FK to mutable report metadata: stale/deleted definitions must be
         // denied by the executor without blocking legacy report deletion.
     }
