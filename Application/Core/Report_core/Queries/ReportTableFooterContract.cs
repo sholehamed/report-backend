@@ -200,7 +200,7 @@ public static class ReportTableFooterContract
         }
     }
 
-    private static int NumericScale(TableLayoutField field)
+    internal static int NumericScale(TableLayoutField field)
         =>field.SqlType switch
         {
             48 or 52 or 56 or 127 when field.Scale==0=>0,
@@ -208,9 +208,9 @@ public static class ReportTableFooterContract
             _=>throw Denied()
         };
 
-    private static BigInteger Pow10(int n)=>BigInteger.Pow(10,n);
+    internal static BigInteger Pow10(int n)=>BigInteger.Pow(10,n);
 
-    private static BigInteger ParseUnits(string text,TableLayoutField field,int scale)
+    internal static BigInteger ParseUnits(string text,TableLayoutField field,int scale)
     {
         // Strict invariant decimal notation, no exponent/group separator, whitespace or precision loss.
         if(text.Length is <1 or >40)throw Denied();
@@ -239,7 +239,7 @@ public static class ReportTableFooterContract
         =>b.Count==0||b.Sum.IsZero?null:
             Format(RoundRatio(a.Sum*Pow10(b.Scale+8),b.Sum*Pow10(a.Scale)),6);
 
-    private static BigInteger RoundRatio(BigInteger numerator,BigInteger denominator)
+    internal static BigInteger RoundRatio(BigInteger numerator,BigInteger denominator)
     {
         var sign=numerator.Sign*denominator.Sign;
         var q=BigInteger.DivRem(BigInteger.Abs(numerator),BigInteger.Abs(denominator),out var remainder);
@@ -247,14 +247,14 @@ public static class ReportTableFooterContract
         return sign<0?-q:q;
     }
 
-    private static string Format(BigInteger units,int scale)
+    internal static string Format(BigInteger units,int scale)
     {
         var digits=BigInteger.Abs(units).ToString(Invariant).PadLeft(scale+1,'0');
         if(scale>0)digits=(digits[..^scale]+"."+digits[^scale..]).TrimEnd('0').TrimEnd('.');
         return units.Sign<0?"-"+digits:digits;
     }
 
-    private sealed class NumericStats(int scale)
+    internal sealed class NumericStats(int scale)
     {
         public int Scale{get;}=scale;
         public long Count{get;private set;}
