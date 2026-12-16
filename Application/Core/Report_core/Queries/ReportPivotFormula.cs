@@ -89,6 +89,9 @@ internal static class ReportPivotFormulaContract
             };
         }
         var result=Visit(formula);
-        return result.HasValue?Format(RoundRatio(result.Value.N*Pow10(6),result.Value.D),6):null;
+        if(!result.HasValue)return null;
+        var formatted=Format(RoundRatio(result.Value.N*Pow10(6),result.Value.D),6);
+        if(formatted.Length>128)throw Denied();
+        return formatted;
     }
 }
