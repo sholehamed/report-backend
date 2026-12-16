@@ -78,6 +78,7 @@ public class IndependentReportNswagTests
             ("Pivot/Preview",new[]{"reportGuid","definition","inputs"},new[]{"datasetGuid","sourceRows","columns","rows","columnTotals","grandTotal"}),
             ("Pivot/AdvancedPreview",new[]{"reportGuid","definition","inputs"},new[]{"datasetGuid","sourceRows","measures","columns","rows","columnTotals","grandTotals"}),
             ("Pivot/Save",new[]{"reportGuid","expectedRevisionGuid","pivots","inputs"},new[]{"reportGuid","revisionGuid","document"}),
+            ("Pivot/SavedPreview",new[]{"reportGuid","expectedRevisionGuid","datasetGuid","inputs"},new[]{"reportGuid","revisionGuid","result"}),
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables"}),
