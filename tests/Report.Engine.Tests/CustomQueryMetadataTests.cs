@@ -3557,7 +3557,53 @@ public class CustomQueryMetadataTests
                             Assert.Equal(printSettings,IndependentReportPdfDocument.Build(printSnapshot).PrintSettings);
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,tableOnly.RevisionGuid,
                                 tableOnly.Document with{PrintSettings=printSettings with{BodySizePt=13}},null));
-                            visibleLayout=await layoutStore.SavePrintSettings(wideSaved.Guid,tableOnly.RevisionGuid,null,null);
+                            // RPT-37g: independent pivot metadata shares layout CAS without replacing tables or print settings.
+                            var persistedSchema=wideSaved.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                            var persistedRow=TableLayoutField.From(persistedSchema.Columns[0]);
+                            var persistedColumn=TableLayoutField.From(persistedSchema.Columns[^1]);
+                            var persistedCount=new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows");
+                            var persistedSum=new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",persistedColumn);
+                            var persistedFormula=new ReportPivotMeasure(Guid.NewGuid(),"نسبت","formula",
+                                Formula:new("divide",Left:new("measure",MeasureGuid:persistedSum.MeasureGuid),
+                                    Right:new("measure",MeasureGuid:persistedCount.MeasureGuid)));
+                            var persistedPivot=new ReportAdvancedPivotDefinition(2,persistedSchema.DatasetGuid,
+                                new[]{persistedRow},new[]{persistedColumn},new[]{persistedCount,persistedSum,persistedFormula})
+                                {RowSubtotals=true,ColumnSubtotals=true};
+                            config["Report:EnableIndependentPivotPreview"]="false";
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,tableOnly.RevisionGuid,new[]{persistedPivot},null));
+                            config["Report:EnableIndependentPivotPreview"]="true";
+                            try
+                            {
+                                var pivotSaved=await layoutStore.SavePivots(wideSaved.Guid,tableOnly.RevisionGuid,new[]{persistedPivot},null);
+                                Assert.NotEqual(tableOnly.RevisionGuid,pivotSaved.RevisionGuid);
+                                Assert.Equal(printSettings,pivotSaved.Document.PrintSettings);
+                                Assert.Equal(tableOnly.Document.Tables.Count,pivotSaved.Document.Tables.Count);
+                                var reopenedPivot=(await layoutStore.Open(wideSaved.Guid,null))!;
+                                Assert.Equal(pivotSaved.RevisionGuid,reopenedPivot.RevisionGuid);
+                                var savedPivot=Assert.Single(reopenedPivot.Document.Pivots!);
+                                Assert.Equal(persistedPivot.DatasetGuid,savedPivot.DatasetGuid);
+                                Assert.True(savedPivot.RowSubtotals);Assert.True(savedPivot.ColumnSubtotals);
+                                Assert.Equal(persistedPivot.RowDimensions.ToArray(),savedPivot.RowDimensions.ToArray());
+                                Assert.Equal(persistedPivot.ColumnDimensions.ToArray(),savedPivot.ColumnDimensions.ToArray());
+                                Assert.Equal(persistedPivot.Measures.ToArray(),savedPivot.Measures.ToArray());
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,tableOnly.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,pivotSaved.RevisionGuid,new[]{persistedPivot,persistedPivot},null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,pivotSaved.RevisionGuid,new[]{persistedPivot with{DatasetGuid=Guid.NewGuid()}},null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,pivotSaved.RevisionGuid,
+                                    new IndependentLayoutDocument(1,pivotSaved.Document.Tables){Pivots=Array.Empty<ReportAdvancedPivotDefinition>()},null));
+                                var preserved=await layoutStore.Save(wideSaved.Guid,pivotSaved.RevisionGuid,new(1,pivotSaved.Document.Tables),null);
+                                Assert.Equal(persistedFormula,Assert.Single(preserved.Document.Pivots!).Measures[^1]);
+                                Assert.Equal(printSettings,preserved.Document.PrintSettings);
+                                visibleLayout=await layoutStore.SavePrintSettings(wideSaved.Guid,preserved.RevisionGuid,null,null);
+                                Assert.Equal(persistedFormula,Assert.Single(visibleLayout.Document.Pivots!).Measures[^1]);
+                                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SavePivots(wideSaved.Guid,visibleLayout.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null));}
+                                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+                                visibleLayout=await layoutStore.SavePivots(wideSaved.Guid,visibleLayout.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null);
+                                Assert.Null(visibleLayout.Document.Pivots);
+                                Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.Pivots);
+                            }
+                            finally{config["Report:EnableIndependentPivotPreview"]="false";}
                             Assert.Null(visibleLayout.Document.PrintSettings);
                             Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.PrintSettings);
                         }
