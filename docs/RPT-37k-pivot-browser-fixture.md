@@ -1,0 +1,6 @@
+# RPT-37k — isolated pivot browser fixture
+Frontend #88 exact head 48f8ad9d2e22aa9915ec0158510625b265f6007c passed 205/205 mock and 20/20 live plus backend fixture 1/1; merged 0cfce8fc492155f0a55f4268e84a2d2af273b179.
+
+Opt in with REPORT_BINDING_BROWSER_PIVOT=true only during the existing extended layout ready/done handshake. A dedicated disposable saved report reuses the authorized two-dataset wide fixture without mutating layout/print or export reports. HTTP preflight checks disabled flag, save and persisted formula, execution with 104 rows, sum 1283.36 and ratio 12.34, typed empty filter, stale revision, wrong role, missing revision and forbidden client definition, then clears the pivot list. Publish only semantic report/dataset/parameter IDs, the current empty-layout revision and expected aggregates as the pivot fixture. Enable pivot only in the disposable host and reset on exit. The existing paired HTTP workflow requires this preflight; large export data is inserted afterward, so the browser journey must run without export-load mode. No application or production settings changes.
+
+Next frontend increment pins the merged backend fixture and uses real Angular controls against the live API/SQL host. This PR itself tests HTTP preflight, not browser DOM acceptance.
