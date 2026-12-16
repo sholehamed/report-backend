@@ -67,7 +67,7 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         });
         builder.Services.AddAuthorization();
         builder.Services.AddSingleton<IIndependentExportIdentityAuthority>(this);
-        builder.Services.AddScoped<IIndependentExportAuthenticatedCaller,Caller>();
+        builder.Services.AddScoped<IIndependentExportAuthenticatedCaller>(sp=>new Caller(sp.GetRequiredService<IHttpContextAccessor>()));
         builder.Services.AddIndependentExportJobRuntime(options);
         builder.Services.AddIndependentExportJobHostedProcessing();
     }
