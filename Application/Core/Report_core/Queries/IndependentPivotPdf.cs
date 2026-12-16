@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Application.Common.Exceptions;
 
@@ -30,6 +31,15 @@ public static class IndependentPivotPdf
         var bandCount=(groups+perBand-1)/perBand;
         if(bandCount>128)throw Denied();
         var datasets=new List<IndependentPdfDataset>(bandCount);
+        long projectedBytes=0;
+        void Charge(IEnumerable<string?> values)
+        {
+            foreach(var value in values)
+            {
+                projectedBytes+=64L+(value==null?0:Encoding.UTF8.GetByteCount(value));
+                if(projectedBytes>24_000_000)throw Denied();
+            }
+        }
         for(var start=0;start<groups;start+=perBand)
         {
             ct.ThrowIfCancellationRequested();
@@ -46,15 +56,18 @@ public static class IndependentPivotPdf
                 for(var m=0;m<count;m++)
                     headers.Add(new(1,2+g*count+m,1,1,matrix[1][offset+g*count+m]));
             }
+            Charge(headers.Select(h=>h.Text));
             string?[] Slice(string?[] row)
                 =>row.Take(2).Concat(row.Skip(offset).Take(length*count).Select(v=>v??"NULL")).ToArray();
             var rows=new List<IReadOnlyList<string?>>(result.Rows.Count);
             for(var r=2;r<matrix.Count-1;r++)
             {
                 ct.ThrowIfCancellationRequested();
-                rows.Add(Array.AsReadOnly(Slice(matrix[r])));
+                var projected=Slice(matrix[r]);Charge(projected);
+                rows.Add(Array.AsReadOnly(projected));
             }
-            var totals=Slice(matrix[^1]).Select((v,i)=>new IndependentPdfCell(0,i,1,1,v)).ToArray();
+            var totalValues=Slice(matrix[^1]);Charge(totalValues);
+            var totals=totalValues.Select((v,i)=>new IndependentPdfCell(0,i,1,1,v)).ToArray();
             var footer=new IndependentPdfFooter("dataset",1,new[]{new IndependentPdfSummary(
                 result.SourceRows,Array.Empty<IndependentPdfKey>(),totals)});
             var label="بخش جدول متقاطع "+(datasets.Count+1).ToString(CultureInfo.InvariantCulture)+
