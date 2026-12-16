@@ -185,7 +185,7 @@ def validate_xlsx(data):
             validate_rows(rows(), dataset)
 
 
-def validate_pdf(data):
+def validate_pdf(data, score_count=2208):
     require(data.startswith(b"%PDF-"), "Missing PDF signature")
     with tempfile.TemporaryDirectory(prefix="rpt-load-verify-") as work:
         path = pathlib.Path(work) / "report.pdf"
@@ -196,7 +196,7 @@ def validate_pdf(data):
         text = subprocess.check_output(["pdftotext", "-layout", str(path), "-"], text=True, timeout=60)
         # One visible Score column per dataset, no footer on this fixture.
         count = len(re.findall(r"(?<![\d.])12\.34(?![\d.])", text))
-        require(count == 2208, f"Expected 2208 PDF score cells, got {count}")
+        require(count == score_count, f"Expected {score_count} PDF score cells, got {count}")
         require(not re.search(r"(?<![\d.])(?:1\.23|999\.99)(?![\d.])", text),
                 "Filtered or unauthorized value leaked into PDF")
     return pages
@@ -208,7 +208,87 @@ require(any(x["id"] == export["cancelledId"] and x["status"] == "Cancelled" for 
         "Missing pre-seeded cancelled job")
 require(read(history_path, token=export["otherToken"])["items"] == [], "Cross-owner history leak")
 call("/Report/IndependentExportJobsFixture/StartWorker", {}, token=export["otherToken"], expected=404)
-# First enqueue while the worker is disabled; later jobs may start immediately.
+def parameter(parameter_id, value):
+    return dict(parameterId=parameter_id, value=dict(mode="value", values=[value]))
+
+
+def concurrent_batch():
+    # Admit two distinct PDF jobs before enabling either worker. The second
+    # changes a bound parameter and must contain a different number of values.
+    snapshot_path = "/Report/IndependentExportJobsFixture/Snapshot"
+    call(snapshot_path, token=export["otherToken"], expected=404)
+    pdf_input = [parameter(load["minimumParameterId"], "12.34")]
+    specifications = [
+        ("pdf-a", "pdf", pdf_input, 2208),
+        ("pdf-b", "pdf", pdf_input + [parameter(load["rightParameterId"], "12.34")], 3312),
+        ("csv", "csv", [], None),
+        ("xlsx", "xlsx", [], None),
+    ]
+    jobs = {}
+    for label, format, inputs, score_count in specifications:
+        body = dict(reportGuid=export["reportGuid"], expectedRevision=export["revisionGuid"],
+                    format=format, idempotencyKey=str(uuid.uuid4()), inputs=inputs)
+        job = read(root + "/", body)
+        require(job["status"] == "Queued", "Concurrent batch must be queued before startup")
+        jobs[job["id"]] = (label, format, score_count)
+    require(len(jobs) == 4, "Expected four distinct durable jobs")
+
+    def snapshot():
+        return {row["guid"]: row for row in read(snapshot_path) if row["guid"] in jobs}
+
+    queued = snapshot()
+    require(len(queued) == 4 and all(j["status"] == "Queued" and j["attempts"] == 0
+                                   for j in queued.values()), "Invalid initial batch state")
+    peak_running = 0
+    peak_pdf_running = 0
+    with ProcessSampler(process_id) as sampler:
+        started = time.monotonic()
+        call("/Report/IndependentExportJobsFixture/StartWorker", {})
+        deadline = time.monotonic() + 240
+        while True:
+            states = snapshot()
+            require(len(states) == 4, "Missing durable batch job")
+            require(all(j["status"] in ("Queued", "Running", "Succeeded")
+                        for j in states.values()), "Unexpected concurrent batch terminal state")
+            running = [j for j in states.values() if j["status"] == "Running"]
+            peak_running = max(peak_running, len(running))
+            peak_pdf_running = max(peak_pdf_running, sum(j["format"] == "pdf" for j in running))
+            require(len(running) <= 2, "Concurrent queue policy exceeded")
+            if all(j["status"] == "Succeeded" for j in states.values()):
+                require(all(j["attempts"] == 1 for j in states.values()), "Unexpected job retry")
+                break
+            require(time.monotonic() < deadline, "Concurrent batch timed out")
+            time.sleep(0.25)
+        ready = time.monotonic()
+    require(peak_running == 2 and peak_pdf_running == 2,
+            "Did not observe two simultaneously running PDF jobs in one SQL snapshot")
+    for job_id, (label, format, score_count) in jobs.items():
+        status = read(root + "/" + job_id)
+        require(status["status"] == "Succeeded" and status["canDownload"], "Batch output unavailable")
+        data, headers = call(root + "/" + job_id + "/Download")
+        require(len(data) > 100 and "no-store" in headers["Cache-Control"], "Invalid batch download")
+        if format == "pdf":
+            pages = validate_pdf(data, score_count)
+            require(headers.get_content_type() == "application/pdf", "PDF MIME mismatch")
+        elif format == "csv":
+            validate_csv(data)
+            pages = None
+        else:
+            validate_xlsx(data)
+            pages = None
+        call(root + "/" + job_id + "/Download", token=export["otherToken"], expected=404)
+        print("Concurrent export output:", json.dumps(dict(label=label, format=format,
+            bytes=len(data), pages=pages, scoreCells=score_count)), flush=True)
+    print("Concurrent export batch:", json.dumps(dict(jobs=4, peakRunning=peak_running,
+        peakPdfRunning=peak_pdf_running, drainSeconds=round(ready-started, 3),
+        **sampler.report())), flush=True)
+
+
+if load.get("concurrent"):
+    concurrent_batch()
+
+# Retain the single-job measurements. In concurrent mode the renderer is warm
+# after the batch, so these numbers are diagnostic and not a cold-start comparison.
 for format in ("csv", "xlsx", "pdf"):
     inputs = ([dict(parameterId=load["minimumParameterId"], value=dict(mode="value", values=["12.34"]))]
               if format == "pdf" else [])
@@ -219,7 +299,7 @@ for format in ("csv", "xlsx", "pdf"):
         job = read(root + "/", body)
         require(job["status"] == "Queued", "Admission must return durable queued state")
         job_id = job["id"]
-        if format == "csv":
+        if format == "csv" and not load.get("concurrent"):
             call("/Report/IndependentExportJobsFixture/StartWorker", {})
         deadline = time.monotonic() + (240 if format == "pdf" else 90)
         while True:
