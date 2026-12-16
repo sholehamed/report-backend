@@ -163,4 +163,4 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
     }
 }
 
-internal sealed record IndependentSavedExpressionPreview(Guid ReportGuid,Guid RevisionGuid,IndependentExpressionPreview Result);
+public sealed record IndependentSavedExpressionPreview(Guid ReportGuid,Guid RevisionGuid,IndependentExpressionPreview Result);
