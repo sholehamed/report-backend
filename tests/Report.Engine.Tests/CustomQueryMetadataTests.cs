@@ -3594,6 +3594,11 @@ public class CustomQueryMetadataTests
                                 Assert.Equal(persistedSchema.DatasetGuid,executed.Result.DatasetGuid);
                                 Assert.Equal(104,executed.Result.SourceRows);
                                 Assert.Equal(new[]{"104","1283.36","12.34"},executed.Result.GrandTotals.ToArray());
+                                var filteredSaved=await runtimeHandler.Handle(request with{
+                                    Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}},default);
+                                Assert.Equal(0,filteredSaved.Result.SourceRows);
+                                Assert.Empty(filteredSaved.Result.Rows);Assert.Empty(filteredSaved.Result.Columns);
+                                Assert.Equal(new string?[]{"0",null,null},filteredSaved.Result.GrandTotals.ToArray());
                                 Assert.Equal(executed.Result.GrandTotals.ToArray(),Assert.Single(Assert.Single(executed.Result.Rows).Cells).ToArray());
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=tableOnly.RevisionGuid},default));
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>runtimeHandler.Handle(request with{ExpectedRevisionGuid=Guid.Empty},default));
