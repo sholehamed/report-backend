@@ -4512,6 +4512,9 @@ public class CustomQueryMetadataTests
                                 http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
                                 config["Report:CustomQueryAuthorRoles:1"]=null;
                             }
+                            if(browserExports!=null&&printBrowser)
+                                await browserExports.VerifyPivotDownloads(app.Urls.Single(),config,browserPivot.Guid,
+                                    pivotSaved.RevisionGuid!.Value,pivotSchema.DatasetGuid,sharedDecimal.Id);
                             // The browser starts with an empty pivot list and an observed revision.
                             var pivotCleared=await IndependentPost<IndependentLayoutState>("Pivot/Save",
                                 new IndependentPivotSaveCommand(browserPivot.Guid,pivotSaved.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>()));
