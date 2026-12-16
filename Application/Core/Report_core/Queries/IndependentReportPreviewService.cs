@@ -26,7 +26,7 @@ public sealed record IndependentLayoutPreview(Guid ReportGuid,Guid? RevisionGuid
     IReadOnlyList<IndependentRenderedTable> Tables);
 
 // Private authoring preview: computed values only, no raw row/parameter snapshot.
-internal sealed record IndependentExpressionPreview(Guid ReportGuid,Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
+public sealed record IndependentExpressionPreview(Guid ReportGuid,Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
     IReadOnlyList<LayoutExpressionBindingInfo> Symbols,IReadOnlyList<IReadOnlyList<LayoutExpressionValue>> Rows,
     IReadOnlyList<LayoutExpressionValue> Values);
 

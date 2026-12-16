@@ -3716,6 +3716,29 @@ public class CustomQueryMetadataTests
                         {
                             var original=(await layoutStore.Open(wideSaved.Guid,null))!;
                             Assert.Null(original.Document.Expressions);
+                            var expressionApi=new IndependentExpressionHandler(independentStore,layoutStore,independentPreview,layoutRuntime,policy,external,config);
+                            var catalogRequest=new IndependentExpressionCatalogQuery(wideSaved.Guid,exprSchema.DatasetGuid,"row");
+                            var expressionCatalog=await expressionApi.Handle(catalogRequest,default);
+                            Assert.Equal(wideSaved.Guid,expressionCatalog.ReportGuid);
+                            Assert.Equal(exprSchema.Columns.Select(c=>c.Label),expressionCatalog.Fields.Select(c=>c.Label));
+                            Assert.Equal("number",expressionCatalog.Fields[^1].ValueType);
+                            Assert.Contains("sum",expressionCatalog.Fields[^1].Aggregates);
+                            Assert.Contains(expressionCatalog.Parameters,p=>p.ParameterId==sharedDecimal.Id&&p.ValueType=="number");
+                            Assert.Contains(expressionCatalog.Functions,f=>f.Kind=="concat"&&f.ResultType=="text");
+                            Assert.Contains(expressionCatalog.Functions,f=>f.Kind=="if"&&f.Operands.Count==3);
+                            var datasetCatalog=await expressionApi.Handle(catalogRequest with{Scope="dataset"},default);
+                            Assert.All(datasetCatalog.Fields,f=>Assert.Null(f.ValueType));
+                            var validated=await expressionApi.Handle(new IndependentExpressionValidateQuery(wideSaved.Guid,exprProgram),default);
+                            Assert.True(validated.RequiresComplete);
+                            Assert.Equal(exprProgram.Definitions.Select(c=>c.CellGuid),validated.Program.Definitions.Select(c=>c.CellGuid));
+                            Assert.Equal(3,validated.Symbols.Count);
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>expressionApi.Handle(catalogRequest with{DatasetGuid=Guid.NewGuid()},default));
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>expressionApi.Handle(new IndependentExpressionValidateQuery(wideSaved.Guid,
+                                exprProgram with{Definitions=new[]{ExprCell("number",new("reference",ReferenceGuid:Guid.NewGuid()))}}),default));
+                            var draftApi=await expressionApi.Handle(new IndependentExpressionPreviewQuery(wideSaved.Guid,exprProgram),default);
+                            Assert.Equal(new[]{"104","1283.36","0.1"},draftApi.Values.Select(v=>v.Value));
+                            Assert.Null((await layoutStore.Open(wideSaved.Guid,null))!.Document.Expressions);
+
                             config["Report:EnableIndependentLayoutExpressions"]="false";
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram},null));
                             config["Report:EnableIndependentLayoutExpressions"]="true";
@@ -3723,13 +3746,15 @@ public class CustomQueryMetadataTests
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,exprProgram},null));
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,original.RevisionGuid,
                                 original.Document with{Expressions=new[]{exprProgram}},null));
-                            var exprSaved=await layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram},null);
+                            var apiSaved=await expressionApi.Handle(new IndependentExpressionSaveCommand(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram}),default);
+                            var exprSaved=(await layoutStore.Open(wideSaved.Guid,null))!;
+                            Assert.Equal(exprSaved.RevisionGuid,apiSaved.RevisionGuid);
                             Assert.NotEqual(original.RevisionGuid,exprSaved.RevisionGuid);
                             Assert.Equal(2,exprSaved.Document.Expressions!.Count);
                             var exprReopened=(await layoutStore.Open(wideSaved.Guid,null))!;
                             Assert.Equal(exprSaved.RevisionGuid,exprReopened.RevisionGuid);
                             Assert.Equal(exprProgram.Definitions.Select(c=>c.CellGuid),exprReopened.Document.Expressions![0].Definitions.Select(c=>c.CellGuid));
-                            var savedExpr=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null);
+                            var savedExpr=await expressionApi.Handle(new IndependentSavedExpressionPreviewQuery(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset"),default);
                             Assert.Equal(exprSaved.RevisionGuid,savedExpr.RevisionGuid);
                             Assert.Equal(new[]{"104","1283.36","0.1"},savedExpr.Result.Values.Select(c=>c.Value));
                             var savedRows=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"row",null);

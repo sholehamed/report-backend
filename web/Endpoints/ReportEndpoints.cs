@@ -108,6 +108,11 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentAdvancedPivotPreviewQuery,ReportAdvancedPivotResult>(group,"Pivot/AdvancedPreview",IndependentAdvancedPivotPreview);
         MapIndependent<IndependentPivotSaveCommand,IndependentLayoutState>(group,"Pivot/Save",IndependentPivotSave);
         MapIndependent<IndependentSavedPivotPreviewQuery,IndependentSavedPivotPreview>(group,"Pivot/SavedPreview",IndependentSavedPivotPreview);
+        MapIndependent<IndependentExpressionCatalogQuery,IndependentExpressionCatalog>(group,"Expressions/Catalog",IndependentExpressionCatalog);
+        MapIndependent<IndependentExpressionValidateQuery,IndependentExpressionValidation>(group,"Expressions/Validate",IndependentExpressionValidate);
+        MapIndependent<IndependentExpressionPreviewQuery,IndependentExpressionPreview>(group,"Expressions/Preview",IndependentExpressionPreview);
+        MapIndependent<IndependentExpressionSaveCommand,IndependentLayoutState>(group,"Expressions/Save",IndependentExpressionSave);
+        MapIndependent<IndependentSavedExpressionPreviewQuery,IndependentSavedExpressionPreview>(group,"Expressions/SavedPreview",IndependentSavedExpressionPreview);
         MapIndependent<IndependentLayoutOpenQuery,IndependentLayoutState>(group,"Layout/Open",IndependentLayoutOpen);
         MapIndependent<IndependentLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Save",IndependentLayoutSave);
         MapIndependent<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(group,"Layout/Preview",IndependentLayoutPreview);
@@ -236,6 +241,16 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentSavedPivotPreviewQuery,Application.Core.Report_core.Queries.IndependentSavedPivotPreview>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentPivotSave(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentPivotSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentExpressionCatalog(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentExpressionCatalogQuery,Application.Core.Report_core.Queries.IndependentExpressionCatalog>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentExpressionValidate(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentExpressionValidateQuery,Application.Core.Report_core.Queries.IndependentExpressionValidation>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentExpressionPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentExpressionPreviewQuery,Application.Core.Report_core.Queries.IndependentExpressionPreview>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentExpressionSave(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentExpressionSaveCommand,Application.Core.Report_core.Queries.IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentSavedExpressionPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentSavedExpressionPreviewQuery,Application.Core.Report_core.Queries.IndependentSavedExpressionPreview>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutOpen(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutOpenQuery,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutSave(ISender sender,HttpContext context,CancellationToken ct)

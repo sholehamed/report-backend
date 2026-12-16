@@ -25,7 +25,7 @@ internal static class ReportLayoutExpressionBindingContract
         104=>"boolean",
         _=>null
     };
-    private static string? ParameterType(ReportParameterDefinition p)=>p.Cardinality=="single"&&
+    internal static string? ParameterType(ReportParameterDefinition p)=>p.Cardinality=="single"&&
         p.Presentation?.Visibility is ("visible" or "readonly")&&p.ValueSource is ("free" or "manual" or "table" or "query")
         ?p.Type switch{"integer" or "decimal"=>"number","text"=>"text","boolean"=>"boolean",_=>null}:null;
 

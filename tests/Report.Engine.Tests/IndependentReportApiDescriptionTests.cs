@@ -50,6 +50,11 @@ public class IndependentReportApiDescriptionTests
             ("Pivot/AdvancedPreview",typeof(IndependentAdvancedPivotPreviewQuery),typeof(ReportAdvancedPivotResult)),
             ("Pivot/Save",typeof(IndependentPivotSaveCommand),typeof(IndependentLayoutState)),
             ("Pivot/SavedPreview",typeof(IndependentSavedPivotPreviewQuery),typeof(IndependentSavedPivotPreview)),
+            ("Expressions/Catalog",typeof(IndependentExpressionCatalogQuery),typeof(IndependentExpressionCatalog)),
+            ("Expressions/Validate",typeof(IndependentExpressionValidateQuery),typeof(IndependentExpressionValidation)),
+            ("Expressions/Preview",typeof(IndependentExpressionPreviewQuery),typeof(IndependentExpressionPreview)),
+            ("Expressions/Save",typeof(IndependentExpressionSaveCommand),typeof(IndependentLayoutState)),
+            ("Expressions/SavedPreview",typeof(IndependentSavedExpressionPreviewQuery),typeof(IndependentSavedExpressionPreview)),
             ("Layout/Open",typeof(IndependentLayoutOpenQuery),typeof(IndependentLayoutState)),
             ("Layout/Save",typeof(IndependentLayoutSaveCommand),typeof(IndependentLayoutState)),
             ("Layout/Preview",typeof(IndependentLayoutPreviewQuery),typeof(IndependentLayoutPreview)),
@@ -100,6 +105,21 @@ public class IndependentReportApiDescriptionTests
             using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             Assert.Equal("message",Assert.Single(json.RootElement.EnumerateObject()).Name);
             Assert.False(string.IsNullOrWhiteSpace(json.RootElement.GetProperty("message").GetString()));
+        }
+        // Strict expression envelopes must reject client-supplied runtime values and
+        // missing CAS revisions before the application handler is resolved.
+        foreach(var item in new[]{
+            (Route:"Expressions/Save",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expressions\":[]}"),
+            (Route:"Expressions/SavedPreview",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"datasetGuid\":\"00000000-0000-0000-0000-000000000002\",\"scope\":\"row\"}"),
+            (Route:"Expressions/Preview",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"rows\":[]}"),
+            (Route:"Expressions/Validate",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"program\":{\"contractVersion\":1,\"datasetGuid\":\"00000000-0000-0000-0000-000000000002\",\"scope\":\"row\",\"bindings\":[],\"definitions\":[],\"authorizedSymbols\":[]}}")})
+        {
+            using var content=new StringContent(item.Body,Encoding.UTF8,"application/json");
+            using var response=await http.PostAsync("/Report/Report/Designer/IndependentReports/"+item.Route,content);
+            Assert.Equal(HttpStatusCode.BadRequest,response.StatusCode);
+            Assert.True(response.Headers.CacheControl?.NoStore==true);
+            using var json=JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            Assert.Equal("message",Assert.Single(json.RootElement.EnumerateObject()).Name);
         }
         await app.StopAsync();
     }
