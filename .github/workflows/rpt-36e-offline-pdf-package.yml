@@ -103,13 +103,14 @@ jobs:
           # The actual renderer uses the package browser and driver, not the
           # test build's driver or any globally downloaded browser.
           sudo unshare --net -- runuser -u "$(id -un)" -- env \
-            PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-/usr/share/dotnet}" \
+            -u PLAYWRIGHT_NODEJS_PATH PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-/usr/share/dotnet}" \
             REPORT_PDF_BUNDLE_ROOT="$target/Resources" \
             REPORT_PDF_REQUIRE_BUNDLE=true REPORT_PDF_REQUIRE_TOOLS=true \
             REPORT_PDF_SANDBOX=false PLAYWRIGHT_DRIVER_SEARCH_PATH="$target" \
             PLAYWRIGHT_BROWSERS_PATH="$cache" PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 \
             bash -c 'set -euo pipefail
-              test "$(ls /sys/class/net)" = lo
+              test "$(ip -o link show | wc -l)" -eq 1
+              ip -o link show lo >/dev/null
               test -z "$(ip route show)"
               dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests'
           test -z "$(ls -A "$cache")"
