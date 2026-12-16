@@ -4466,10 +4466,17 @@ public class CustomQueryMetadataTests
                             Assert.Equal(pivotSaved.RevisionGuid,pivotResult.RevisionGuid);
                             Assert.Equal(104,pivotResult.Result.SourceRows);
                             Assert.Equal(new[]{"104","1283.36","12.34"},pivotResult.Result.GrandTotals.ToArray());
+                            var pivotCsv=IndependentPivotCsv.Render(pivotResult);
+                            Assert.Equal(new byte[]{0xef,0xbb,0xbf},pivotCsv.Take(3).ToArray());
+                            var pivotCsvText=System.Text.Encoding.UTF8.GetString(pivotCsv,3,pivotCsv.Length-3);
+                            Assert.Contains("میانگین ترکیبی",pivotCsvText);
+                            Assert.EndsWith("\"104\",\"1283.36\",\"12.34\"\r\n",pivotCsvText);
                             var pivotEmpty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",pivotRequest with{
                                 Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
                             Assert.Equal(0,pivotEmpty.Result.SourceRows);
                             Assert.Equal(new string?[]{"0",null,null},pivotEmpty.Result.GrandTotals.ToArray());
+                            var emptyPivotCsv=System.Text.Encoding.UTF8.GetString(IndependentPivotCsv.Render(pivotEmpty));
+                            Assert.EndsWith("\"جمع کل\",\"\",\"0\",\"\",\"\"\r\n",emptyPivotCsv);
                             await IndependentDenied("Pivot/SavedPreview",pivotRequest with{ExpectedRevisionGuid=Guid.NewGuid()});
                             await IndependentDenied("Pivot/Save",pivotSave);
                             await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=pivotSchema.DatasetGuid});
