@@ -1,9 +1,11 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Application.Common.Exceptions;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record ReportPivotMeasure(Guid MeasureGuid,string Label,string Operation,TableLayoutField? Value=null);
+public sealed record ReportPivotMeasure(Guid MeasureGuid,string Label,string Operation,TableLayoutField? Value=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ReportPivotFormula? Formula=null);
 public sealed record ReportAdvancedPivotDefinition(int ContractVersion,Guid DatasetGuid,
     IReadOnlyList<TableLayoutField> RowDimensions,IReadOnlyList<TableLayoutField> ColumnDimensions,
     IReadOnlyList<ReportPivotMeasure> Measures);
@@ -45,17 +47,29 @@ public static class ReportAdvancedPivotContract
             if(measure==null||measure.MeasureGuid==Guid.Empty||!ids.Add(measure.MeasureGuid)||
                 string.IsNullOrWhiteSpace(measure.Label)||measure.Label.Length>256||
                 measure.Label.Any(char.IsControl))throw Denied();
-            _=ReportPivotContract.Freeze(schema,new(1,definition.DatasetGuid,rows[0],columns[0],measure.Operation,measure.Value));
+            if(measure.Operation=="formula")
+            {
+                if(measure.Value!=null||measure.Formula==null)throw Denied();
+            }
+            else
+            {
+                if(measure.Formula!=null)throw Denied();
+                _=ReportPivotContract.Freeze(schema,new(1,definition.DatasetGuid,rows[0],columns[0],measure.Operation,measure.Value));
+            }
             measures[i]=measure with{Label=measure.Label.Trim()};
         }
+        var baseIds=measures.Where(m=>m.Operation!="formula").Select(m=>m.MeasureGuid).ToHashSet();
+        for(var i=0;i<measures.Length;i++)
+            if(measures[i].Operation=="formula")
+                measures[i]=measures[i] with{Formula=ReportPivotFormulaContract.Freeze(measures[i].Formula,baseIds)};
         return definition with{RowDimensions=Array.AsReadOnly(rows),ColumnDimensions=Array.AsReadOnly(columns),
             Measures=Array.AsReadOnly(measures)};
     }
 
-    private sealed class AxisEntry(string?[] key,ReportPivotContract.Measure[] totals)
+    private sealed class AxisEntry(string?[] key,ReportPivotContract.Measure?[] totals)
     {
         public string?[] Key{get;}=key;
-        public ReportPivotContract.Measure[] Totals{get;}=totals;
+        public ReportPivotContract.Measure?[] Totals{get;}=totals;
     }
     private sealed class TupleComparer:IComparer<string?[]>
     {
@@ -79,17 +93,28 @@ public static class ReportAdvancedPivotContract
         ct.ThrowIfCancellationRequested();
         var def=Freeze(schema,requested);
         if(rows==null||rows.Count>ReportTableFooterContract.MaxRows)throw Denied();
-        var plans=def.Measures.Select(m=>new ReportPivotDefinition(1,def.DatasetGuid,def.RowDimensions[0],
+        var plans=def.Measures.Select(m=>m.Operation=="formula"?null:new ReportPivotDefinition(1,def.DatasetGuid,def.RowDimensions[0],
             def.ColumnDimensions[0],m.Operation,m.Value)).ToArray();
-        ReportPivotContract.Measure[] NewMeasures()=>plans.Select(p=>new ReportPivotContract.Measure(p)).ToArray();
-        IReadOnlyList<string?> Finish(ReportPivotContract.Measure[] list)=>Array.AsReadOnly(list.Select(m=>m.Result()).ToArray());
-        void Add(ReportPivotContract.Measure[] list,IReadOnlyList<string?> row)
+        var indices=def.Measures.Select((m,i)=>(m.MeasureGuid,Index:i)).ToDictionary(x=>x.MeasureGuid,x=>x.Index);
+        ReportPivotContract.Measure?[] NewMeasures()=>plans.Select(p=>p==null?null:new ReportPivotContract.Measure(p)).ToArray();
+        IReadOnlyList<string?> Finish(ReportPivotContract.Measure?[] list)
         {
-            foreach(var m in list)m.Add(row);
+            var values=new string?[plans.Length];
+            for(var i=0;i<values.Length;i++)
+            {
+                var formula=def.Measures[i].Formula;
+                values[i]=formula==null?list[i]!.Result():
+                    ReportPivotFormulaContract.Evaluate(formula,id=>list[indices[id]]!.Exact());
+            }
+            return Array.AsReadOnly(values);
+        }
+        void Add(ReportPivotContract.Measure?[] list,IReadOnlyList<string?> row)
+        {
+            foreach(var m in list)m?.Add(row);
         }
         var rowKeys=new Dictionary<string,AxisEntry>(StringComparer.Ordinal);
         var colKeys=new Dictionary<string,AxisEntry>(StringComparer.Ordinal);
-        var cells=new Dictionary<(string Row,string Column),ReportPivotContract.Measure[]>();
+        var cells=new Dictionary<(string Row,string Column),ReportPivotContract.Measure?[]>();
         var grand=NewMeasures();
         string GetKey(Dictionary<string,AxisEntry> map,IReadOnlyList<TableLayoutField> fields,
             IReadOnlyList<string?> row,int limit)

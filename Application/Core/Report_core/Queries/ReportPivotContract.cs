@@ -56,6 +56,20 @@ public static class ReportPivotContract
             if(numeric==null){count++;return;}
             numeric.Add(ParseUnits(value,definition.Value,numeric.Scale));
         }
+        internal (System.Numerics.BigInteger Numerator,System.Numerics.BigInteger Denominator)? Exact()
+        {
+            if(numeric==null)return (count,1);
+            if(numeric.Count==0)return null;
+            var denominator=Pow10(numeric.Scale);
+            return definition.Operation switch
+            {
+                "sum"=>(numeric.Sum,denominator),
+                "min"=>(numeric.Min,denominator),
+                "max"=>(numeric.Max,denominator),
+                "avg"=>(numeric.Sum,denominator*numeric.Count),
+                _=>throw Denied()
+            };
+        }
         public string? Result()
         {
             if(numeric==null)return count.ToString(CultureInfo.InvariantCulture);
