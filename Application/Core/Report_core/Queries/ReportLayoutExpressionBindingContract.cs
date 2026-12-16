@@ -46,18 +46,26 @@ internal static class ReportLayoutExpressionBindingContract
         internal IReadOnlyList<LayoutExpressionValue> Evaluate(Guid actualReport,IndependentDatasetSchema actualSchema,
             IReadOnlyList<IReadOnlyList<string?>> rows,bool complete,int? rowIndex,ReportParameterBindings bound,
             CancellationToken ct=default)
+            =>Prepare(actualReport,actualSchema,rows,complete,bound,ct).Evaluate(rowIndex,ct);
+
+        // A prepared snapshot is private to one authorized execution, not a shared cache.
+        // Freeze row collections and bind parameters/aggregate fractions once, before rendering.
+        internal Prepared Prepare(Guid actualReport,IndependentDatasetSchema actualSchema,
+            IReadOnlyList<IReadOnlyList<string?>> rows,bool complete,ReportParameterBindings bound,CancellationToken ct=default)
         {
             ct.ThrowIfCancellationRequested();
             if(actualReport!=reportGuid||actualSchema==null||actualSchema.DatasetGuid!=schema.DatasetGuid||
                 actualSchema.Columns==null||!actualSchema.Columns.SequenceEqual(schema.Columns)||
                 rows==null||rows.Count>MaxRows||(!complete&&rows.Count>MaxVisibleRows)||
-                (RequiresComplete&&!complete)||bound==null||bound.SqlValues==null||bound.FilterValues==null||bound.FilterValues.Count!=0||
-                (Program.Scope=="row"?rowIndex==null||rowIndex.Value<0||rowIndex.Value>=rows.Count:rowIndex!=null))throw Denied();
+                (RequiresComplete&&!complete)||bound==null||bound.SqlValues==null||bound.FilterValues==null||bound.FilterValues.Count!=0)throw Denied();
+            var frozen=new List<IReadOnlyList<string?>>(rows.Count);
             foreach(var row in rows)
             {
                 ct.ThrowIfCancellationRequested();
                 if(row==null||row.Count!=schema.Columns.Count)throw Denied();
+                frozen.Add(Array.AsReadOnly(row.ToArray()));
             }
+            if(frozen.Count!=rows.Count)throw Denied();
             var scalar=new Dictionary<Guid,string?>();
             var exact=new Dictionary<Guid,(BigInteger N,BigInteger D)?>();
             foreach(var item in bindings)
@@ -66,17 +74,41 @@ internal static class ReportLayoutExpressionBindingContract
                 var b=item.Binding;
                 if(b.SourceKind=="parameter")
                     scalar.Add(b.SymbolGuid,ReadParameter(item.Parameter!,bound));
-                else if(b.SourceKind=="field")
-                {
-                    var field=b.Field!;
-                    var raw=rows[rowIndex!.Value][field.Ordinal-1];
-                    if(raw==null&&!field.Nullable)throw Denied();
-                    scalar.Add(b.SymbolGuid,FieldValue(field,item.Info.ValueType,raw));
-                }
-                else
-                    exact.Add(b.SymbolGuid,Aggregate(b,rows,ct));
+                else if(b.SourceKind=="aggregate")
+                    exact.Add(b.SymbolGuid,Aggregate(b,frozen,ct));
             }
-            return expression.EvaluateExact(scalar,exact,ct);
+            return new Prepared(Program.Scope,frozen.AsReadOnly(),bindings.Where(b=>b.Binding.SourceKind=="field").ToArray(),
+                scalar,exact,expression);
+        }
+    }
+
+    internal sealed class Prepared
+    {
+        private readonly string scope;
+        private readonly IReadOnlyList<IReadOnlyList<string?>> rows;
+        private readonly Bound[] fields;
+        private readonly Dictionary<Guid,string?> scalar;
+        private readonly Dictionary<Guid,(BigInteger N,BigInteger D)?> exact;
+        private readonly ReportLayoutExpressionContract.Plan expression;
+        internal Prepared(string scope,IReadOnlyList<IReadOnlyList<string?>> rows,Bound[] fields,
+            Dictionary<Guid,string?> scalar,Dictionary<Guid,(BigInteger N,BigInteger D)?> exact,
+            ReportLayoutExpressionContract.Plan expression)
+        {this.scope=scope;this.rows=rows;this.fields=fields;this.scalar=scalar;this.exact=exact;this.expression=expression;}
+
+        internal IReadOnlyList<LayoutExpressionValue> Evaluate(int? rowIndex,CancellationToken ct=default)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(scope=="row"?rowIndex==null||rowIndex.Value<0||rowIndex.Value>=rows.Count:rowIndex!=null)throw Denied();
+            var values=new Dictionary<Guid,string?>(scalar);
+            foreach(var item in fields)
+            {
+                ct.ThrowIfCancellationRequested();
+                var field=item.Binding.Field!;
+                var raw=rows[rowIndex!.Value][field.Ordinal-1];
+                if(raw==null&&!field.Nullable)throw Denied();
+                values.Add(item.Binding.SymbolGuid,FieldValue(field,item.Info.ValueType,raw));
+            }
+            return expression.EvaluateExact(values,exact,ct);
         }
     }
 
