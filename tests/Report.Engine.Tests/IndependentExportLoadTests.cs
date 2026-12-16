@@ -178,11 +178,29 @@ public sealed class IndependentExportLoadTests(ITestOutputHelper output)
             var memoryBefore=GC.GetTotalMemory(false);
             long sampledHeap=memoryBefore;
             int peakRunning=0;
+            // The read-only observer can itself become a SQL deadlock victim
+            // while serializable claims and heartbeats are running. Retry only
+            // the aborted observation, using a fresh context and the same budget.
+            async Task<T> Observe<T>(Func<ApplicationDbContext,Task<T>> read)
+            {
+                for(var attempt=0;;attempt++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    try
+                    {
+                        await using var db=new ApplicationDbContext(options,null!);
+                        return await read(db);
+                    }
+                    catch(SqlException ex) when(ex.Number==1205&&attempt<5)
+                    {
+                        await Task.Delay(TimeSpan.FromMilliseconds(50*(attempt+1)),ct);
+                    }
+                }
+            }
             async Task<(int Running,int Succeeded)> Snapshot()
             {
-                await using var db=new ApplicationDbContext(options,null!);
-                var states=await db.IndependentExportJob.AsNoTracking()
-                    .Select(j=>new{j.Status,j.OrganizationGuid}).ToListAsync(ct);
+                var states=await Observe(db=>db.IndependentExportJob.AsNoTracking()
+                    .Select(j=>new{j.Status,j.OrganizationGuid}).ToListAsync(ct));
                 var running=states.Where(j=>j.Status=="Running").ToArray();
                 Assert.InRange(running.Length,0,3);
                 Assert.All(running.GroupBy(j=>j.OrganizationGuid),group=>Assert.Single(group));
@@ -202,8 +220,7 @@ public sealed class IndependentExportLoadTests(ITestOutputHelper output)
             // while every running slot is occupied. No fourth lease may appear.
             while(true)
             {
-                await using var db=new ApplicationDbContext(options,null!);
-                var renewed=await db.IndependentExportJob.CountAsync(j=>j.Status=="Running"&&j.Revision>=3,ct);
+                var renewed=await Observe(db=>db.IndependentExportJob.CountAsync(j=>j.Status=="Running"&&j.Revision>=3,ct));
                 if(renewed==3)break;
                 await Task.Delay(100,ct);
             }

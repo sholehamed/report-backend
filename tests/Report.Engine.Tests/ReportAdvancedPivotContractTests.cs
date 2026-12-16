@@ -79,6 +79,66 @@ public class ReportAdvancedPivotContractTests
     }
 
     [Fact]
+    public void HierarchicalSubtotalsRecomputeEveryIntersectionAndCalculatedMeasure()
+    {
+        var (schema,def)=Setup();
+        var count=def.Measures[0];var average=def.Measures[2];
+        var formula=new ReportPivotMeasure(Guid.NewGuid(),"بازسازی مجموع","formula",
+            Formula:new("multiply",Left:new("measure",MeasureGuid:count.MeasureGuid),
+                Right:new("measure",MeasureGuid:average.MeasureGuid)));
+        def=def with{RowSubtotals=true,ColumnSubtotals=true,Measures=def.Measures.Append(formula).ToArray()};
+        var data=new[]{
+            new[]{"A","1","X","1","10"},new[]{"A","1","X","1","20"},
+            new[]{"A","2","X","2","30"},new[]{"B","1","X","1","100"},
+            new[]{"B","1","Y","1","40"}};
+        var result=ReportAdvancedPivotContract.Evaluate(schema,def,data);
+        Assert.Equal(5,result.SourceRows);
+        Assert.Equal(5,result.Rows.Count);Assert.Equal(5,result.Columns.Count);
+        Assert.Equal(new[]{"A","1"},result.Rows[0].Key);
+        Assert.Equal(new[]{"A","2"},result.Rows[1].Key);
+        Assert.Equal(new[]{"A"},result.Rows[2].Key);
+        Assert.Equal(new[]{"B","1"},result.Rows[3].Key);
+        Assert.Equal(new[]{"B"},result.Rows[4].Key);
+        Assert.Equal(new[]{"X","1"},result.Columns[0]);
+        Assert.Equal(new[]{"X","2"},result.Columns[1]);
+        Assert.Equal(new[]{"X"},result.Columns[2]);
+        Assert.Equal(new[]{"Y","1"},result.Columns[3]);
+        Assert.Equal(new[]{"Y"},result.Columns[4]);
+        Assert.Equal(new[]{"3","60","20","60"},result.Rows[2].Cells[2]);
+        Assert.Equal(new[]{"3","60","20","60"},result.Rows[2].Totals);
+        Assert.Equal(new[]{"4","160","40","160"},result.ColumnTotals[2]);
+        Assert.Equal(new[]{"5","200","40","200"},result.GrandTotals);
+        Assert.Equal(new string?[]{"0",null,null,null},result.Rows[2].Cells[4]);
+        var old=ReportAdvancedPivotContract.Evaluate(schema,def with{RowSubtotals=false,ColumnSubtotals=false},data);
+        Assert.Equal(3,old.Rows.Count);Assert.Equal(3,old.Columns.Count);
+        Assert.Equal(old.GrandTotals.ToArray(),result.GrandTotals.ToArray());
+        var rowOnly=ReportAdvancedPivotContract.Evaluate(schema,def with{ColumnSubtotals=false},data);
+        Assert.Equal(5,rowOnly.Rows.Count);Assert.Equal(3,rowOnly.Columns.Count);
+        var colOnly=ReportAdvancedPivotContract.Evaluate(schema,def with{RowSubtotals=false},data);
+        Assert.Equal(3,colOnly.Rows.Count);Assert.Equal(5,colOnly.Columns.Count);
+    }
+
+    [Fact]
+    public void PrefixKeysAreDistinctFromNullLeavesAndExpandedMatrixBudgetIsEnforced()
+    {
+        var (schema,def)=Setup();
+        var result=ReportAdvancedPivotContract.Evaluate(schema,def with{RowSubtotals=true},
+            new string?[][]{new string?[]{null,null,"X","1","10"},new string?[]{null,"","X","1","20"}});
+        Assert.Equal(3,result.Rows.Count);
+        Assert.Equal(new string?[]{null,null},result.Rows[0].Key);
+        Assert.Equal(new string?[]{null,""},result.Rows[1].Key);
+        Assert.Equal(new string?[]{null},result.Rows[2].Key);
+        Assert.Equal(new[]{"2","30","15"},result.Rows[2].Totals);
+        // 128*32*8 fits the old matrix budget. Distinct proper prefixes
+        // double both axes; the expanded matrix must reject instead of truncating.
+        var large=def with{Measures=Enumerable.Range(0,8).Select(i=>def.Measures[0] with{MeasureGuid=Guid.NewGuid()}).ToArray()};
+        var data=Enumerable.Range(0,128).Select(i=>new[]{i.ToString(),"1",(i%32).ToString(),"1","1"}).ToArray();
+        Assert.Equal(128,ReportAdvancedPivotContract.Evaluate(schema,large,data).Rows.Count);
+        Assert.Throws<ServiceExeption>(()=>ReportAdvancedPivotContract.Evaluate(schema,
+            large with{RowSubtotals=true,ColumnSubtotals=true},data));
+    }
+
+    [Fact]
     public void EmptyAndExcessiveMatricesDoNotReturnPartialResults()
     {
         var (schema,def)=Setup();

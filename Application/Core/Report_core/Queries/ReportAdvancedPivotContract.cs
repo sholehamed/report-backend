@@ -8,7 +8,13 @@ public sealed record ReportPivotMeasure(Guid MeasureGuid,string Label,string Ope
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] ReportPivotFormula? Formula=null);
 public sealed record ReportAdvancedPivotDefinition(int ContractVersion,Guid DatasetGuid,
     IReadOnlyList<TableLayoutField> RowDimensions,IReadOnlyList<TableLayoutField> ColumnDimensions,
-    IReadOnlyList<ReportPivotMeasure> Measures);
+    IReadOnlyList<ReportPivotMeasure> Measures)
+{
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RowSubtotals{get;init;}
+    [JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ColumnSubtotals{get;init;}
+}
 public sealed record ReportAdvancedPivotRow(IReadOnlyList<string?> Key,IReadOnlyList<IReadOnlyList<string?>> Cells,
     IReadOnlyList<string?> Totals);
 public sealed record ReportAdvancedPivotResult(Guid DatasetGuid,long SourceRows,IReadOnlyList<ReportPivotMeasure> Measures,
@@ -83,7 +89,8 @@ public static class ReportAdvancedPivotContract
                 var cmp=StringComparer.Ordinal.Compare(a[i],b[i]);
                 if(cmp!=0)return cmp;
             }
-            return a.Length.CompareTo(b.Length);
+            // A proper prefix represents a subtotal and follows its descendants.
+            return b.Length.CompareTo(a.Length);
         }
     }
 
@@ -116,8 +123,10 @@ public static class ReportAdvancedPivotContract
         var colKeys=new Dictionary<string,AxisEntry>(StringComparer.Ordinal);
         var cells=new Dictionary<(string Row,string Column),ReportPivotContract.Measure?[]>();
         var grand=NewMeasures();
-        string GetKey(Dictionary<string,AxisEntry> map,IReadOnlyList<TableLayoutField> fields,
-            IReadOnlyList<string?> row,int limit)
+        var rowLeaves=new HashSet<string>(StringComparer.Ordinal);
+        var colLeaves=new HashSet<string>(StringComparer.Ordinal);
+        IReadOnlyList<string> GetKeys(Dictionary<string,AxisEntry> map,HashSet<string> leaves,
+            IReadOnlyList<TableLayoutField> fields,IReadOnlyList<string?> row,int limit,bool subtotals)
         {
             var values=fields.Select(f=>row[f.Ordinal-1]).ToArray();
             if(values.Any(v=>v?.Length>256))throw Denied();
@@ -131,23 +140,36 @@ public static class ReportAdvancedPivotContract
                             if(!char.IsHighSurrogate(value[i])||i+1>=value.Length||!char.IsLowSurrogate(value[i+1]))throw Denied();
                             i++;
                         }
-            var key=JsonSerializer.Serialize(values);
-            if(!map.ContainsKey(key))
+            var leaf=JsonSerializer.Serialize(values);
+            if(leaves.Add(leaf)&&leaves.Count>limit)throw Denied();
+            var keys=new List<string>(fields.Count);
+            for(var length=values.Length;length>=(subtotals?1:values.Length);length--)
             {
-                if(map.Count>=limit)throw Denied();
-                map.Add(key,new(values,NewMeasures()));
+                var prefix=length==values.Length?values:values[..length];
+                var key=length==values.Length?leaf:JsonSerializer.Serialize(prefix);
+                if(!map.ContainsKey(key))map.Add(key,new(prefix,NewMeasures()));
+                keys.Add(key);
             }
-            return key;
+            return keys;
         }
         foreach(var row in rows)
         {
             ct.ThrowIfCancellationRequested();
             if(row==null||row.Count!=schema.Columns.Count)throw Denied();
-            var r=GetKey(rowKeys,def.RowDimensions,row,ReportPivotContract.MaxRowCategories);
-            var c=GetKey(colKeys,def.ColumnDimensions,row,ReportPivotContract.MaxColumnCategories);
+            var rowScopes=GetKeys(rowKeys,rowLeaves,def.RowDimensions,row,ReportPivotContract.MaxRowCategories,def.RowSubtotals);
+            var columnScopes=GetKeys(colKeys,colLeaves,def.ColumnDimensions,row,ReportPivotContract.MaxColumnCategories,def.ColumnSubtotals);
             if((long)(rowKeys.Count+1)*(colKeys.Count+1)*plans.Length>MaxValues)throw Denied();
-            if(!cells.TryGetValue((r,c),out var measures))cells.Add((r,c),measures=NewMeasures());
-            Add(measures,row);Add(rowKeys[r].Totals,row);Add(colKeys[c].Totals,row);Add(grand,row);
+            foreach(var r in rowScopes)
+            {
+                Add(rowKeys[r].Totals,row);
+                foreach(var c in columnScopes)
+                {
+                    if(!cells.TryGetValue((r,c),out var measures))cells.Add((r,c),measures=NewMeasures());
+                    Add(measures,row);
+                }
+            }
+            foreach(var c in columnScopes)Add(colKeys[c].Totals,row);
+            Add(grand,row);
         }
         var comparer=new TupleComparer();
         var orderedRows=rowKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();

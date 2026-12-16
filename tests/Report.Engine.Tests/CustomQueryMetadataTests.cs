@@ -3616,6 +3616,14 @@ public class CustomQueryMetadataTests
                             advanced with{Measures=advanced.Measures.Append(calculated).ToArray()},null);
                         Assert.Equal(104,calculatedResult.SourceRows);
                         Assert.Equal(new[]{"104","1283.36","12.34","1283.36"},calculatedResult.GrandTotals);
+                        // One-dimensional axes have no intermediate prefix, even when enabled.
+                        var subtotalFlags=await independentPreview.PreviewAdvancedPivot(wideSaved.Guid,
+                            advanced with{RowSubtotals=true,ColumnSubtotals=true,
+                                Measures=advanced.Measures.Append(calculated).ToArray()},null);
+                        Assert.Equal(104,subtotalFlags.SourceRows);
+                        Assert.Single(subtotalFlags.Rows);Assert.Single(subtotalFlags.Columns);
+                        Assert.Equal(calculatedResult.GrandTotals.ToArray(),subtotalFlags.GrandTotals.ToArray());
+                        Assert.Equal(calculatedResult.GrandTotals.ToArray(),Assert.Single(Assert.Single(subtotalFlags.Rows).Cells).ToArray());
                         var filtered=await independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,
                             new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
                         Assert.Equal(0,filtered.SourceRows);Assert.Equal("0",filtered.GrandTotal);Assert.Empty(filtered.Rows);
