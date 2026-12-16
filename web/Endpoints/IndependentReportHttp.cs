@@ -21,14 +21,15 @@ public static class IndependentReportHttp
     private static IResult Failed()=>Results.Json(new IndependentReportHttpError("عملیات گزارش مستقل ناموفق بود."),statusCode:500);
 
     public static async Task<IResult> Run<TRequest,TResponse>(HttpContext context,
-        Func<TRequest,CancellationToken,Task<TResponse>> work,CancellationToken ct)
+        Func<TRequest,CancellationToken,Task<TResponse>> work,CancellationToken ct,
+        Func<TResponse,IResult>? success=null,int timeoutSeconds=25)
         where TRequest:class
     {
         context.Response.Headers.CacheControl="no-store";
         try
         {
             using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct,context.RequestAborted);
-            budget.CancelAfter(TimeSpan.FromSeconds(25));
+            budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
             var token=budget.Token;
             token.ThrowIfCancellationRequested();
             if(context.Request.ContentLength is >MaxBodyBytes)return TooLarge();
@@ -48,7 +49,8 @@ public static class IndependentReportHttp
             if(request==null)return Invalid();
             token.ThrowIfCancellationRequested();
             // The service owns commit completion: do not convert successful work to a late timeout.
-            return Results.Ok(await work(request,token));
+            var response=await work(request,token);
+            return success==null?Results.Ok(response):success(response);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested||context.RequestAborted.IsCancellationRequested){throw;}
         catch(OperationCanceledException){return Invalid();}
