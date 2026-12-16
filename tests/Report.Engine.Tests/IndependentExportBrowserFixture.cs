@@ -13,6 +13,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.IdentityModel.Tokens;
 using Web.Endpoints;
 using Xunit;
@@ -21,7 +22,7 @@ namespace Report.Engine.Tests;
 
 // Test assembly only. Never register this membership authority or control
 // route in the application. The SQL, pinning, worker and renderers are real.
-internal sealed class IndependentExportBrowserFixture(Guid role,Guid organization):IDisposable,IIndependentExportIdentityAuthority
+internal sealed class IndependentExportBrowserFixture(Guid role,Guid organization,bool concurrent=false):IDisposable,IIndependentExportIdentityAuthority
 {
     private const string Issuer="report-export-browser-fixture";
     private const string Audience="report-export-browser-fixture-client";
@@ -70,13 +71,34 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         builder.Services.AddScoped<IIndependentExportAuthenticatedCaller>(sp=>new Caller(sp.GetRequiredService<IHttpContextAccessor>()));
         builder.Services.AddIndependentExportJobRuntime(options);
         builder.Services.AddIndependentExportJobHostedProcessing();
+        if(concurrent)
+        {
+            builder.Configuration["ReportExport:Jobs:MaxRunning"]="2";
+            builder.Configuration["ReportExport:Jobs:MaxRunningPerOrganization"]="2";
+            builder.Configuration["ReportExport:Pdf:MaxConcurrentRenders"]="2";
+            // A second independently scoped hosted loop, not a second invocation on the same worker.
+            builder.Services.AddSingleton<IHostedService>(sp=>ActivatorUtilities.CreateInstance<IndependentExportJobHostedService>(sp));
+        }
     }
 
-    public void Map(WebApplication app)
+    public void Map(WebApplication app,DbContextOptions<ApplicationDbContext> options)
     {
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapIndependentExportJobs();
+        if(concurrent)
+        {
+            // Disposable fixture-only durable snapshot; never expose job internals to production clients.
+            app.MapGet("/Report/IndependentExportJobsFixture/Snapshot",async (HttpContext context,CancellationToken ct)=>{
+                context.Response.Headers.CacheControl="no-store";
+                if(context.Connection.RemoteIpAddress==null||!IPAddress.IsLoopback(context.Connection.RemoteIpAddress)||
+                    ReadOwner(context.User)!=Owner)return Results.NotFound();
+                await using var db=new ApplicationDbContext(options,null!);
+                var rows=await db.IndependentExportJob.AsNoTracking().Where(j=>j.UserGuid==Owner.User&&j.RoleGuid==Owner.Role&&
+                    j.OrganizationGuid==Owner.Organization).Select(j=>new{j.GUID,j.Format,j.Status,j.Attempts}).ToListAsync(ct);
+                return Results.Ok(rows);
+            });
+        }
         // Deterministic queued cancellation before the real hosted worker
         // starts. No request-body identity or arbitrary configuration key.
         app.MapPost("/Report/IndependentExportJobsFixture/StartWorker",(HttpContext context)=>{

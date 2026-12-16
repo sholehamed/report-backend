@@ -94,6 +94,8 @@ public class CustomQueryMetadataTests
         Assert.True(!exportBrowser||printBrowser,"Export browser fixtures require the isolated native print handshake.");
         var exportLoad=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORT_LOAD")=="true";
         Assert.True(!exportLoad||exportBrowser,"Real export load requires the disposable authenticated export handshake.");
+        var exportConcurrent=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORT_CONCURRENT")=="true";
+        Assert.True(!exportConcurrent||exportLoad,"Concurrent load requires the larger disposable export fixture.");
         var printBundle=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
         if(printBrowser)
             Assert.True(!string.IsNullOrWhiteSpace(printBundle)&&Path.IsPathFullyQualified(printBundle)&&Directory.Exists(printBundle),
@@ -134,7 +136,7 @@ public class CustomQueryMetadataTests
         var config=builder.Configuration;
         var role=DemoIdentityRoles.Roles.Single(r=>r.Code==101).Guid;
         var org=Guid.NewGuid();
-        using var browserExports=exportBrowser?new IndependentExportBrowserFixture(role,org):null;
+        using var browserExports=exportBrowser?new IndependentExportBrowserFixture(role,org,exportConcurrent):null;
         config["Report:EnableDemoRole"]="true";config["Report:EnableDemoOrganization"]="true";
         config["Report:DemoOrganizationGuid"]=org.ToString();
         config["Report:EnableCustomQueryDrafts"]="true";
@@ -1517,7 +1519,7 @@ public class CustomQueryMetadataTests
             await using(var app=builder.Build())
             {
                 if(live)app.UseCors("Rpt34BindingBrowser");
-                browserExports?.Map(app);
+                browserExports?.Map(app,options);
                 new global::Web.Endpoints.Report().Map(app);
                 await app.StartAsync();
                 using var http=new HttpClient{BaseAddress=new Uri(app.Urls.Single()),Timeout=TimeSpan.FromSeconds(35)};
@@ -4353,8 +4355,8 @@ public class CustomQueryMetadataTests
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
                             },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,
-                            exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,
-                                spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104}:null});
+                            exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,rightParameterId=rightDecimal.Id,
+                                spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104,concurrent=exportConcurrent}:null});
                     }
                     finally
                     {
