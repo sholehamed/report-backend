@@ -40,6 +40,7 @@ public sealed class IndependentExportJobHttpTests
         var expected=new Dictionary<string,(string Path,string Method)>
         {
             ["IndependentExportJobEnqueue"]=("/Report/IndependentExportJobs/","POST"),
+            ["IndependentExportJobHistory"]=("/Report/IndependentExportJobs/History","GET"),
             ["IndependentExportJobStatus"]=("/Report/IndependentExportJobs/{id:guid}","GET"),
             ["IndependentExportJobCancel"]=("/Report/IndependentExportJobs/{id:guid}/Cancel","POST"),
             ["IndependentExportJobDownload"]=("/Report/IndependentExportJobs/{id:guid}/Download","GET")
@@ -61,6 +62,7 @@ public sealed class IndependentExportJobHttpTests
         var id=Guid.NewGuid();
         var context=Context(services,false);
         Assert.Equal(404,Code(await IndependentExportJobHttp.Status(context,id,default)));
+        Assert.Equal(404,Code(await IndependentExportJobHttp.History(context,default)));
         Assert.Equal("no-store",context.Response.Headers.CacheControl.ToString());
         config["ReportExport:Jobs:Enabled"]="true";
         config["ReportExport:Jobs:Management:Enabled"]="true";
@@ -70,8 +72,10 @@ public sealed class IndependentExportJobHttpTests
         Assert.Equal(401,Code(await IndependentExportJobHttp.Enqueue(context,default)));
         Assert.Equal(401,Code(await IndependentExportJobHttp.Cancel(context,id,default)));
         Assert.Equal(401,Code(await IndependentExportJobHttp.Download(context,id,default)));
+        Assert.Equal(401,Code(await IndependentExportJobHttp.History(context,default)));
         context=Context(services,true);
         Assert.Equal(503,Code(await IndependentExportJobHttp.Status(context,id,default)));
+        Assert.Equal(503,Code(await IndependentExportJobHttp.History(context,default)));
         Assert.Equal(503,Code(await IndependentExportJobHttp.Enqueue(context,default)));
     }
 
