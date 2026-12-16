@@ -3609,6 +3609,13 @@ public class CustomQueryMetadataTests
                         Assert.Equal(104,multi.SourceRows);
                         Assert.Equal(new[]{"104","1283.36","12.34"},multi.GrandTotals);
                         Assert.Equal(new[]{"104","1283.36","12.34"},Assert.Single(Assert.Single(multi.Rows).Cells));
+                        var calculated=new ReportPivotMeasure(Guid.NewGuid(),"بازسازی مجموع","formula",
+                            Formula:new("multiply",Left:new("measure",MeasureGuid:advanced.Measures[0].MeasureGuid),
+                                Right:new("measure",MeasureGuid:advanced.Measures[2].MeasureGuid)));
+                        var calculatedResult=await independentPreview.PreviewAdvancedPivot(wideSaved.Guid,
+                            advanced with{Measures=advanced.Measures.Append(calculated).ToArray()},null);
+                        Assert.Equal(104,calculatedResult.SourceRows);
+                        Assert.Equal(new[]{"104","1283.36","12.34","1283.36"},calculatedResult.GrandTotals);
                         var filtered=await independentPreview.PreviewPivot(wideSaved.Guid,pivotDefinition,
                             new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
                         Assert.Equal(0,filtered.SourceRows);Assert.Equal("0",filtered.GrandTotal);Assert.Empty(filtered.Rows);
