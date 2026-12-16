@@ -175,4 +175,27 @@ public sealed class ReportLayoutExpressionBindingTests
         using var cts=new CancellationTokenSource();cts.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(()=>prepared.Evaluate(0,cts.Token));
     }
+
+    [Fact]
+    public void LayoutFreezesProgramsWithoutCrossScopeReferencesOrDuplicateCellIds()
+    {
+        var (report,schema,_,_)=Setup();
+        var field=Field(schema,2);var aggregate=Agg(schema,"sum",2);
+        var dataset=Program(schema,"dataset",new[]{aggregate},Cell("number",Ref(aggregate.SymbolGuid)));
+        var row=Program(schema,"row",new[]{field},Cell("number",Ref(field.SymbolGuid)));
+        var legacy=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>());
+        Assert.Null(IndependentReportLayoutContract.Freeze(report,legacy).Expressions);
+        Assert.Null(IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=Array.Empty<LayoutExpressionProgram>()}).Expressions);
+        var requested=new[]{dataset,row};
+        var frozen=IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=requested});
+        requested[0]=row;
+        Assert.Equal(new[]{"dataset","row"},frozen.Expressions!.Select(p=>p.Scope));
+        Assert.Throws<ServiceExeption>(()=>IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=new[]{dataset,dataset}}));
+        var duplicateCell=row with{Definitions=new[]{row.Definitions[0] with{CellGuid=dataset.Definitions[0].CellGuid}}};
+        Assert.Throws<ServiceExeption>(()=>IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=new[]{dataset,duplicateCell}}));
+        var crossScope=row with{Definitions=new[]{Cell("number",Ref(dataset.Definitions[0].CellGuid))}};
+        Assert.Throws<ServiceExeption>(()=>IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=new[]{dataset,crossScope}}));
+        var badDataset=dataset with{DatasetGuid=Guid.NewGuid()};
+        Assert.Throws<ServiceExeption>(()=>IndependentReportLayoutContract.Freeze(report,legacy with{Expressions=new[]{badDataset}}));
+    }
 }
