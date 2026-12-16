@@ -312,4 +312,53 @@ public class ChromiumReportPdfRendererTests
         Assert.Equal(0L,output.Length);
     }
 
+
+    [Fact]
+    public async Task ProvisionedBrowserPrintsSavedPivotBandsWithSearchableExactTotals()
+    {
+        var executable=Environment.GetEnvironmentVariable("REPORT_PDF_CHROMIUM");
+        if(string.IsNullOrWhiteSpace(executable))
+        {
+            Assert.NotEqual("true",Environment.GetEnvironmentVariable("REPORT_PDF_REQUIRE_LIVE"));
+            return;
+        }
+        await using var renderer=new ChromiumReportPdfRenderer(Config(
+            ("ReportExport:Pdf:Enabled","true"),("ReportExport:Pdf:ExecutablePath",executable),
+            ("ReportExport:Pdf:ChromiumSandbox",Environment.GetEnvironmentVariable("REPORT_PDF_SANDBOX")??"true")));
+        var saved=IndependentPivotPdfTests.Saved(Enumerable.Range(0,104)
+            .Select(i=>new[]{"سلام","R1","P"+(i%4),"K","12.34"}).ToArray());
+        var settings=IndependentPrintSettingsContract.Default with{Paper="A5",Orientation="portrait"};
+        var doc=IndependentPivotPdf.Build(saved,settings);
+        Assert.True(doc.Datasets.Count>1);
+        var bytes=await renderer.RenderAsync(doc);
+        Assert.Equal("%PDF-",Encoding.ASCII.GetString(bytes,0,5));
+        var dir=Directory.CreateTempSubdirectory("pivot-pdf-").FullName;
+        try
+        {
+            var path=Path.Combine(dir,"pivot.pdf");
+            await File.WriteAllBytesAsync(path,bytes);
+            using var process=new Process{StartInfo=new ProcessStartInfo{
+                FileName="pdftotext",UseShellExecute=false,RedirectStandardOutput=true,
+                RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8}};
+            process.StartInfo.ArgumentList.Add("-layout");
+            process.StartInfo.ArgumentList.Add(path);
+            process.StartInfo.ArgumentList.Add("-");
+            Assert.True(process.Start());
+            var output=process.StandardOutput.ReadToEndAsync();
+            var error=process.StandardError.ReadToEndAsync();
+            using var budget=new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try{await process.WaitForExitAsync(budget.Token);}
+            catch(OperationCanceledException){process.Kill(true);throw;}
+            Assert.True(process.ExitCode==0,await error);
+            var text=await output;
+            for(var i=0;i<4;i++)Assert.Contains("P"+i,text);
+            Assert.Contains("R1",text);
+            Assert.Contains("104",text);
+            Assert.Contains("1283.36",text);
+            Assert.Contains("12.34",text);
+            Assert.Contains("س",text);Assert.Contains("ل",text);Assert.Contains("م",text);
+            Assert.True(text.Count(c=>c=='\f')>=doc.Datasets.Count);
+        }
+        finally{Directory.Delete(dir,true);}
+    }
 }

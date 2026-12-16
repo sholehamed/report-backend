@@ -1,0 +1,7 @@
+# RPT-37o — PDF presentation for saved Pivot
+
+Backend #174 passed all three workflows (507/507 engine regression) and merged 7aa210e9f219170d0731bcd482c5a094f73d3961.
+
+Build a private printable document from the same validated server-owned matrix used by CSV and XLSX. Use the existing RTL HTML/Chromium renderer, existing font resolution and validated paper settings contract; no new native dependency. Each horizontal band repeats row scope and composite key, keeps an entire measure group together, repeats two header rows across printed pages, and shows its portion of the exact server-computed column/grand totals. Source row count is explicit; pivot output row count is distinct. Null measures display NULL, unlike numeric zero. JSON tuple labels distinguish empty, null and literal keys. Reject a paper size that cannot fit a complete measure group (minimum 64 pixels per value column), more than 128 bands, or excessive projection/serialized bytes. Do not silently drop columns or recompute ratios/subtotals. The existing safe HTML writer encodes text and Chromium remains isolated.
+
+Three projection tests, a dedicated real Chromium searchable-PDF test in the existing native acceptance class, and persisted SQL fixture checks for full and empty filters. No public download endpoint, feature activation, schema migration, legacy renderer modification or queued export change. CI pending. Next: guarded server-side CSV/XLSX/PDF downloads with revision and permission rechecks, then Angular acceptance.

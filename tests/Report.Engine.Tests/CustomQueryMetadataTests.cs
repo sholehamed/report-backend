@@ -4485,6 +4485,10 @@ public class CustomQueryMetadataTests
                                 Assert.Equal(expectedTotals.ToArray(),pivotTotals);
                             }
                             AssertPivotWorkbook(pivotResult,new[]{"104","1283.36","12.34"});
+                            var pivotPrint=IndependentPivotPdf.Build(pivotResult);
+                            var pivotPrintTotals=pivotPrint.Datasets.SelectMany(b=>Assert.Single(b.Footer!.Summaries).Cells.Skip(2).Select(c=>c.Text)).ToArray();
+                            Assert.Equal(new[]{"104","1283.36","12.34"},pivotPrintTotals.TakeLast(3).ToArray());
+                            Assert.All(pivotPrint.Datasets,b=>Assert.Equal(104,Assert.Single(b.Footer!.Summaries).RowCount));
                             var pivotEmpty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",pivotRequest with{
                                 Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
                             Assert.Equal(0,pivotEmpty.Result.SourceRows);
@@ -4492,6 +4496,9 @@ public class CustomQueryMetadataTests
                             var emptyPivotCsv=System.Text.Encoding.UTF8.GetString(IndependentPivotCsv.Render(pivotEmpty));
                             Assert.EndsWith("\"جمع کل\",\"\",\"0\",\"\",\"\"\r\n",emptyPivotCsv);
                             AssertPivotWorkbook(pivotEmpty,new string?[]{"0",null,null});
+                            var pivotPrintEmpty=Assert.Single(IndependentPivotPdf.Build(pivotEmpty).Datasets);
+                            Assert.Empty(pivotPrintEmpty.Rows);
+                            Assert.Equal(new[]{"0","NULL","NULL"},Assert.Single(pivotPrintEmpty.Footer!.Summaries).Cells.Skip(2).Select(c=>c.Text).ToArray());
                             await IndependentDenied("Pivot/SavedPreview",pivotRequest with{ExpectedRevisionGuid=Guid.NewGuid()});
                             await IndependentDenied("Pivot/Save",pivotSave);
                             await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=pivotSchema.DatasetGuid});
