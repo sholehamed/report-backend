@@ -92,6 +92,8 @@ public class CustomQueryMetadataTests
         Assert.True(!printBrowser||layoutBrowser,"Print browser fixtures require the isolated layout handshake.");
         var exportBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORTS")=="true";
         Assert.True(!exportBrowser||printBrowser,"Export browser fixtures require the isolated native print handshake.");
+        var exportLoad=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORT_LOAD")=="true";
+        Assert.True(!exportLoad||exportBrowser,"Real export load requires the disposable authenticated export handshake.");
         var printBundle=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
         if(printBrowser)
             Assert.True(!string.IsNullOrWhiteSpace(printBundle)&&Path.IsPathFullyQualified(printBundle)&&Directory.Exists(printBundle),
@@ -4314,7 +4316,27 @@ public class CustomQueryMetadataTests
                                 wideSaved.Identity,wideSaved.Parameters,null);
                             var exportLayout=await layoutStore.Save(browserExport.Guid,null,
                                 new(1,Array.Empty<IndependentTableDesign>()),null);
+                            if(exportLoad)
+                            {
+                                // Only at the end of the paired backend fixture, after all
+                                // 104-row baseline assertions. The Angular fixture stays small.
+                                await source.ExecuteAsync("""
+                                    WITH digits(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
+                                    INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted)
+                                    SELECT 20000+a.n*1000+b.n*100+c.n*10+d.n,1.23,99,@org,0
+                                    FROM digits a CROSS JOIN digits b CROSS JOIN digits c CROSS JOIN digits d;
+                                    WITH digits(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) d(n))
+                                    INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted)
+                                    SELECT 40000+a.n*100+b.n*10+c.n,12.34,99,@org,0
+                                    FROM digits a CROSS JOIN digits b CROSS JOIN digits c;
+                                    INSERT dbo.LabRows(Id,Score,Secret,OrgLocationGUID,IsDeleted) VALUES
+                                        (50000,999.99,99,@other,0),(50001,999.99,99,@org,1);
+                                    """,new{org,other=Guid.NewGuid()});
+                                Assert.Equal(11104,await source.ExecuteScalarAsync<int>(
+                                    "SELECT COUNT(*) FROM dbo.LabRows WHERE OrgLocationGUID=@org AND IsDeleted=0 AND Score>=0.1",new{org}));
+                            }
                             browserExports.Enable(config);
+                            if(exportLoad)config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="200";
                             exportFixture=await browserExports.Prepare(app.Urls.Single(),browserExport.Guid,exportLayout.RevisionGuid);
                         }
                         // Publish only semantic identities and known disposable test values.
@@ -4330,7 +4352,9 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture});
+                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,
+                            exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,
+                                spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104}:null});
                     }
                     finally
                     {
