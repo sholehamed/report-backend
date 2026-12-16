@@ -222,8 +222,13 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
             await Denied(body,HttpStatusCode.Unauthorized);
             Auth(Token(Owner with{User=Guid.NewGuid()}));
             await Denied(body,HttpStatusCode.BadRequest);
+            Auth(Token(Owner with{Role=Guid.NewGuid()}));
+            await Denied(body,HttpStatusCode.BadRequest);
+            Auth(Token(Owner with{Organization=Guid.NewGuid()}));
+            await Denied(body,HttpStatusCode.BadRequest);
             Auth(Token(Owner));
             await Denied(body with{ExpectedRevisionGuid=Guid.NewGuid()},HttpStatusCode.BadRequest);
+            await Denied(new{reportGuid=report,datasetGuid=dataset,format="csv"},HttpStatusCode.BadRequest);
             await Denied(body with{DatasetGuid=Guid.NewGuid()},HttpStatusCode.BadRequest);
             await Denied(body with{Format="zip"},HttpStatusCode.BadRequest);
             await Denied(new{reportGuid=report,expectedRevisionGuid=revision,datasetGuid=dataset,format="csv",
