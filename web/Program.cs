@@ -2,6 +2,14 @@
 using Infrastructure.Data;
 using web.Extensions;
 
+// Explicit operator diagnostic exits before reading web configuration,
+// registering services, starting listeners, or initializing the database.
+if(args.Length>0&&args[0]==Web.Infrastructure.PdfRuntimePreflight.Command)
+{
+    Environment.ExitCode=await Web.Infrastructure.PdfRuntimePreflight.Run(args,Console.Out,Console.Error);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCors(options =>
 {
