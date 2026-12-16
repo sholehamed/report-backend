@@ -4355,7 +4355,7 @@ public class CustomQueryMetadataTests
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
                             },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,
-                            exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,
+                            exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,rightParameterId=rightDecimal.Id,
                                 spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104,concurrent=exportConcurrent}:null});
                     }
                     finally
