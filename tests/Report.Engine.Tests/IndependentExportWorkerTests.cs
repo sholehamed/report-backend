@@ -70,10 +70,10 @@ public sealed class IndependentExportWorkerTests
 
     private sealed class HostedClock(DateTimeOffset initial):TimeProvider
     {
-        private readonly long started=System.Diagnostics.Stopwatch.GetTimestamp();
+        private readonly long started=global::System.Diagnostics.Stopwatch.GetTimestamp();
         private long offset;
         public override DateTimeOffset GetUtcNow()=>initial+
-            System.Diagnostics.Stopwatch.GetElapsedTime(started)+TimeSpan.FromTicks(Interlocked.Read(ref offset));
+            global::System.Diagnostics.Stopwatch.GetElapsedTime(started)+TimeSpan.FromTicks(Interlocked.Read(ref offset));
         public void Advance(TimeSpan amount)=>Interlocked.Add(ref offset,amount.Ticks);
     }
 
