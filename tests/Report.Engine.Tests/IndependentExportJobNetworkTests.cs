@@ -121,9 +121,9 @@ public sealed class IndependentExportJobNetworkTests
             builder.Services.AddAuthorization();
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddIndependentExportJobRuntime(options);
-            builder.Services.AddScoped<IIndependentExportAuthenticatedCaller,Caller>();
-            builder.Services.AddScoped<IIndependentExportJobPinning,Pinning>();
-            builder.Services.AddScoped<IIndependentExportJobScopeFactory,Factory>();
+            builder.Services.AddScoped<IIndependentExportAuthenticatedCaller>(sp=>new Caller(sp.GetRequiredService<IHttpContextAccessor>()));
+            builder.Services.AddScoped<IIndependentExportJobPinning>(_=>new Pinning());
+            builder.Services.AddScoped<IIndependentExportJobScopeFactory>(_=>new Factory());
             builder.Services.AddIndependentExportJobHostedProcessing();
             await using var app=builder.Build();
             app.UseAuthentication();
