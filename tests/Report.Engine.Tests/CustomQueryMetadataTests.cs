@@ -98,6 +98,9 @@ public class CustomQueryMetadataTests
         Assert.True(!exportLoad||exportBrowser,"Real export load requires the disposable authenticated export handshake.");
         var exportConcurrent=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORT_CONCURRENT")=="true";
         Assert.True(!exportConcurrent||exportLoad,"Concurrent load requires the larger disposable export fixture.");
+        var pivotExportBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PIVOT_EXPORT")== "true";
+        Assert.True(!pivotExportBrowser||(pivotBrowser&&printBrowser&&exportBrowser&&!exportLoad),
+            "Pivot download browser acceptance requires the small isolated authenticated pivot/print/export handshake.");
         var printBundle=Environment.GetEnvironmentVariable("REPORT_PDF_BUNDLE_ROOT");
         if(printBrowser)
             Assert.True(!string.IsNullOrWhiteSpace(printBundle)&&Path.IsPathFullyQualified(printBundle)&&Directory.Exists(printBundle),
@@ -4523,7 +4526,7 @@ public class CustomQueryMetadataTests
                             pivotFixture=new{reportGuid=browserPivot.Guid,initialRevisionGuid=pivotCleared.RevisionGuid,
                                 datasetGuid=pivotSchema.DatasetGuid,sharedParameterId=sharedDecimal.Id,
                                 emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34",
-                                exportHttpVerified=browserExports!=null&&printBrowser};
+                                exportHttpVerified=browserExports!=null&&printBrowser,exportBrowserEnabled=pivotExportBrowser};
                         }
                         if(browserExports!=null)
                         {
@@ -4555,6 +4558,9 @@ public class CustomQueryMetadataTests
                             if(exportLoad)config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="200";
                             exportFixture=await browserExports.Prepare(app.Urls.Single(),browserExport.Guid,exportLayout.RevisionGuid);
                         }
+                        // The signed caller and authoritative membership are fixture-only.
+                        // Keep the new gate enabled only for the small browser handshake.
+                        IndependentExportBrowserFixture.SetPivotDownloadGate(config,pivotExportBrowser);
                         // Publish only semantic identities and known disposable test values.
                         await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                             designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
@@ -4574,6 +4580,7 @@ public class CustomQueryMetadataTests
                     }
                     finally
                     {
+                        IndependentExportBrowserFixture.SetPivotDownloadGate(config,false);
                         if(browserExports!=null)await app.StopAsync();
                         if(printBrowser)
                         {

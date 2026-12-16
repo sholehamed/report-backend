@@ -47,4 +47,28 @@ public sealed class IndependentPivotExportHttpTests
         Assert.Equal(404,Code(await IndependentPivotExportHttp.Download(context,default)));
         Assert.Equal("no-store",context.Response.Headers.CacheControl.ToString());
     }
+
+    [Fact]
+    public void BrowserFixtureGateRequiresAllPrerequisitesAndClosesExplicitly()
+    {
+        var config=new ConfigurationBuilder().AddInMemoryCollection().Build();
+        var prerequisites=new[]{"Report:EnableIndependentLayoutExport","Report:EnableIndependentTableLayouts",
+            "Report:EnableIndependentPivotPreview","Report:EnableTableFooterDatasetTotals","ReportExport:Pdf:Enabled"};
+        foreach(var flag in prerequisites)config[flag]="true";
+        foreach(var flag in prerequisites)
+        {
+            config[flag]="false";
+            Assert.Throws<InvalidOperationException>(()=>IndependentExportBrowserFixture.SetPivotDownloadGate(config,true));
+            Assert.False(config.GetValue<bool>("ReportExport:Pivot:Enabled"));
+            Assert.False(config.GetValue<bool>("ReportExport:Pivot:Http:Enabled"));
+            config[flag]="true";
+        }
+        IndependentExportBrowserFixture.SetPivotDownloadGate(config,true);
+        Assert.True(config.GetValue<bool>("ReportExport:Pivot:Enabled"));
+        Assert.True(config.GetValue<bool>("ReportExport:Pivot:Http:Enabled"));
+        IndependentExportBrowserFixture.SetPivotDownloadGate(config,false);
+        Assert.False(config.GetValue<bool>("ReportExport:Pivot:Enabled"));
+        Assert.False(config.GetValue<bool>("ReportExport:Pivot:Http:Enabled"));
+        foreach(var flag in prerequisites)Assert.True(config.GetValue<bool>(flag));
+    }
 }
