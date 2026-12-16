@@ -103,6 +103,7 @@ jobs:
           export REPORT_BINDING_BROWSER_PRINT=true
           export REPORT_BINDING_BROWSER_EXPORTS=true
           export REPORT_BINDING_BROWSER_EXPORT_LOAD=true
+          export REPORT_BINDING_BROWSER_EXPORT_CONCURRENT=true
           export REPORT_PDF_BUNDLE_ROOT="$RUNNER_TEMP/report-publish/Resources"
           export REPORT_PDF_SANDBOX=false
           pid=""
