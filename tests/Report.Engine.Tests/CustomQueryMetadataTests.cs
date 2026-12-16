@@ -88,6 +88,8 @@ public class CustomQueryMetadataTests
         Assert.True(!extended||live,"Extended browser fixtures require the isolated ready/done handshake.");
         var layoutBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_LAYOUTS")=="true";
         Assert.True(!layoutBrowser||(extended&&live),"Layout browser fixtures require the isolated extended ready/done handshake.");
+        var pivotBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PIVOT")=="true";
+        Assert.True(!pivotBrowser||layoutBrowser,"Pivot browser fixtures require the isolated layout handshake.");
         var printBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PRINT")=="true";
         Assert.True(!printBrowser||layoutBrowser,"Print browser fixtures require the isolated layout handshake.");
         var exportBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORTS")=="true";
@@ -4357,6 +4359,7 @@ public class CustomQueryMetadataTests
                         // independent browser seeds or expose fixture access outside the handshake.
                         object? layoutFixture=null;
                         object? exportFixture=null;
+                        object? pivotFixture=null;
                         if(layoutBrowser)
                         {
                             Assert.False((await IndependentAccess()).CanUseIndependentTableLayouts);
@@ -4435,6 +4438,60 @@ public class CustomQueryMetadataTests
                                 alternateRight="0.1",emptyShared="13"
                             };
                         }
+                        if(pivotBrowser)
+                        {
+                            // Separate report; no mutation of the layout/print or export fixtures.
+                            var browserPivot=await independentStore.Create("گزارش پذیرش جدول متقاطع",
+                                wideSaved.Identity,wideSaved.Parameters,null);
+                            var schema=browserPivot.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                            var count=new ReportPivotMeasure(Guid.NewGuid(),"تعداد","countRows");
+                            var sum=new ReportPivotMeasure(Guid.NewGuid(),"جمع","sum",TableLayoutField.From(schema.Columns[^1]));
+                            var formula=new ReportPivotMeasure(Guid.NewGuid(),"میانگین ترکیبی","formula",
+                                Formula:new("divide",Left:new("measure",MeasureGuid:sum.MeasureGuid),
+                                    Right:new("measure",MeasureGuid:count.MeasureGuid)));
+                            var definition=new ReportAdvancedPivotDefinition(2,schema.DatasetGuid,
+                                new[]{TableLayoutField.From(schema.Columns[0])},new[]{TableLayoutField.From(schema.Columns[^1])},
+                                new[]{count,sum,formula}){RowSubtotals=true};
+                            var save=new IndependentPivotSaveCommand(browserPivot.Guid,null,new[]{definition});
+                            await IndependentDenied("Pivot/Save",save);
+                            config["Report:EnableIndependentPivotPreview"]="true";
+                            var before=await IndependentPost<IndependentLayoutState>("Layout/Open",new IndependentLayoutOpenQuery(browserPivot.Guid));
+                            Assert.Null(before.RevisionGuid);
+                            var saved=await IndependentPost<IndependentLayoutState>("Pivot/Save",save);
+                            Assert.NotNull(saved.RevisionGuid);
+                            Assert.Equal(formula,Assert.Single(saved.Document!.Pivots!).Measures[^1]);
+                            var request=new IndependentSavedPivotPreviewQuery(browserPivot.Guid,saved.RevisionGuid!.Value,schema.DatasetGuid);
+                            var result=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",request);
+                            Assert.Equal(browserPivot.Guid,result.ReportGuid);
+                            Assert.Equal(saved.RevisionGuid,result.RevisionGuid);
+                            Assert.Equal(104,result.Result.SourceRows);
+                            Assert.Equal(new[]{"104","1283.36","12.34"},result.Result.GrandTotals.ToArray());
+                            var empty=await IndependentPost<IndependentSavedPivotPreview>("Pivot/SavedPreview",request with{
+                                Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
+                            Assert.Equal(0,empty.Result.SourceRows);
+                            Assert.Equal(new string?[]{"0",null,null},empty.Result.GrandTotals.ToArray());
+                            await IndependentDenied("Pivot/SavedPreview",request with{ExpectedRevisionGuid=Guid.NewGuid()});
+                            await IndependentDenied("Pivot/Save",save);
+                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=schema.DatasetGuid});
+                            await IndependentDenied("Pivot/SavedPreview",new{reportGuid=browserPivot.Guid,datasetGuid=schema.DatasetGuid,
+                                expectedRevisionGuid=saved.RevisionGuid,definition});
+                            config["Report:CustomQueryAuthorRoles:1"]=otherAuthor.ToString();
+                            http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","102");
+                            try{await IndependentDenied("Pivot/SavedPreview",request);}
+                            finally
+                            {
+                                http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
+                                config["Report:CustomQueryAuthorRoles:1"]=null;
+                            }
+                            // The browser starts with an empty pivot list and an observed revision.
+                            var cleared=await IndependentPost<IndependentLayoutState>("Pivot/Save",
+                                new IndependentPivotSaveCommand(browserPivot.Guid,saved.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>()));
+                            Assert.NotNull(cleared.RevisionGuid);Assert.Null(cleared.Document!.Pivots);
+                            await IndependentDenied("Pivot/SavedPreview",request);
+                            pivotFixture=new{reportGuid=browserPivot.Guid,initialRevisionGuid=cleared.RevisionGuid,
+                                datasetGuid=schema.DatasetGuid,sharedParameterId=sharedDecimal.Id,
+                                emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34"};
+                        }
                         if(browserExports!=null)
                         {
                             // Separate report: layout/print journeys may mutate their own revisions.
@@ -4478,7 +4535,7 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,
+                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,pivot=pivotFixture,
                             exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,rightParameterId=rightDecimal.Id,
                                 spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104,concurrent=exportConcurrent}:null});
                     }
@@ -4491,6 +4548,7 @@ public class CustomQueryMetadataTests
                             config["Report:EnableIndependentPrintPdfPreview"]="false";
                             config["ReportExport:Pdf:Enabled"]="false";
                         }
+                        if(pivotBrowser)config["Report:EnableIndependentPivotPreview"]="false";
                         if(layoutBrowser)
                         {
                             config["Report:EnableIndependentTableLayouts"]="false";
