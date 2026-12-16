@@ -49,6 +49,7 @@ public class IndependentReportApiDescriptionTests
             ("Pivot/Preview",typeof(IndependentPivotPreviewQuery),typeof(ReportPivotResult)),
             ("Pivot/AdvancedPreview",typeof(IndependentAdvancedPivotPreviewQuery),typeof(ReportAdvancedPivotResult)),
             ("Pivot/Save",typeof(IndependentPivotSaveCommand),typeof(IndependentLayoutState)),
+            ("Pivot/SavedPreview",typeof(IndependentSavedPivotPreviewQuery),typeof(IndependentSavedPivotPreview)),
             ("Layout/Open",typeof(IndependentLayoutOpenQuery),typeof(IndependentLayoutState)),
             ("Layout/Save",typeof(IndependentLayoutSaveCommand),typeof(IndependentLayoutState)),
             ("Layout/Preview",typeof(IndependentLayoutPreviewQuery),typeof(IndependentLayoutPreview)),

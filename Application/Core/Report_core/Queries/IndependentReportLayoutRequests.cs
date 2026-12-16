@@ -11,6 +11,10 @@ public sealed record IndependentPivotSaveCommand(Guid ReportGuid,
     [property:JsonRequired] Guid? ExpectedRevisionGuid,
     [property:JsonRequired] IReadOnlyList<ReportAdvancedPivotDefinition> Pivots,
     IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutState>,ISensitiveRequest;
+public sealed record IndependentSavedPivotPreviewQuery(Guid ReportGuid,
+    [property:JsonRequired] Guid ExpectedRevisionGuid,Guid DatasetGuid,
+    IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentSavedPivotPreview>,ISensitiveRequest;
+public sealed record IndependentSavedPivotPreview(Guid ReportGuid,Guid RevisionGuid,ReportAdvancedPivotResult Result);
 public sealed record IndependentLayoutPreviewQuery(Guid ReportGuid,
     IReadOnlyList<ReportParameterInput>? Inputs=null):IRequest<IndependentLayoutPreview>,ISensitiveRequest;
 public sealed record IndependentLayoutState(Guid ReportGuid,Guid? RevisionGuid,IndependentLayoutDocument? Document);
@@ -19,10 +23,13 @@ public sealed class IndependentReportLayoutHandler(IndependentReportLayoutStore 
     IRequestHandler<IndependentLayoutOpenQuery,IndependentLayoutState>,
     IRequestHandler<IndependentLayoutSaveCommand,IndependentLayoutState>,
     IRequestHandler<IndependentLayoutPreviewQuery,IndependentLayoutPreview>,
-    IRequestHandler<IndependentPivotSaveCommand,IndependentLayoutState>
+    IRequestHandler<IndependentPivotSaveCommand,IndependentLayoutState>,
+    IRequestHandler<IndependentSavedPivotPreviewQuery,IndependentSavedPivotPreview>
 {
     public Task<IndependentLayoutPreview> Handle(IndependentLayoutPreviewQuery r,CancellationToken ct)
         =>runtime.Preview(r.ReportGuid,r.Inputs,ct);
+    public Task<IndependentSavedPivotPreview> Handle(IndependentSavedPivotPreviewQuery r,CancellationToken ct)
+        =>runtime.PreviewSavedPivot(r.ReportGuid,r.ExpectedRevisionGuid,r.DatasetGuid,r.Inputs,ct);
     public async Task<IndependentLayoutState> Handle(IndependentLayoutOpenQuery r,CancellationToken ct)
     {
         var saved=await store.Open(r.ReportGuid,r.Inputs,ct);

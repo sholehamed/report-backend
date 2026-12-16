@@ -19,6 +19,49 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
         CancellationToken ct=default)
         =>(await Execute(id,supplied,null,null,ct)).Preview;
 
+    public async Task<IndependentSavedPivotPreview> PreviewSavedPivot(Guid id,Guid expectedRevision,Guid datasetGuid,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(TimeSpan.FromSeconds(25));
+        var token=budget.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            if(id==Guid.Empty||expectedRevision==Guid.Empty||datasetGuid==Guid.Empty||supplied?.Count>100)throw Denied();
+            var json=JsonSerializer.Serialize(supplied,Json);
+            if(Encoding.UTF8.GetByteCount(json)>1_000_000)throw Denied();
+            var inputs=JsonSerializer.Deserialize<ReportParameterInput[]>(json,Json);
+            var role=policy.Role;
+            var org=await external.GetCurrentOrgLocation();
+            if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty)throw Denied();
+            async Task CheckScope()
+            {
+                if(!configuration.GetValue<bool>("Report:EnableIndependentTableLayouts")||
+                    !configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")||
+                    !configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+                    policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
+                token.ThrowIfCancellationRequested();
+            }
+            await CheckScope();
+            var saved=await layouts.Open(id,inputs,token);
+            if(saved==null||saved.ReportGuid!=id||saved.RevisionGuid!=expectedRevision)throw Denied();
+            var definition=saved.Document.Pivots?.SingleOrDefault(p=>p.DatasetGuid==datasetGuid)??throw Denied();
+            await CheckScope();
+            var result=await previews.PreviewAdvancedPivot(id,definition,inputs,token);
+            var response=new IndependentSavedPivotPreview(id,expectedRevision,result);
+            if(result.DatasetGuid!=datasetGuid||
+                Encoding.UTF8.GetByteCount(JsonSerializer.Serialize(response,Json))>16_000_000)throw Denied();
+            var refreshed=await layouts.Open(id,inputs,token);
+            if(refreshed==null||refreshed.RevisionGuid!=expectedRevision||
+                JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
+            await CheckScope();
+            return response;
+        }
+        catch(JsonException){throw Denied();}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+    }
+
     // Not exposed as an HTTP endpoint. Callers must pin the layout revision observed by the user.
     public async Task<IndependentExportSnapshot> CaptureExport(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
