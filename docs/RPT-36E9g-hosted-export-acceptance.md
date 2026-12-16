@@ -1,0 +1,8 @@
+# RPT-36E.9g — enabled hosted runtime acceptance
+
+- Backend #155 passed all three workflows at head d0fb6766f71bc406a72f887cae3ff16bb9960aa6 (baseline 49677674087, native PDF 49677674008, paired HTTP 49677674133); merged 6a579e1b1b24cf2824c7b4fd21b5a0be6e3bd89c.
+- Add a real SQL Server fixture starting the actual .NET Generic Host, explicit runtime DI registration, enabled BackgroundService worker and maintenance loops, dedicated metadata contexts and private filesystem storage.
+- Seed a durably succeeded artifact and an abandoned running lease. Advance a thread-safe monotonic test clock to trigger expiry/recovery without hour-long waits. Assert automatic recovery and reprocessing, attempt count, durable completion, verified bytes, expiry before cleanup, and deletion after grace.
+- Enqueue a second executable job with cancellable blocked rendering, stop the host, verify cancellation, scope disposal, no staged output and recoverable running lease. Recover the expired lease in a new operation scope. All waits are bounded. The host stops before fixture database and files are removed.
+- Identity/renderer are explicit test probes; actual host scheduling, metadata repository, lease handling, storage and maintenance are concrete. No production registration, settings, endpoints or existing report behavior changed. The fixture does not establish company Identity integration, actual PDF rendering in this hosted scenario, multiple-host load acceptance or real production deployment.
+- Remaining: real company Identity contract and strict token validation, actual authenticated HTTP lifecycle, Angular export job UI, complete native/offline and load acceptance. Keep production flags disabled.
