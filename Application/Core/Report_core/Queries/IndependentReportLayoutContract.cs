@@ -9,6 +9,8 @@ public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList
     public IndependentPrintSettings? PrintSettings {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReportAdvancedPivotDefinition>? Pivots {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<LayoutExpressionProgram>? Expressions {get;init;}
 }
 
 public static class IndependentReportLayoutContract
@@ -59,8 +61,25 @@ public static class IndependentReportLayoutContract
                 pivots.Add(ReportAdvancedPivotContract.Freeze(schema,pivot));
             }
         }
+        // One independent program per dataset and scope. No cross-program references.
+        var expressions=new List<LayoutExpressionProgram>();
+        if(document.Expressions!=null)
+        {
+            if(document.Expressions.Count>2*IndependentDatasetContract.MaxDatasets)throw Denied();
+            var scopes=new HashSet<(Guid Dataset,string Scope)>();
+            var cells=new HashSet<Guid>();
+            foreach(var program in document.Expressions)
+            {
+                if(program==null||!scopes.Add((program.DatasetGuid,program.Scope)))throw Denied();
+                var frozen=ReportLayoutExpressionBindingContract.Compile(report,program).Program;
+                foreach(var cell in frozen.Definitions)
+                    if(!cells.Add(cell.CellGuid)||cells.Count>256)throw Denied();
+                expressions.Add(frozen);
+            }
+        }
         return new(Version,result.AsReadOnly()){PrintSettings=document.PrintSettings==null?null:
             IndependentPrintSettingsContract.Resolve(document.PrintSettings).Settings,
-            Pivots=pivots.Count==0?null:pivots.AsReadOnly()};
+            Pivots=pivots.Count==0?null:pivots.AsReadOnly(),
+            Expressions=expressions.Count==0?null:expressions.AsReadOnly()};
     }
 }
