@@ -4673,6 +4673,67 @@ public class CustomQueryMetadataTests
                                 emptyShared="13",completeRowCount=104,completeSum="1283.36",decimalValue="12.34",
                                 exportHttpVerified=browserExports!=null&&printBrowser,exportBrowserEnabled=pivotExportBrowser};
                         }
+                        // RPT-38j: a separate SQL-backed report for the small paired browser
+                        // handshake. The existing signed-pivot flag identifies that handshake,
+                        // not an application feature flag. Never enable expressions in production.
+                        object? expressionFixture=null;
+                        if(pivotExportBrowser)
+                        {
+                            var browserExpression=await independentStore.Create("گزارش پذیرش فرمول",
+                                wideSaved.Identity,wideSaved.Parameters,null);
+                            var browserExpressionSchema=browserExpression.Schemas.Single(s=>s.DatasetGuid==wideQuery.DatasetGuid);
+                            var browserExpressionField=TableLayoutField.From(browserExpressionSchema.Columns[^1]);
+                            var browserExpressionCount=new LayoutExpressionBinding(Guid.NewGuid(),"aggregate",Operation:"countRows");
+                            var browserExpressionSum=new LayoutExpressionBinding(Guid.NewGuid(),"aggregate",browserExpressionField,Operation:"sum");
+                            var browserExpressionProgram=new LayoutExpressionProgram(1,browserExpressionSchema.DatasetGuid,"dataset",
+                                new[]{browserExpressionCount,browserExpressionSum},new[]{
+                                    new LayoutExpressionDefinition(Guid.NewGuid(),"تعداد","number",new("reference",ReferenceGuid:browserExpressionCount.SymbolGuid)),
+                                    new LayoutExpressionDefinition(Guid.NewGuid(),"جمع","number",new("reference",ReferenceGuid:browserExpressionSum.SymbolGuid)),
+                                    new LayoutExpressionDefinition(Guid.NewGuid(),"متن ترکیبی","text",new("concat",
+                                        Left:new("literal",LiteralType:"text",Literal:"تعداد: "),
+                                        Right:new("toText",Left:new("reference",ReferenceGuid:browserExpressionCount.SymbolGuid))))});
+                            var expressionTable=wideFooters.Single(r=>r.Table.DatasetGuid==browserExpressionSchema.DatasetGuid).Table;
+                            var expressionStart=await layoutStore.Save(browserExpression.Guid,null,new(1,new[]{new IndependentTableDesign(expressionTable)}),null);
+                            var expressionCatalogRequest=new IndependentExpressionCatalogQuery(browserExpression.Guid,browserExpressionSchema.DatasetGuid,"dataset");
+                            await IndependentDenied("Expressions/Catalog",expressionCatalogRequest);
+                            config["Report:EnableIndependentLayoutExpressions"]="true";
+                            var browserExpressionCatalog=await IndependentPost<IndependentExpressionCatalog>("Expressions/Catalog",expressionCatalogRequest);
+                            Assert.Equal(browserExpression.Guid,browserExpressionCatalog.ReportGuid);
+                            Assert.Equal(browserExpressionSchema.DatasetGuid,browserExpressionCatalog.DatasetGuid);
+                            Assert.All(browserExpressionCatalog.Fields,f=>Assert.Null(f.ValueType));
+                            Assert.Contains("sum",browserExpressionCatalog.Fields[^1].Aggregates);
+                            Assert.Contains(browserExpressionCatalog.Parameters,p=>p.ParameterId==sharedDecimal.Id&&p.ValueType=="number");
+                            var expressionValidation=await IndependentPost<IndependentExpressionValidation>("Expressions/Validate",
+                                new IndependentExpressionValidateQuery(browserExpression.Guid,browserExpressionProgram));
+                            Assert.True(expressionValidation.RequiresComplete);
+                            var expressionDraft=await IndependentPost<IndependentExpressionPreview>("Expressions/Preview",
+                                new IndependentExpressionPreviewQuery(browserExpression.Guid,expressionValidation.Program));
+                            Assert.True(expressionDraft.Complete);Assert.Equal(104,expressionDraft.RowsRead);
+                            Assert.Equal(new[]{"104","1283.36","تعداد: 104"},expressionDraft.Values.Select(v=>v.Value));
+                            var expressionSaved=await IndependentPost<IndependentLayoutState>("Expressions/Save",
+                                new IndependentExpressionSaveCommand(browserExpression.Guid,expressionStart.RevisionGuid,new[]{expressionValidation.Program}));
+                            Assert.NotNull(expressionSaved.RevisionGuid);Assert.NotEqual(expressionStart.RevisionGuid,expressionSaved.RevisionGuid);
+                            Assert.Equal(expressionTable.TableGuid,Assert.Single(expressionSaved.Document!.Tables).Table.TableGuid);
+                            var expressionSavedRequest=new IndependentSavedExpressionPreviewQuery(browserExpression.Guid,expressionSaved.RevisionGuid!.Value,
+                                browserExpressionSchema.DatasetGuid,"dataset");
+                            var expressionExecuted=await IndependentPost<IndependentSavedExpressionPreview>("Expressions/SavedPreview",expressionSavedRequest);
+                            Assert.Equal(expressionSaved.RevisionGuid,expressionExecuted.RevisionGuid);
+                            Assert.Equal(new[]{"104","1283.36","تعداد: 104"},expressionExecuted.Result.Values.Select(v=>v.Value));
+                            await IndependentDenied("Expressions/Save",new IndependentExpressionSaveCommand(browserExpression.Guid,expressionStart.RevisionGuid,Array.Empty<LayoutExpressionProgram>()));
+                            await IndependentDenied("Expressions/SavedPreview",expressionSavedRequest with{ExpectedRevisionGuid=expressionStart.RevisionGuid});
+                            var expressionFiltered=await IndependentPost<IndependentSavedExpressionPreview>("Expressions/SavedPreview",expressionSavedRequest with{
+                                Inputs=new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))}});
+                            Assert.Equal(0,expressionFiltered.Result.RowsRead);
+                            Assert.Equal(new string?[]{"0",null,"تعداد: 0"},expressionFiltered.Result.Values.Select(v=>v.Value));
+                            var expressionCleared=await IndependentPost<IndependentLayoutState>("Expressions/Save",
+                                new IndependentExpressionSaveCommand(browserExpression.Guid,expressionSaved.RevisionGuid,Array.Empty<LayoutExpressionProgram>()));
+                            Assert.NotNull(expressionCleared.RevisionGuid);Assert.Null(expressionCleared.Document!.Expressions);
+                            Assert.Equal(expressionTable.TableGuid,Assert.Single(expressionCleared.Document.Tables).Table.TableGuid);
+                            await IndependentDenied("Expressions/SavedPreview",expressionSavedRequest);
+                            expressionFixture=new{reportGuid=browserExpression.Guid,initialRevisionGuid=expressionCleared.RevisionGuid,
+                                datasetGuid=browserExpressionSchema.DatasetGuid,sharedParameterId=sharedDecimal.Id,tableGuid=expressionTable.TableGuid,
+                                completeRowCount=104,completeSum="1283.36",decimalValue="12.34",sampleLimit=100,emptyShared="13",httpVerified=true};
+                        }
                         if(browserExports!=null)
                         {
                             // Separate report: layout/print journeys may mutate their own revisions.
@@ -4719,7 +4780,7 @@ public class CustomQueryMetadataTests
                                 first=new{region="1",area="5",child="105"},
                                 alternate=new{region="2",area="6",child="100"},
                                 deniedChild="900"
-                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,pivot=pivotFixture,
+                            },layout=layoutFixture,printEnabled=printBrowser,exports=exportFixture,pivot=pivotFixture,expressions=expressionFixture,
                             exportLoad=exportLoad?new{processId=Environment.ProcessId,minimumParameterId=sharedDecimal.Id,rightParameterId=rightDecimal.Id,
                                 spreadsheetRowsPerDataset=11104,pdfRowsPerDataset=1104,concurrent=exportConcurrent}:null});
                     }
@@ -4733,6 +4794,7 @@ public class CustomQueryMetadataTests
                             config["Report:EnableIndependentPrintPdfPreview"]="false";
                             config["ReportExport:Pdf:Enabled"]="false";
                         }
+                        if(pivotExportBrowser)config["Report:EnableIndependentLayoutExpressions"]="false";
                         if(pivotBrowser)config["Report:EnableIndependentPivotPreview"]="false";
                         if(layoutBrowser)
                         {
