@@ -32,6 +32,7 @@ public class IndependentExportJobSchemaTests
             var script=await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-36E6b-export-job.sql"));
             await con.ExecuteAsync(script);
             await con.ExecuteAsync(script);
+            Assert.Equal(1,await con.ExecuteScalarAsync<int>("SELECT COUNT(*) FROM sys.indexes WHERE object_id=OBJECT_ID(N'dbo.IndependentExportJob') AND name=N'IX_IndependentExportJob_OwnerReportHistory'"));
             var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
             var user=Guid.NewGuid();var role=Guid.NewGuid();var org=Guid.NewGuid();var key=Guid.NewGuid();
             var ticks=DateTimeOffset.UtcNow.UtcTicks;
