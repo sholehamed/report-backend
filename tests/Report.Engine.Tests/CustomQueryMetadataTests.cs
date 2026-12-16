@@ -3760,6 +3760,41 @@ public class CustomQueryMetadataTests
                             var savedRows=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"row",null);
                             Assert.Equal(100,savedRows.Result.Rows.Count);
                             Assert.All(savedRows.Result.Rows,r=>Assert.Equal(new[]{"12.24","تعداد: 104"},r.Select(c=>c.Value)));
+
+                            // RPT-38k: ordinary saved layout preview includes presentation-only
+                            // expressions, computed on the same authorized dataset snapshot.
+                            var renderedExpressions=await layoutRuntime.Preview(wideSaved.Guid,null);
+                            Assert.Equal(exprSaved.RevisionGuid,renderedExpressions.RevisionGuid);
+                            Assert.Equal(2,renderedExpressions.Expressions!.Count);
+                            var renderedRows=renderedExpressions.Expressions!.Single(p=>p.Scope=="row");
+                            var renderedDataset=renderedExpressions.Expressions!.Single(p=>p.Scope=="dataset");
+                            Assert.Equal(exprSchema.DatasetGuid,renderedRows.DatasetGuid);
+                            Assert.Equal(rowProgram.Definitions.Select(d=>d.CellGuid),renderedRows.Columns.Select(d=>d.CellGuid));
+                            Assert.Equal(rowProgram.Definitions.Select(d=>d.Label),renderedRows.Columns.Select(d=>d.Label));
+                            Assert.Equal(rowProgram.Definitions.Select(d=>d.ValueType),renderedRows.Columns.Select(d=>d.ValueType));
+                            Assert.True(renderedRows.Complete);Assert.True(renderedRows.HasMore);Assert.Equal(104,renderedRows.RowsRead);
+                            Assert.Equal(renderedExpressions.Preview.Datasets.Single(d=>d.DatasetGuid==exprSchema.DatasetGuid).Rows.Count,renderedRows.Rows.Count);
+                            Assert.All(renderedRows.Rows,r=>Assert.Equal(new[]{"12.24","تعداد: 104"},r.Select(v=>v.Value)));
+                            Assert.Empty(renderedRows.Values);
+                            Assert.True(renderedDataset.Complete);Assert.Empty(renderedDataset.Rows);
+                            Assert.Equal(new[]{"104","1283.36","0.1"},renderedDataset.Values.Select(v=>v.Value));
+                            var renderedFiltered=await layoutRuntime.Preview(wideSaved.Guid,
+                                new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
+                            Assert.Empty(renderedFiltered.Expressions!.Single(p=>p.Scope=="row").Rows);
+                            Assert.Equal(new string?[]{"0",null,"13"},renderedFiltered.Expressions!.Single(p=>p.Scope=="dataset").Values.Select(v=>v.Value));
+                            var presentationJson=JsonSerializer.Serialize(renderedExpressions.Expressions,new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                            Assert.DoesNotContain("\"bindings\"",presentationJson);
+                            Assert.DoesNotContain("\"referenceGuid\"",presentationJson);
+                            Assert.DoesNotContain("\"parameterId\"",presentationJson);
+                            config["Report:EnableIndependentLayoutExpressions"]="false";
+                            try
+                            {
+                                var legacyLayout=await layoutRuntime.Preview(wideSaved.Guid,null);
+                                Assert.Null(legacyLayout.Expressions);
+                                Assert.Equal(exprSaved.RevisionGuid,legacyLayout.RevisionGuid);
+                                Assert.Equal(renderedExpressions.Tables.Select(t=>t.Header.Layout.TableGuid),legacyLayout.Tables.Select(t=>t.Header.Layout.TableGuid));
+                            }
+                            finally{config["Report:EnableIndependentLayoutExpressions"]="true";}
                             var exprEmpty=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",
                                 new[]{new ReportParameterInput(sharedDecimal.Id,new("value",new[]{"13"}))});
                             Assert.Equal(new string?[]{"0",null,"13"},exprEmpty.Result.Values.Select(c=>c.Value));
@@ -4719,6 +4754,14 @@ public class CustomQueryMetadataTests
                             var expressionExecuted=await IndependentPost<IndependentSavedExpressionPreview>("Expressions/SavedPreview",expressionSavedRequest);
                             Assert.Equal(expressionSaved.RevisionGuid,expressionExecuted.RevisionGuid);
                             Assert.Equal(new[]{"104","1283.36","تعداد: 104"},expressionExecuted.Result.Values.Select(v=>v.Value));
+                            var ordinaryExpressionLayout=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",
+                                new IndependentLayoutPreviewQuery(browserExpression.Guid));
+                            Assert.Equal(expressionSaved.RevisionGuid,ordinaryExpressionLayout.RevisionGuid);
+                            var ordinaryExpression=Assert.Single(ordinaryExpressionLayout.Expressions!);
+                            Assert.Equal(browserExpressionSchema.DatasetGuid,ordinaryExpression.DatasetGuid);
+                            Assert.Equal(new[]{"تعداد","جمع","متن ترکیبی"},ordinaryExpression.Columns.Select(v=>v.Label));
+                            Assert.Equal(new[]{"104","1283.36","تعداد: 104"},ordinaryExpression.Values.Select(v=>v.Value));
+                            Assert.Equal(expressionTable.TableGuid,Assert.Single(ordinaryExpressionLayout.Tables).Header.Layout.TableGuid);
                             await IndependentDenied("Expressions/Save",new IndependentExpressionSaveCommand(browserExpression.Guid,expressionStart.RevisionGuid,Array.Empty<LayoutExpressionProgram>()));
                             await IndependentDenied("Expressions/SavedPreview",expressionSavedRequest with{ExpectedRevisionGuid=expressionStart.RevisionGuid});
                             var expressionFiltered=await IndependentPost<IndependentSavedExpressionPreview>("Expressions/SavedPreview",expressionSavedRequest with{
