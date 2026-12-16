@@ -11,7 +11,6 @@ namespace Application.Core.Report_core.Queries;
 public static class IndependentPivotExcel
 {
     private const string Ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
-    private const string Rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
     private static readonly CultureInfo Inv=CultureInfo.InvariantCulture;
     private static ServiceExeption Denied()=>new("ساخت فایل اکسل جدول متقاطع امکان‌پذیر نیست یا از محدودیت مجاز عبور کرده است.");
     private static string Address(int row,int col)
@@ -35,7 +34,7 @@ public static class IndependentPivotExcel
                 using var x=XmlWriter.Create(stream,new XmlWriterSettings{Encoding=new UTF8Encoding(false,true)});
                 x.WriteStartDocument();emit(x);x.WriteEndDocument();
             }
-            void Raw(string name,string xml)=>Part(name,x=>x.WriteRaw(xml));
+            void Raw(string name,string xml)=>Part(name,x=>System.Xml.Linq.XElement.Parse(xml).WriteTo(x));
             Raw("[Content_Types].xml","""
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
 <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
