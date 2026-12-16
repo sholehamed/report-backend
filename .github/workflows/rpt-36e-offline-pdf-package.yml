@@ -102,7 +102,9 @@ jobs:
           mkdir "$cache"
           # The actual renderer uses the package browser and driver, not the
           # test build's driver or any globally downloaded browser.
-          sudo unshare --net -- runuser -u "$(id -un)" -- env \
+          # VSTest and its testhost communicate over local TCP; a fresh netns
+          # starts with loopback DOWN. Bring up ONLY lo before dropping privileges.
+          sudo unshare --net -- bash -c 'ip link set lo up && exec "$@"' _ runuser -u "$(id -un)" -- env \
             -u PLAYWRIGHT_NODEJS_PATH PATH="$PATH" DOTNET_ROOT="${DOTNET_ROOT:-/usr/share/dotnet}" \
             REPORT_PDF_BUNDLE_ROOT="$target/Resources" \
             REPORT_PDF_REQUIRE_BUNDLE=true REPORT_PDF_REQUIRE_TOOLS=true \
@@ -112,6 +114,8 @@ jobs:
               test "$(ip -o link show | wc -l)" -eq 1
               ip -o link show lo >/dev/null
               test -z "$(ip route show)"
+              test -z "$(ip -6 route show default)"
+              python3 -c "import socket; s=socket.socket(); s.bind((socket.inet_ntoa(bytes([127,0,0,1])),0)); s.listen(); c=socket.create_connection(s.getsockname(),2); a,_=s.accept(); a.close(); c.close(); s.close()"
               dotnet test tests/Report.Engine.Tests/Report.Engine.Tests.csproj -c Release --no-build --no-restore --filter FullyQualifiedName~ReportPdfBundleTests'
           test -z "$(ls -A "$cache")"
       - name: Run relocated Windows Chromium and fonts with empty browser cache
