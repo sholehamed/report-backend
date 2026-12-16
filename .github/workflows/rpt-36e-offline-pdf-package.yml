@@ -150,12 +150,37 @@ jobs:
           try {
             & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --no-sandbox
             if ($LASTEXITCODE -ne 0) { throw 'Published PDF runtime preflight failed.' }
-            # Capture only the native exit status and the fixed diagnostic text.
-            $PSNativeCommandUseErrorActionPreference = $false
-            $missing = & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --require-tools --no-sandbox 2>&1
-            if ($LASTEXITCODE -ne 1 -or ($missing -join " ") -notmatch 'stage=tools-manifest') { throw 'Missing required Windows Poppler bundle was not rejected.' }
-            $unknown = & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --unknown 2>&1
-            if ($LASTEXITCODE -ne 2 -or ($unknown -join " ") -notmatch 'Usage:') { throw 'Unknown preflight option was not rejected.' }
+            # Expected nonzero exits must not propagate into the Actions
+            # PowerShell wrapper or be treated as native stderr errors.
+            function Assert-PreflightFailure([string[]]$Options, [int]$ExpectedCode, [string]$ExpectedText) {
+              $start = [System.Diagnostics.ProcessStartInfo]::new()
+              $start.FileName = (Get-Command dotnet -CommandType Application).Source
+              $start.UseShellExecute = $false
+              $start.RedirectStandardOutput = $true
+              $start.RedirectStandardError = $true
+              $start.ArgumentList.Add((Join-Path $target 'web.dll'))
+              $start.ArgumentList.Add('--verify-pdf-runtime')
+              foreach ($option in $Options) { $start.ArgumentList.Add($option) }
+              $process = [System.Diagnostics.Process]::Start($start)
+              try {
+                $stdout = $process.StandardOutput.ReadToEndAsync()
+                $stderr = $process.StandardError.ReadToEndAsync()
+                if (-not $process.WaitForExit(30000)) {
+                  $process.Kill($true)
+                  throw 'Diagnostic rejection timed out.'
+                }
+                $message = $stderr.GetAwaiter().GetResult()
+                $normal = $stdout.GetAwaiter().GetResult()
+                Write-Host "Diagnostic rejection exit: $($process.ExitCode); expected: $ExpectedCode"
+                if ($process.ExitCode -ne $ExpectedCode -or -not $message.Contains($ExpectedText) -or $normal.Length -ne 0) {
+                  throw 'Unexpected published diagnostic rejection.'
+                }
+              } finally {
+                $process.Dispose()
+              }
+            }
+            Assert-PreflightFailure -Options @('--require-tools','--no-sandbox') -ExpectedCode 1 -ExpectedText 'stage=tools-manifest'
+            Assert-PreflightFailure -Options @('--unknown') -ExpectedCode 2 -ExpectedText 'Usage:'
           } finally {
             Pop-Location
           }
