@@ -105,6 +105,7 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentReportOptionsQuery,ReportParameterLookupPage>(group,"Options",IndependentReportOptions);
         MapIndependent<IndependentReportPreviewQuery,IndependentReportPreview>(group,"Preview",IndependentReportPreview);
         MapIndependent<IndependentPivotPreviewQuery,ReportPivotResult>(group,"Pivot/Preview",IndependentPivotPreview);
+        MapIndependent<IndependentAdvancedPivotPreviewQuery,ReportAdvancedPivotResult>(group,"Pivot/AdvancedPreview",IndependentAdvancedPivotPreview);
         MapIndependent<IndependentLayoutOpenQuery,IndependentLayoutState>(group,"Layout/Open",IndependentLayoutOpen);
         MapIndependent<IndependentLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Save",IndependentLayoutSave);
         MapIndependent<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(group,"Layout/Preview",IndependentLayoutPreview);
@@ -227,6 +228,8 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentReportPreviewQuery,IndependentReportPreview>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentPivotPreview(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentPivotPreviewQuery,ReportPivotResult>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentAdvancedPivotPreview(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentAdvancedPivotPreviewQuery,ReportAdvancedPivotResult>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutOpen(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutOpenQuery,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutSave(ISender sender,HttpContext context,CancellationToken ct)
