@@ -6,6 +6,8 @@ using Infrastructure.Services;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Xunit;
 
 namespace Report.Engine.Tests;
@@ -63,6 +65,159 @@ public sealed class IndependentExportWorkerTests
         {
             if(!started){started=true;await firstRead(ct);}
             return await base.ReadAsync(buffer,ct);
+        }
+    }
+
+    private sealed class HostedClock(DateTimeOffset initial):TimeProvider
+    {
+        private readonly long started=global::System.Diagnostics.Stopwatch.GetTimestamp();
+        private long offset;
+        public override DateTimeOffset GetUtcNow()=>initial+
+            global::System.Diagnostics.Stopwatch.GetElapsedTime(started)+TimeSpan.FromTicks(Interlocked.Read(ref offset));
+        public void Advance(TimeSpan amount)=>Interlocked.Add(ref offset,amount.Ticks);
+    }
+
+    [Fact]
+    public async Task EnabledHostedRuntimeRecoversProcessesExpiresAndStopsWithRealSql()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.False(Environment.GetEnvironmentVariable("CI")=="true");return;
+        }
+        var database="RptHostedExport_"+Guid.NewGuid().ToString("N");
+        var builder=new SqlConnectionStringBuilder(cs){InitialCatalog="master"};
+        await using var admin=new SqlConnection(builder.ConnectionString);
+        await admin.OpenAsync();
+        await admin.ExecuteAsync($"CREATE DATABASE [{database}]");
+        var root=Directory.CreateTempSubdirectory("report-hosted-worker-").FullName;
+        try
+        {
+            builder.InitialCatalog=database;
+            await using(var con=new SqlConnection(builder.ConnectionString))
+            {
+                await con.OpenAsync();
+                await con.ExecuteAsync("CREATE TABLE dbo.IndependentReportDesign(GUID uniqueidentifier NOT NULL PRIMARY KEY); CREATE TABLE dbo.IndependentReportLayout(GUID uniqueidentifier NOT NULL PRIMARY KEY);");
+                await con.ExecuteAsync(await File.ReadAllTextAsync(Path.Combine(AppContext.BaseDirectory,"RPT-36E6b-export-job.sql")));
+            }
+            var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
+            var clock=new HostedClock(new DateTimeOffset(2026,1,1,0,0,0,TimeSpan.Zero));
+            var hostBuilder=Host.CreateApplicationBuilder(new HostApplicationBuilderSettings{EnvironmentName=Environments.Production});
+            hostBuilder.Configuration.AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["ReportExport:Jobs:Enabled"]="true",
+                ["ReportExport:Jobs:Storage:Enabled"]="true",
+                ["ReportExport:Jobs:Storage:Root"]=root,
+                ["ReportExport:Jobs:Renderer:Enabled"]="true",
+                ["ReportExport:Jobs:Worker:Enabled"]="true",
+                ["ReportExport:Jobs:Worker:PollSeconds"]="1",
+                ["ReportExport:Jobs:Maintenance:Enabled"]="true",
+                ["ReportExport:Jobs:Maintenance:PollSeconds"]="1",
+                ["ReportExport:Jobs:RetentionHours"]="1",
+                ["ReportExport:Jobs:CleanupGraceSeconds"]="30",
+                ["ReportExport:Jobs:LeaseSeconds"]="30",
+                ["ReportExport:Jobs:HeartbeatSeconds"]="1"
+            });
+            var access=new AccessProbe();
+            var opened=new List<ScopeProbe>();
+            var rendered=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var interrupted=new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int renderCount=0;
+            var renderer=new RendererProbe(async token=>
+            {
+                if(Interlocked.Increment(ref renderCount)==1)
+                    return new MemoryStream(new byte[]{1,2,3});
+                rendered.TrySetResult(true);
+                try{await Task.Delay(Timeout.InfiniteTimeSpan,token);}
+                catch(OperationCanceledException){interrupted.TrySetResult(true);throw;}
+                throw new InvalidOperationException();
+            });
+            hostBuilder.Services.AddSingleton<TimeProvider>(clock);
+            hostBuilder.Services.AddIndependentExportJobRuntime(options);
+            // Test-only replacement; production composition still requires real
+            // Identity and rendering dependencies. Metadata, storage, scheduling,
+            // leases and maintenance are the concrete production implementations.
+            hostBuilder.Services.AddScoped<IIndependentExportJobScopeFactory>(_=>new FactoryProbe(access,renderer,opened));
+            hostBuilder.Services.AddIndependentExportJobHostedProcessing();
+            using var host=hostBuilder.Build();
+            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var ct=timeout.Token;
+            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action)
+            {
+                await using var scope=host.Services.CreateAsyncScope();
+                return await action(scope.ServiceProvider.GetRequiredService<IndependentExportJobRepository>());
+            }
+            var owner=new IndependentExportOwner(Guid.NewGuid(),Guid.NewGuid(),Guid.NewGuid());
+            IndependentExportJobRequest Request()=>IndependentExportJobRequest.Freeze(owner,Guid.NewGuid(),Guid.NewGuid(),
+                new string('a',64),"pdf",Guid.NewGuid(),null);
+            async Task<IndependentExportJob> Until(Guid id,IndependentExportJobStatus status)
+            {
+                while(true)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var job=await Run(r=>r.Find(owner,id,ct));
+                    if(job?.Status==status)return job;
+                    await Task.Delay(100,ct);
+                }
+            }
+            var storage=new IndependentExportArtifactStorage(hostBuilder.Configuration,clock);
+            var old=await Run(r=>r.Enqueue(Request(),ct));
+            var oldClaim=await Run(r=>r.Claim(TimeSpan.FromSeconds(30),3,ct));
+            Assert.Equal(old.Id,oldClaim!.Id);
+            using(var bytes=new MemoryStream(new byte[]{9}))
+            {
+                var artifact=await storage.Stage(oldClaim,oldClaim.Lease!.Value,bytes,ct);
+                Assert.NotNull(await Run(r=>r.Complete(old.Id,oldClaim.Revision,oldClaim.Lease.Value,artifact,ct)));
+            }
+            var oldFolder=Path.Combine(root,owner.Organization.ToString("N"),old.Id.ToString("N"));
+            Assert.Single(Directory.GetFiles(oldFolder,"*.artifact"));
+            var queued=await Run(r=>r.Enqueue(Request(),ct));
+            var abandoned=await Run(r=>r.Claim(TimeSpan.FromSeconds(30),3,ct));
+            Assert.Equal(queued.Id,abandoned!.Id);
+            clock.Advance(TimeSpan.FromHours(2));
+            try
+            {
+                await host.StartAsync(ct);
+                var done=await Until(queued.Id,IndependentExportJobStatus.Succeeded);
+                Assert.Equal(2,done.Attempts);
+                Assert.Null(done.Lease);
+                await using(var download=await storage.Open(done,owner,ct))
+                    Assert.Equal(1,download.ReadByte());
+                var expired=await Until(old.Id,IndependentExportJobStatus.Expired);
+                Assert.Null(expired.Artifact);
+                Assert.Single(Directory.GetFiles(oldFolder,"*.artifact"));
+                clock.Advance(TimeSpan.FromSeconds(31));
+                while(Directory.GetFiles(oldFolder,"*.artifact").Length!=0)
+                    await Task.Delay(100,ct);
+                var stopJob=await Run(r=>r.Enqueue(Request(),ct));
+                await rendered.Task.WaitAsync(ct);
+                Assert.Equal(IndependentExportJobStatus.Running,(await Run(r=>r.Find(owner,stopJob.Id,ct)))!.Status);
+                await host.StopAsync(ct);
+                Assert.True(await interrupted.Task.WaitAsync(ct));
+                var stopped=await Run(r=>r.Find(owner,stopJob.Id,ct));
+                Assert.Equal(IndependentExportJobStatus.Running,stopped!.Status);
+                Assert.Null(stopped.Artifact);
+                Assert.Equal(2,opened.Count);
+                Assert.All(opened,s=>Assert.True(s.Disposed));
+                Assert.Empty(Directory.GetFiles(root,".stage-*",SearchOption.AllDirectories));
+                // No host work remains. The durable interrupted lease can be
+                // recovered in a fresh scope after its expiry.
+                clock.Advance(TimeSpan.FromSeconds(31));
+                var recovered=await Run(r=>r.RecoverOne(3,ct));
+                Assert.Equal(stopJob.Id,recovered!.Id);
+                Assert.Equal(IndependentExportJobStatus.Queued,recovered.Status);
+            }
+            finally
+            {
+                using var stopTimeout=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                await host.StopAsync(stopTimeout.Token);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root,true);
+            SqlConnection.ClearAllPools();
+            await admin.ExecuteAsync($"ALTER DATABASE [{database}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{database}]");
         }
     }
 
