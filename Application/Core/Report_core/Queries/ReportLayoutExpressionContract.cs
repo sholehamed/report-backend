@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using Application.Common.Exceptions;
 using static Application.Core.Report_core.Queries.ReportTableFooterContract;
 
@@ -15,7 +16,7 @@ public sealed record LayoutExpressionValue(Guid CellGuid,string ValueType,string
 
 public static class ReportLayoutExpressionContract
 {
-    public const int MaxSymbols=256,MaxDefinitions=64,MaxNodes=512,MaxDepth=12;
+    public const int MaxSymbols=256,MaxDefinitions=64,MaxNodes=512,MaxDepth=12,MaxTextLength=4096;
     private static ServiceExeption Denied()=>new("ساختار، نوع یا وابستگی فرمول طرح گزارش معتبر نیست.");
     private static bool ValidType(string? type)=>type is "number" or "text" or "boolean";
 
@@ -115,7 +116,24 @@ public static class ReportLayoutExpressionContract
                 if(a!="boolean"||node.Right!=null||node.Else!=null)throw Denied();
                 return (node with{Left=left},"boolean");
             }
+            if(node.Kind is "upper" or "lower" or "trim" or "length" or "toText")
+            {
+                if((node.Kind!="toText"&&a!="text")||node.Right!=null||node.Else!=null)throw Denied();
+                return (node with{Left=left},node.Kind=="length"?"number":"text");
+            }
             var (right,b)=Visit(node.Right,depth+1);
+            if(node.Kind is "replace" or "substring")
+            {
+                // Else is the third operand for these two functions, not a condition.
+                var (third,c)=Visit(node.Else,depth+1);
+                if(a!="text"||(node.Kind=="replace"?(b!="text"||c!="text"):(b!="number"||c!="number")))throw Denied();
+                return (node with{Left=left,Right=right,Else=third},"text");
+            }
+            if(node.Kind is "formatNumber" or "formatPercent")
+            {
+                if(a!="number"||b!="number"||node.Else!=null)throw Denied();
+                return (node with{Left=left,Right=right},"text");
+            }
             if(node.Kind=="if")
             {
                 var (otherwise,c)=Visit(node.Else,depth+1);
@@ -130,6 +148,8 @@ public static class ReportLayoutExpressionContract
                 "equal" or "notEqual"=>"boolean",
                 "and" or "or" when a=="boolean"=>"boolean",
                 "coalesce"=>a,
+                "concat" when a=="text"=>"text",
+                "contains" when a=="text"=>"boolean",
                 _=>throw Denied()
             };
             return (node with{Left=left,Right=right},result);
@@ -159,8 +179,7 @@ public static class ReportLayoutExpressionContract
         if(raw==null)return new(type);
         if(type=="text")
         {
-            if(raw.Length>4096)throw Denied();
-            return new(type,Text:raw);
+            return TextValue(raw);
         }
         if(type=="boolean")return raw switch{"true"=>new(type,Boolean:true),"false"=>new(type,Boolean:false),_=>throw Denied()};
         if(type!="number"||raw.Length is <1 or >128)throw Denied();
@@ -198,10 +217,36 @@ public static class ReportLayoutExpressionContract
             return new(ResultType(node.Right!,values));
         }
         if(node.Kind=="coalesce")return a.IsNull?Run(node.Right!,values,ct):a;
+        if(node.Kind is "upper" or "lower" or "trim" or "length" or "toText")
+        {
+            if(a.IsNull)return new(ResultType(node,values));
+            return node.Kind switch
+            {
+                "upper"=>TextValue(a.Text!.ToUpperInvariant()),
+                "lower"=>TextValue(a.Text!.ToLowerInvariant()),
+                "trim"=>TextValue(a.Text!.Trim()),
+                "length"=>new("number",Fraction.Make(ScalarOffsets(a.Text!).Length-1,BigInteger.One)),
+                _=>TextValue(FormatValue(a)!)
+            };
+        }
         var b=Run(node.Right!,values,ct);
+        if(node.Kind is "replace" or "substring")
+        {
+            var c=Run(node.Else!,values,ct);
+            if(a.IsNull||b.IsNull||c.IsNull)return new("text");
+            if(node.Kind=="replace")return TextValue(ReplaceBounded(a.Text!,b.Text!,c.Text!,ct));
+            var offsets=ScalarOffsets(a.Text!);
+            var start=Index(b,offsets.Length-1);
+            var length=Index(c,offsets.Length-1-start);
+            return TextValue(a.Text!.Substring(offsets[start],offsets[start+length]-offsets[start]));
+        }
         var type=ResultType(node,values);
         // Explicit null propagation, including comparison and boolean operations.
         if(a.IsNull||b.IsNull)return new(type);
+        if(node.Kind=="concat")return TextValue(a.Text!+b.Text!);
+        if(node.Kind=="contains")return new("boolean",Boolean:a.Text!.Contains(b.Text!,StringComparison.Ordinal));
+        if(node.Kind is "formatNumber" or "formatPercent")
+            return TextValue(Fixed(a.Number!.Value,Index(b,6),node.Kind=="formatPercent"));
         if(node.Kind=="and")return new(type,Boolean:a.Boolean!.Value&&b.Boolean!.Value);
         if(node.Kind=="or")return new(type,Boolean:a.Boolean!.Value||b.Boolean!.Value);
         if(node.Kind is "equal" or "notEqual")
@@ -232,11 +277,70 @@ public static class ReportLayoutExpressionContract
         };
         return new(type,number);
     }
+    // All lengths and substring indexes use Unicode scalar values (zero-based),
+    // not UTF-16 halves or grapheme clusters. Invalid surrogate input is rejected.
+    private static int[] ScalarOffsets(string text)
+    {
+        if(text.Length>MaxTextLength)throw Denied();
+        var offsets=new List<int>(text.Length+1);
+        for(var i=0;i<text.Length;i++)
+        {
+            offsets.Add(i);
+            if(!char.IsSurrogate(text[i]))continue;
+            if(!char.IsHighSurrogate(text[i])||i+1>=text.Length||!char.IsLowSurrogate(text[i+1]))throw Denied();
+            i++;
+        }
+        offsets.Add(text.Length);
+        return offsets.ToArray();
+    }
+    private static Value TextValue(string text)
+    {
+        _=ScalarOffsets(text);
+        return new("text",Text:text);
+    }
+    private static int Index(Value value,int max)
+    {
+        var number=value.Number!.Value;
+        if(number.D!=BigInteger.One||number.N<0||number.N>max)throw Denied();
+        return (int)number.N;
+    }
+    private static string ReplaceBounded(string source,string oldValue,string newValue,CancellationToken ct)
+    {
+        if(oldValue.Length==0)throw Denied();
+        var result=new StringBuilder(Math.Min(source.Length,MaxTextLength));
+        var start=0;
+        void Append(string value,int offset,int length)
+        {
+            if(length>MaxTextLength-result.Length)throw Denied();
+            result.Append(value,offset,length);
+        }
+        while(true)
+        {
+            ct.ThrowIfCancellationRequested();
+            var index=source.IndexOf(oldValue,start,StringComparison.Ordinal);
+            if(index<0){Append(source,start,source.Length-start);return result.ToString();}
+            Append(source,start,index-start);
+            Append(newValue,0,newValue.Length);
+            start=index+oldValue.Length;
+        }
+    }
+    private static string Fixed(Fraction number,int digits,bool percent)
+    {
+        var scaled=RoundRatio(number.N*Pow10(digits+(percent?2:0)),number.D);
+        var text=BigInteger.Abs(scaled).ToString(CultureInfo.InvariantCulture).PadLeft(digits+1,'0');
+        if(digits>0)text=text[..^digits]+"."+text[^digits..];
+        if(scaled.Sign<0)text="-"+text;
+        if(text.Length>128)throw Denied();
+        return percent?text+"%":text;
+    }
+
     private static string ResultType(LayoutExpression node,IReadOnlyDictionary<Guid,Value> values)=>node.Kind switch
     {
         "literal"=>node.LiteralType!,
         "reference"=>values[node.ReferenceGuid!.Value].Type,
-        "add" or "subtract" or "multiply" or "divide"=>"number",
+        "add" or "subtract" or "multiply" or "divide" or "length"=>"number",
+        "upper" or "lower" or "trim" or "toText" or "concat" or "replace" or "substring" or "formatNumber" or "formatPercent"=>"text",
+        "contains"=>"boolean",
         "equal" or "notEqual" or "lt" or "lte" or "gt" or "gte" or "not" or "and" or "or"=>"boolean",
         "if"=>ResultType(node.Right!,values),
         "coalesce"=>ResultType(node.Left!,values),
