@@ -150,10 +150,12 @@ jobs:
           try {
             & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --no-sandbox
             if ($LASTEXITCODE -ne 0) { throw 'Published PDF runtime preflight failed.' }
-            & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --require-tools --no-sandbox
-            if ($LASTEXITCODE -ne 1) { throw 'Missing required Windows Poppler bundle was not rejected.' }
-            & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --unknown
-            if ($LASTEXITCODE -ne 2) { throw 'Unknown preflight option was not rejected.' }
+            # Capture only the native exit status and the fixed diagnostic text.
+            $PSNativeCommandUseErrorActionPreference = $false
+            $missing = & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --require-tools --no-sandbox 2>&1
+            if ($LASTEXITCODE -ne 1 -or ($missing -join " ") -notmatch 'stage=tools-manifest') { throw 'Missing required Windows Poppler bundle was not rejected.' }
+            $unknown = & dotnet (Join-Path $target 'web.dll') --verify-pdf-runtime --unknown 2>&1
+            if ($LASTEXITCODE -ne 2 -or ($unknown -join " ") -notmatch 'Usage:') { throw 'Unknown preflight option was not rejected.' }
           } finally {
             Pop-Location
           }
