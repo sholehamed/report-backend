@@ -3121,6 +3121,171 @@ public class CustomQueryMetadataTests
                                             Assert.NotNull(archive.GetEntry("xl/workbook.xml"));
                                         }
                                         Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                        // Persist and execute concrete report jobs through the actual
+                                        // worker, then download through the authorized management facade.
+                                        // Only the company membership authority remains a fixture.
+                                        var artifactRoot=Directory.CreateTempSubdirectory("report-real-job-artifacts-").FullName;
+                                        config["ReportExport:Jobs:Storage:Root"]=artifactRoot;
+                                        config["ReportExport:Jobs:Management:Enabled"]="true";
+                                        config["ReportExport:Jobs:Admission:Enabled"]="true";
+                                        try
+                                        {
+                                            var clock=TimeProvider.System;
+                                            var storage=new IndependentExportArtifactStorage(config,clock);
+                                            async Task<IndependentExportJobView> Process(string format,
+                                                IndependentExportJobScopeFactory realFactory,CancellationToken ct)
+                                            {
+                                                var caller=new AdmissionCaller(workerOwner);
+                                                IndependentExportJobView queued;
+                                                await using(var admissionDb=new ApplicationDbContext(options,null!))
+                                                {
+                                                    var admission=new IndependentExportJobAdmission(
+                                                        new IndependentExportJobRepository(admissionDb,clock),caller,realFactory,config);
+                                                    queued=await admission.Enqueue(wideSaved.Guid,savedLayout.RevisionGuid,
+                                                        format,Guid.NewGuid(),null,ct);
+                                                }
+                                                Assert.Equal("Queued",queued.Status);
+                                                await using(var workerDb=new ApplicationDbContext(options,null!))
+                                                {
+                                                    var worker=new IndependentExportWorker(new IndependentExportJobRepository(workerDb,clock),
+                                                        storage,realFactory,config,clock);
+                                                    Assert.Equal(IndependentExportWorkerResult.Succeeded,await worker.RunOne(ct));
+                                                }
+                                                await using var verifyDb=new ApplicationDbContext(options,null!);
+                                                var repository=new IndependentExportJobRepository(verifyDb,clock);
+                                                var done=await repository.Find(workerOwner,queued.Id,ct);
+                                                Assert.NotNull(done);
+                                                Assert.Equal(IndependentExportJobStatus.Succeeded,done.Status);
+                                                Assert.Equal(workerStamp,done.Request.DefinitionStamp);
+                                                Assert.Equal(1,done.Attempts);
+                                                Assert.NotNull(done.Artifact);
+                                                var management=new IndependentExportJobManagement(repository,storage,realFactory,caller,config,clock);
+                                                var view=await management.Status(queued.Id,ct);
+                                                Assert.True(view.CanDownload);
+                                                caller.Owner=workerOwner with{Organization=Guid.NewGuid()};
+                                                await Assert.ThrowsAsync<ServiceExeption>(()=>management.Download(queued.Id,ct));
+                                                return view;
+                                            }
+                                            async Task<Stream> Download(IndependentExportJobView view,
+                                                IndependentExportJobScopeFactory realFactory,CancellationToken ct)
+                                            {
+                                                await using var downloadDb=new ApplicationDbContext(options,null!);
+                                                var management=new IndependentExportJobManagement(
+                                                    new IndependentExportJobRepository(downloadDb,clock),storage,realFactory,
+                                                    new AdmissionCaller(workerOwner),config,clock);
+                                                return await management.Download(view.Id,ct);
+                                            }
+                                            using var jobBudget=new CancellationTokenSource(TimeSpan.FromMinutes(3));
+                                            var jobToken=jobBudget.Token;
+                                            var csvJob=await Process("csv",factory,jobToken);
+                                            await using(var csvFile=await Download(csvJob,factory,jobToken))
+                                            using(var csvZip=new System.IO.Compression.ZipArchive(csvFile,System.IO.Compression.ZipArchiveMode.Read,true))
+                                            using(var expectedBytes=new MemoryStream(IndependentReportCsvArchive.Render(snapshot)))
+                                            using(var expectedZip=new System.IO.Compression.ZipArchive(expectedBytes,System.IO.Compression.ZipArchiveMode.Read))
+                                            {
+                                                Assert.Equal(expectedZip.Entries.Count,csvZip.Entries.Count);
+                                                foreach(var entry in expectedZip.Entries)
+                                                {
+                                                    using var expectedReader=new StreamReader(entry.Open());
+                                                    using var actualReader=new StreamReader(csvZip.GetEntry(entry.FullName)!.Open());
+                                                    Assert.Equal(await expectedReader.ReadToEndAsync(jobToken),await actualReader.ReadToEndAsync(jobToken));
+                                                }
+                                            }
+                                            var excelJob=await Process("xlsx",factory,jobToken);
+                                            await using(var excelFile=await Download(excelJob,factory,jobToken))
+                                            using(var excelZip=new System.IO.Compression.ZipArchive(excelFile,System.IO.Compression.ZipArchiveMode.Read,true))
+                                            {
+                                                System.Xml.Linq.XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                                                System.Xml.Linq.XDocument Part(string name)
+                                                {
+                                                    using var entry=excelZip.GetEntry(name)!.Open();
+                                                    return System.Xml.Linq.XDocument.Load(entry);
+                                                }
+                                                var sheets=Part("xl/workbook.xml").Descendants(ns+"sheet").ToArray();
+                                                for(var di=0;di<snapshot.Datasets.Count;di++)
+                                                {
+                                                    var name="داده "+(di+1).ToString("D2",System.Globalization.CultureInfo.InvariantCulture)+"-1";
+                                                    var sheetId=(string?)Assert.Single(sheets.Where(s=>(string?)s.Attribute("name")==name)).Attribute("sheetId");
+                                                    var exported=snapshot.Datasets[di];
+                                                    var rows=Part("xl/worksheets/sheet"+sheetId+".xml").Descendants(ns+"row")
+                                                        .Skip(exported.Table?.Header.HeaderRows??1).ToArray();
+                                                    Assert.Equal(104,rows.Length);
+                                                    Assert.Equal(exported.Rows.Count,rows.Length);
+                                                    for(var ri=0;ri<rows.Length;ri++)
+                                                        Assert.Equal(exported.Rows[ri].ToArray(),rows[ri].Elements(ns+"c").Select(c=>
+                                                            c.Element(ns+"v")?.Value??c.Element(ns+"is")?.Element(ns+"t")?.Value).ToArray());
+                                                }
+                                            }
+                                            Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                            if(printBrowser)
+                                            {
+                                                // Native Chromium and bundled Poppler are mandatory in the paired fixture.
+                                                config["ReportExport:Pdf:Enabled"]="true";
+                                                config["ReportExport:Jobs:StreamingPdf:Enabled"]="true";
+                                                config["ReportExport:Jobs:StreamingPdf:AssemblyEnabled"]="true";
+                                                config["ReportExport:Jobs:StreamingPdf:WorkingRoot"]=multiSpoolRoot;
+                                                config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]="60";
+                                                try
+                                                {
+                                                    var nativeFactory=new IndependentExportJobScopeFactory(options,identityAuthority,builder.Environment,config,
+                                                        app.Services.GetRequiredService<IIndependentPrintFontRegistry>(),new OtsPrintFontSanitizer(config),
+                                                        new PrivateCustomPrintFontStorage(config),app.Services.GetRequiredService<IIndependentReportPdfRenderer>());
+                                                    using var pdfBudget=new CancellationTokenSource(TimeSpan.FromMinutes(4));
+                                                    var pdfToken=pdfBudget.Token;
+                                                    var pdfJob=await Process("pdf",nativeFactory,pdfToken);
+                                                    var path=Path.Combine(multiSpoolRoot,"verified-job.pdf");
+                                                    try
+                                                    {
+                                                        await using(var pdf=await Download(pdfJob,nativeFactory,pdfToken))
+                                                        {
+                                                            var signature=new byte[5];
+                                                            await pdf.ReadExactlyAsync(signature,pdfToken);
+                                                            Assert.True(signature.AsSpan().SequenceEqual("%PDF-"u8));
+                                                            pdf.Position=0;
+                                                            await using var file=new FileStream(path,FileMode.CreateNew,FileAccess.Write);
+                                                            await pdf.CopyToAsync(file,pdfToken);
+                                                        }
+                                                        Assert.True(new FileInfo(path).Length>1024);
+                                                        Assert.True(await new IndependentPdfPageMerger(config).Pages(path,pdfToken)>=6);
+                                                        using var process=new System.Diagnostics.Process{StartInfo=new System.Diagnostics.ProcessStartInfo{
+                                                            FileName="pdftotext",UseShellExecute=false,RedirectStandardOutput=true,
+                                                            RedirectStandardError=true,StandardOutputEncoding=System.Text.Encoding.UTF8}};
+                                                        process.StartInfo.ArgumentList.Add("-layout");
+                                                        process.StartInfo.ArgumentList.Add(path);
+                                                        process.StartInfo.ArgumentList.Add("-");
+                                                        Assert.True(process.Start());
+                                                        var output=process.StandardOutput.ReadToEndAsync();
+                                                        var error=process.StandardError.ReadToEndAsync();
+                                                        try{await process.WaitForExitAsync(pdfToken);}
+                                                        catch(OperationCanceledException){process.Kill(true);throw;}
+                                                        Assert.True(process.ExitCode==0,await error);
+                                                        var text=await output;
+                                                        Assert.Contains("12.34",text);
+                                                        Assert.Contains("1283.36",text);
+                                                        Assert.Contains("104",text);
+                                                    }
+                                                    finally{File.Delete(path);}
+                                                }
+                                                finally
+                                                {
+                                                    config["ReportExport:Pdf:Enabled"]="false";
+                                                    config["ReportExport:Jobs:StreamingPdf:Enabled"]="false";
+                                                    config["ReportExport:Jobs:StreamingPdf:AssemblyEnabled"]="false";
+                                                    config["ReportExport:Jobs:StreamingPdf:WorkingRoot"]=null;
+                                                    config["ReportExport:Jobs:StreamingPdf:MaxRowsPerChunk"]=null;
+                                                }
+                                                Assert.Empty(Directory.GetFileSystemEntries(multiSpoolRoot));
+                                            }
+                                            Assert.Equal(printBrowser?3:2,Directory.GetFiles(artifactRoot,"*.artifact",SearchOption.AllDirectories).Length);
+                                            Assert.Empty(Directory.GetFiles(artifactRoot,".stage-*",SearchOption.AllDirectories));
+                                        }
+                                        finally
+                                        {
+                                            config["ReportExport:Jobs:Admission:Enabled"]="false";
+                                            config["ReportExport:Jobs:Management:Enabled"]="false";
+                                            config["ReportExport:Jobs:Storage:Root"]=null;
+                                            Directory.Delete(artifactRoot,true);
+                                        }
                                         // Revoke one source field after the job was pinned.
                                         grants[1].IsDelete=true;await db.SaveChangesAsync();
                                         try
