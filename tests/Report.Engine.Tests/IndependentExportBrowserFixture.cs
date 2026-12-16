@@ -182,6 +182,20 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         return new{reportGuid=report,revisionGuid=revision,token,otherToken,expiredToken,cancelledId=queued.Id};
     }
 
+    // Test-host configuration only. Used by preflight and the explicit small
+    // browser handshake; never activate this route on the large export fixture.
+    public static void SetPivotDownloadGate(IConfiguration config,bool enabled)
+    {
+        if(enabled&&(!config.GetValue<bool>("Report:EnableIndependentLayoutExport")||
+            !config.GetValue<bool>("Report:EnableIndependentTableLayouts")||
+            !config.GetValue<bool>("Report:EnableIndependentPivotPreview")||
+            !config.GetValue<bool>("Report:EnableTableFooterDatasetTotals")||
+            !config.GetValue<bool>("ReportExport:Pdf:Enabled")))
+            throw new InvalidOperationException("The isolated pivot download prerequisites are not enabled.");
+        config["ReportExport:Pivot:Enabled"]=enabled?"true":"false";
+        config["ReportExport:Pivot:Http:Enabled"]=enabled?"true":"false";
+    }
+
     public async Task VerifyPivotDownloads(string baseUrl,IConfiguration config,Guid report,Guid revision,Guid dataset,
         Guid emptyParameter)
     {
@@ -210,10 +224,11 @@ internal sealed class IndependentExportBrowserFixture(Guid role,Guid organizatio
         }
         try
         {
-            config[flags[0]]="false";
+            SetPivotDownloadGate(config,false);
             Auth(Token(Owner));
             await Denied(body,HttpStatusCode.NotFound);
-            foreach(var flag in flags)config[flag]="true";
+            config[flags[2]]="true";
+            SetPivotDownloadGate(config,true);
             http.DefaultRequestHeaders.Authorization=null;
             // A demo role header must never substitute for validated identity.
             http.DefaultRequestHeaders.Add("UserRole","101");
