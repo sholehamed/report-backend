@@ -57,6 +57,7 @@ public class IndependentReportApiDescriptionTests
             ("Expressions/SavedPreview",typeof(IndependentSavedExpressionPreviewQuery),typeof(IndependentSavedExpressionPreview)),
             ("Layout/Open",typeof(IndependentLayoutOpenQuery),typeof(IndependentLayoutState)),
             ("Layout/Save",typeof(IndependentLayoutSaveCommand),typeof(IndependentLayoutState)),
+            ("Layout/Visual/Save",typeof(IndependentVisualLayoutSaveCommand),typeof(IndependentLayoutState)),
             ("Layout/Preview",typeof(IndependentLayoutPreviewQuery),typeof(IndependentLayoutPreview)),
             ("Print/Save",typeof(IndependentPrintSettingsSaveCommand),typeof(IndependentLayoutState)),
             ("Print/Fonts",typeof(IndependentPrintFontListQuery),typeof(IndependentPrintFontCatalog)),
@@ -109,6 +110,9 @@ public class IndependentReportApiDescriptionTests
         // Strict expression envelopes must reject client-supplied runtime values and
         // missing CAS revisions before the application handler is resolved.
         foreach(var item in new[]{
+            (Route:"Layout/Visual/Save",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"visualLayout\":null}"),
+            (Route:"Layout/Visual/Save",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null}"),
+            (Route:"Layout/Visual/Save",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"visualLayout\":{\"contractVersion\":1,\"blocks\":[],\"html\":\"x\"}}"),
             (Route:"Expressions/Save",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expressions\":[]}"),
             (Route:"Expressions/SavedPreview",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"datasetGuid\":\"00000000-0000-0000-0000-000000000002\",\"scope\":\"row\"}"),
             (Route:"Expressions/Preview",Body:"{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"rows\":[]}"),

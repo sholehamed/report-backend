@@ -100,20 +100,20 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(document==null)throw Denied();
-        return SaveCore(id,expectedRevision,document,null,false,null,null,supplied,ct);
+        return SaveCore(id,expectedRevision,document,null,false,null,null,null,false,supplied,ct);
     }
 
     // Separate operation: table-only clients cannot erase or change print settings.
     // Passing null explicitly resets print settings to legacy defaults.
     public Task<IndependentSavedLayout> SavePrintSettings(Guid id,Guid? expectedRevision,
         IndependentPrintSettings? settings,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
-        =>SaveCore(id,expectedRevision,null,settings,true,null,null,supplied,ct);
+        =>SaveCore(id,expectedRevision,null,settings,true,null,null,null,false,supplied,ct);
 
     public Task<IndependentSavedLayout> SavePivots(Guid id,Guid? expectedRevision,
         IReadOnlyList<ReportAdvancedPivotDefinition> pivots,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(pivots==null)throw Denied();
-        return SaveCore(id,expectedRevision,null,null,false,pivots,null,supplied,ct);
+        return SaveCore(id,expectedRevision,null,null,false,pivots,null,null,false,supplied,ct);
     }
 
     // Separate revision-CAS operation: an empty list explicitly clears expressions.
@@ -122,12 +122,18 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         IReadOnlyList<LayoutExpressionProgram> expressions,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
     {
         if(expressions==null)throw Denied();
-        return SaveCore(id,expectedRevision,null,null,false,null,expressions,supplied,ct);
+        return SaveCore(id,expectedRevision,null,null,false,null,expressions,null,false,supplied,ct);
     }
+
+    // Explicit null returns to Quick mode, without altering any other section.
+    public Task<IndependentSavedLayout> SaveVisualLayout(Guid id,Guid? expectedRevision,
+        IndependentVisualLayout? visual,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+        =>SaveCore(id,expectedRevision,null,null,false,null,null,visual,true,supplied,ct);
 
     private async Task<IndependentSavedLayout> SaveCore(Guid id,Guid? expectedRevision,IndependentLayoutDocument? document,
         IndependentPrintSettings? settings,bool printOnly,IReadOnlyList<ReportAdvancedPivotDefinition>? pivots,
-        IReadOnlyList<LayoutExpressionProgram>? expressions,IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
+        IReadOnlyList<LayoutExpressionProgram>? expressions,IndependentVisualLayout? visual,bool visualOnly,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -136,21 +142,27 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
         {
             token.ThrowIfCancellationRequested();
             if(id==Guid.Empty||expectedRevision==Guid.Empty||
-                (!printOnly&&pivots==null&&expressions==null&&(document==null||document.Tables==null||
+                (!visualOnly&&!printOnly&&pivots==null&&expressions==null&&(document==null||document.Tables==null||
                 document.Tables.Count>IndependentDatasetContract.MaxDatasets))||
                 (printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))||
+                (visualOnly&&!configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))||
                 (pivots!=null&&(pivots.Count>IndependentDatasetContract.MaxDatasets||!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")))||
                 (expressions!=null&&(expressions.Count>2*IndependentDatasetContract.MaxDatasets||!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))))throw Denied();
             var scope=await Scope();
             var inputs=FreezeInputs(supplied,out var inputBytes);
-            var json=expressions!=null?Encode(expressions):pivots!=null?Encode(pivots):printOnly?Encode(settings):Encode(document);
+            var json=visualOnly?Encode(visual):expressions!=null?Encode(expressions):pivots!=null?Encode(pivots):printOnly?Encode(settings):Encode(document);
             if((long)inputBytes+Encoding.UTF8.GetByteCount(json)>MaxBytes)throw Denied();
             var (report,stamp)=await Verify(id,inputs,scope,token);
             var row=await db.IndependentReportLayout.AsNoTracking().SingleOrDefaultAsync(r=>r.ReportDesignGuid==id,token);
             if(row==null?expectedRevision.HasValue:expectedRevision!=row.RevisionGuid)throw Denied();
             var current=row==null?null:ReadRow(row,report,stamp).Document;
             IndependentLayoutDocument proposed;
-            if(printOnly)
+            if(visualOnly)
+            {
+                proposed=(current??new IndependentLayoutDocument(IndependentReportLayoutContract.Version,
+                    Array.Empty<IndependentTableDesign>())) with{VisualLayout=visual==null?null:Decode<IndependentVisualLayout>(json)};
+            }
+            else if(printOnly)
             {
                 var chosen=settings==null?null:IndependentPrintSettingsContract.Resolve(Decode<IndependentPrintSettings>(json)).Settings;
                 if(chosen?.Font is { } reference)
@@ -177,7 +189,8 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
                 if(proposed.PrintSettings!=null&&proposed.PrintSettings!=current?.PrintSettings)throw Denied();
                 if(proposed.Pivots!=null&&Encode(proposed.Pivots)!=Encode(current?.Pivots))throw Denied();
                 if(proposed.Expressions!=null&&Encode(proposed.Expressions)!=Encode(current?.Expressions))throw Denied();
-                proposed=proposed with{PrintSettings=current?.PrintSettings,Pivots=current?.Pivots,Expressions=current?.Expressions};
+                if(proposed.VisualLayout!=null&&Encode(proposed.VisualLayout)!=Encode(current?.VisualLayout))throw Denied();
+                proposed=proposed with{PrintSettings=current?.PrintSettings,Pivots=current?.Pivots,Expressions=current?.Expressions,VisualLayout=current?.VisualLayout};
             }
             var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
             var canonical=Encode(frozen);
@@ -188,6 +201,7 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
                 await fontService.RequireReportFontAccess(finalFont,token);
             }
             await Recheck(id,stamp,scope,token);
+            if(visualOnly&&!configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))throw Denied();
             if(printOnly&&!configuration.GetValue<bool>("Report:EnableIndependentPrintSettings"))throw Denied();
             if(pivots!=null&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
             if(expressions!=null&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();

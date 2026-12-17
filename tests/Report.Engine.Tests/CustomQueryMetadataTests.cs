@@ -3873,6 +3873,53 @@ public class CustomQueryMetadataTests
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,exprSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null));
                             var afterEdits=await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,editedPivot.RevisionGuid,exprSchema.DatasetGuid,"dataset",null);
                             Assert.Equal(new[]{"104","1283.36","0.1"},afterEdits.Result.Values.Select(c=>c.Value));
+                            // RPT-39A: optional visual authoring is independent of every existing section.
+                            var visualDraft=new IndependentVisualLayout(1,new IndependentVisualBlock[]{
+                                new(Guid.NewGuid(),"text",Text:"عنوان آزمایش",TextStyle:"title",Alignment:"center"),
+                                new(Guid.NewGuid(),"table",exprSchema.DatasetGuid),
+                                new(Guid.NewGuid(),"spacer",HeightMm:12),
+                                new(Guid.NewGuid(),"table",wideJoin.DatasetGuid),
+                                new(Guid.NewGuid(),"signature",Text:"امضا",TextStyle:"body",Alignment:"end")});
+                            await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,editedPivot.RevisionGuid,visualDraft,null));
+                            config["Report:EnableIndependentVisualLayout"]="true";
+                            try
+                            {
+                                var visualSaved=await layoutStore.SaveVisualLayout(wideSaved.Guid,editedPivot.RevisionGuid,visualDraft,null);
+                                var visualJson=JsonSerializer.Serialize(visualDraft);
+                                Assert.Equal(visualJson,JsonSerializer.Serialize(visualSaved.Document.VisualLayout));
+                                Assert.Equal(visualJson,JsonSerializer.Serialize((await layoutStore.Open(wideSaved.Guid,null))!.Document.VisualLayout));
+                                Assert.Equal(2,visualSaved.Document.Expressions!.Count);
+                                Assert.Single(visualSaved.Document.Pivots!);
+                                Assert.Equal(exprPrint,visualSaved.Document.PrintSettings);
+                                Assert.Equal(exprTable.TableGuid,Assert.Single(visualSaved.Document.Tables).Table.TableGuid);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,editedPivot.RevisionGuid,null,null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,
+                                    visualDraft with{Blocks=new[]{new IndependentVisualBlock(Guid.NewGuid(),"table",Guid.NewGuid())}},null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,visualSaved.RevisionGuid,
+                                    new IndependentLayoutDocument(1,visualSaved.Document.Tables){VisualLayout=visualDraft with{Blocks=visualDraft.Blocks.Reverse().ToArray()}},null));
+                                config["Report:DemoOrganizationGuid"]=otherOrg.ToString();
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,null,null));}
+                                finally{config["Report:DemoOrganizationGuid"]=org.ToString();}
+
+                                config["Report:EnableIndependentVisualLayout"]="false";
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,null,null));
+                                var visualTables=await layoutStore.Save(wideSaved.Guid,visualSaved.RevisionGuid,new(1,visualSaved.Document.Tables),null);
+                                var visualPrint=await layoutStore.SavePrintSettings(wideSaved.Guid,visualTables.RevisionGuid,exprPrint,null);
+                                var visualPivot=await layoutStore.SavePivots(wideSaved.Guid,visualPrint.RevisionGuid,new[]{exprPivot},null);
+                                var visualExpressions=await layoutStore.SaveExpressions(wideSaved.Guid,visualPivot.RevisionGuid,new[]{exprProgram,rowProgram},null);
+                                Assert.All(new[]{visualTables,visualPrint,visualPivot,visualExpressions},saved=>
+                                    Assert.Equal(visualJson,JsonSerializer.Serialize(saved.Document.VisualLayout)));
+                                var unaffected=await layoutRuntime.Preview(wideSaved.Guid,null);
+                                Assert.Equal(new[]{"104","1283.36","0.1"},unaffected.Expressions!.Single(e=>e.Scope=="dataset").Values.Select(v=>v.Value));
+                                config["Report:EnableIndependentVisualLayout"]="true";
+                                editedPivot=await layoutStore.SaveVisualLayout(wideSaved.Guid,visualExpressions.RevisionGuid,null,null);
+                                Assert.Null(editedPivot.Document.VisualLayout);
+                                Assert.Equal(2,editedPivot.Document.Expressions!.Count);
+                                Assert.Single(editedPivot.Document.Pivots!);
+                                Assert.Equal(exprPrint,editedPivot.Document.PrintSettings);
+                                Assert.Equal(exprTable.TableGuid,Assert.Single(editedPivot.Document.Tables).Table.TableGuid);
+                            }
+                            finally{config["Report:EnableIndependentVisualLayout"]="false";}
                             var cleared=await layoutStore.SaveExpressions(wideSaved.Guid,editedPivot.RevisionGuid,Array.Empty<LayoutExpressionProgram>(),null);
                             Assert.Null(cleared.Document.Expressions);
                             Assert.Equal(exprTable.TableGuid,Assert.Single(cleared.Document.Tables).Table.TableGuid);

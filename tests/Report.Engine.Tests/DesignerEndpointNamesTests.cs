@@ -43,7 +43,8 @@ public class DesignerEndpointNamesTests
             ["IndependentExpressionValidate"]="Expressions/Validate",
             ["IndependentExpressionPreview"]="Expressions/Preview",
             ["IndependentExpressionSave"]="Expressions/Save",
-            ["IndependentSavedExpressionPreview"]="Expressions/SavedPreview"
+            ["IndependentSavedExpressionPreview"]="Expressions/SavedPreview",
+            ["IndependentVisualLayoutSave"]="Layout/Visual/Save"
         };
         var routes=((IEndpointRouteBuilder)app).DataSources.SelectMany(s=>s.Endpoints).OfType<RouteEndpoint>().ToArray();
         foreach(var pair in independentRoutes)
