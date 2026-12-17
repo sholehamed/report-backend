@@ -19,6 +19,8 @@ public sealed record IndependentPdfDataset(string Label,IReadOnlyList<Independen
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IndependentPdfChunkInfo? Chunk {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IndependentExpressionToneRule>? ToneRules{get;init;}
 }
 // Streaming-only metadata; row ranges are one-based, or zero for empty/summary chunks.
 public sealed record IndependentPdfChunkInfo(long DatasetRows,long FirstRow,long LastRow,bool SummaryOnly);
@@ -36,7 +38,8 @@ public static class IndependentReportPdfDocument
     {
         ct.ThrowIfCancellationRequested();
         if(snapshot==null||snapshot.ReportGuid==Guid.Empty||snapshot.Datasets==null||
-            snapshot.Datasets.Count is <1 or >8)throw Denied();
+            snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Calculated) is <1 or >8)throw Denied();
         var result=new List<IndependentPdfDataset>();
         var totalRows=0;
         long bodyCells=0,summaryCells=0;
@@ -50,6 +53,8 @@ public static class IndependentReportPdfDocument
             bodyCells+=(long)d.Rows.Count*width;
             if(totalRows>20_000||bodyCells>500_000)throw Denied();
             var t=d.Table;var h=t?.Header;
+            if(d.Calculated&&t!=null)throw Denied();
+            IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,width);
             if(h!=null&&(h.Layout.DatasetGuid!=d.DatasetGuid||
                 !h.Layout.Columns.Select(c=>c.Field.Ordinal).SequenceEqual(d.Columns.Select(c=>c.Ordinal))))throw Denied();
             var columns=h==null?d.Columns.Select(_=>new IndependentPdfColumn(120,"start")).ToArray():
@@ -103,7 +108,7 @@ public static class IndependentReportPdfDocument
                 footer=new(f.Scope,footerRows,summaries.AsReadOnly());
             }
             result.Add(new(d.Label,Array.AsReadOnly(columns),headerRows,Array.AsReadOnly(headers),
-                h?.Layout.RepeatHeader??true,rows.AsReadOnly(),footer,d.PreviewSampleRowCount));
+                h?.Layout.RepeatHeader??true,rows.AsReadOnly(),footer,d.PreviewSampleRowCount){ToneRules=d.ToneRules});
         }
         var document=new IndependentPdfDocument(snapshot.Name,result.AsReadOnly()){
             PrintSettings=snapshot.PrintSettings==null?null:IndependentPrintSettingsContract.Resolve(snapshot.PrintSettings).Settings};

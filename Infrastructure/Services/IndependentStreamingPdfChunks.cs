@@ -27,7 +27,8 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
         var maxSummaries=configuration.GetValue("ReportExport:Jobs:StreamingPdf:MaxSummariesPerChunk",32);
         var maxBytes=configuration.GetValue("ReportExport:Jobs:StreamingPdf:MaxDocumentBytes",4_000_000);
         var maxChunks=configuration.GetValue("ReportExport:Jobs:StreamingPdf:MaxChunks",4096);
-        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >8||sink==null||
+        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Dataset.Calculated) is <1 or >8||sink==null||
             maxRows is <1 or >2000||maxSummaries is <1 or >128||maxBytes is <1024 or >16_000_000||
             maxChunks is <1 or >65536)throw IndependentExportRowSpoolStorage.Denied();
         var print=snapshot.Report.Layout?.PrintSettings;
@@ -47,6 +48,8 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
                 data.Rows.Columns!=d.Columns.Count||d.Columns.Where((col,i)=>col.Ordinal!=i+1).Any())
                 throw IndependentExportRowSpoolStorage.Denied();
             var table=tables.SingleOrDefault(t=>t.Table.DatasetGuid==d.DatasetGuid);
+            if(d.Calculated&&table!=null)throw IndependentExportRowSpoolStorage.Denied();
+            IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,d.Columns.Count);
             var schema=new IndependentDatasetSchema(d.DatasetGuid,d.Columns);
             var h=table==null?null:ReportTableLayoutContract.Compile(table.Table,schema);
             string[] labels=Array.Empty<string>();
@@ -71,7 +74,7 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
             var headers=h==null?d.Columns.Select((c,i)=>new IndependentPdfCell(0,i,1,1,c.Label)).ToArray():
                 h.HeaderCells.Select(c=>new IndependentPdfCell(c.Row,c.Column,c.RowSpan,c.ColSpan,c.Label)).ToArray();
             var shape=new IndependentPdfDataset(d.Label,Array.AsReadOnly(columns),h?.HeaderRows??1,Array.AsReadOnly(headers),
-                h?.Layout.RepeatHeader??true,Array.Empty<IReadOnlyList<string?>>(),null,(int)Math.Min(100L,data.Rows.Rows));
+                h?.Layout.RepeatHeader??true,Array.Empty<IReadOnlyList<string?>>(),null,(int)Math.Min(100L,data.Rows.Rows)){ToneRules=d.ToneRules};
             plans.Add(new(data,table,shape,ordinals,labels));
         }
 

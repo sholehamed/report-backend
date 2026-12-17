@@ -22,7 +22,8 @@ public static class IndependentReportExcel
     public static byte[] Render(IndependentExportSnapshot snapshot,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
-        if(snapshot==null||snapshot.ReportGuid==Guid.Empty||snapshot.Datasets==null||snapshot.Datasets.Count is <1 or >8)throw Denied();
+        if(snapshot==null||snapshot.ReportGuid==Guid.Empty||snapshot.Datasets==null||snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Calculated) is <1 or >8)throw Denied();
         using var buffer=new MemoryStream();
         long textBytes=0,bodyCells=0;
         var bodyRows=0;
@@ -133,6 +134,8 @@ public static class IndependentReportExcel
             {
                 var d=snapshot.Datasets[i];var w=d.Columns.Count;var t=d.Table;var h=t?.Header;
                 if(w is <1 or >64||d.Rows.Count>10_000||d.PreviewSampleRowCount!=Math.Min(100,d.Rows.Count))throw Denied();
+                if(d.Calculated&&t!=null)throw Denied();
+                IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,w);
                 bodyRows+=d.Rows.Count;bodyCells+=(long)d.Rows.Count*w;
                 if(bodyRows>20_000||bodyCells>500_000)throw Denied();
                 if(h!=null&&(h.Layout.DatasetGuid!=d.DatasetGuid||h.HeaderRows is <1 or >8||
@@ -166,6 +169,7 @@ public static class IndependentReportExcel
                             for(var c=0;c<w;c++)
                             {
                                 var style=h?.Layout.Columns[c].Alignment switch{"center"=>2,"end"=>3,_=>1};
+                                style=IndependentExpressionExportPresentation.ExcelStyle(IndependentExpressionExportPresentation.Tone(d.ToneRules,values,c),style);
                                 Cell(x,r,c+1,values[c],style,d.Columns[c].SqlType is 48 or 52 or 56 or 106 or 108 or 127 or 60 or 122);
                             }
                         });
@@ -263,17 +267,21 @@ public static class IndependentReportExcel
         // Standard built-in styles plus RTL logical alignment, wrapped header and summary.
         System.Xml.Linq.XElement.Parse("""
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-<fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts>
-<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE1EAF1"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fonts count="6"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font><font><sz val="11"/><color rgb="FF14532D"/><name val="Arial"/></font><font><sz val="11"/><color rgb="FF78350F"/><name val="Arial"/></font><font><sz val="11"/><color rgb="FF7F1D1D"/><name val="Arial"/></font><font><sz val="11"/><color rgb="FF1E3A8A"/><name val="Arial"/></font></fonts>
+<fills count="7"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE1EAF1"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEF3C7"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFDBEAFE"/><bgColor indexed="64"/></patternFill></fill></fills>
 <borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="6">
+<cellXfs count="10">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center" readingOrder="2"/></xf>
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="left" vertical="center" readingOrder="2"/></xf>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="2" fillId="3" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="3" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="4" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="5" fillId="6" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center" readingOrder="2"/></xf>
 </cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 </styleSheet>

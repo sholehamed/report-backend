@@ -48,6 +48,11 @@ th,td {border:1px solid #aeb9c1;padding:1.5mm;vertical-align:top;white-space:pre
 th {background:#e1eaf1;text-align:center;print-color-adjust:exact;-webkit-print-color-adjust:exact}
 td.start {text-align:start} td.center {text-align:center} td.end {text-align:end}
 td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+td.positive {background:#dcfce7;color:#14532d}
+td.warning {background:#fef3c7;color:#78350f}
+td.negative {background:#fee2e2;color:#7f1d1d}
+td.emphasis {background:#dbeafe;color:#1e3a8a}
+td.positive,td.warning,td.negative,td.emphasis {print-color-adjust:exact;-webkit-print-color-adjust:exact}
 .meta {color:#465560;font-size:9pt}
 </style>
 """);
@@ -83,6 +88,7 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
             if(width==0||d.HeaderRows<1||d.Columns.Any(c=>c.Width<1||
                 c.Alignment is not ("start" or "center" or "end")))throw Denied();
             foreach(var row in d.Rows)if(row.Count!=width)throw Denied();
+            IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,width);
             // Greedy contiguous horizontal bands: no projected column is discarded.
             // A single extra-wide column is allowed and fitted to the printable page.
             var bands=new List<(int Start,int End)>();
@@ -154,7 +160,10 @@ td.summary {background:#f1f5f7;font-weight:bold;print-color-adjust:exact;-webkit
                     ct.ThrowIfCancellationRequested();W("<tr>");
                     for(var c=start;c<end;c++)
                     {
-                        W("<td class=\"");W(d.Columns[c].Alignment);W("\"><bdi dir=\"auto\">");T(row[c]);W("</bdi></td>");
+                        W("<td class=\"");W(d.Columns[c].Alignment);
+                        var tone=IndependentExpressionExportPresentation.Tone(d.ToneRules,row,c);
+                        if(tone!=null){W(" ");W(tone);}
+                        W("\"><bdi dir=\"auto\">");T(row[c]);W("</bdi></td>");
                     }
                     W("</tr>");
                 }

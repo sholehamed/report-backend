@@ -7,7 +7,15 @@ using Microsoft.Extensions.Configuration;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record IndependentStreamingDataset(Guid DatasetGuid,string Label,IReadOnlyList<CustomQueryVerifiedColumn> Columns);
+public sealed record IndependentStreamingDataset(Guid DatasetGuid,string Label,IReadOnlyList<CustomQueryVerifiedColumn> Columns)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<IndependentExpressionExport>? ExpressionOutputs{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Calculated{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<IndependentExpressionToneRule>? ToneRules{get;init;}
+}
 public sealed record IndependentStreamingReport(Guid ReportGuid,string Name,Guid? RevisionGuid,IndependentLayoutDocument? Layout);
 public delegate Task<long> IndependentDatasetRead(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct);
 
@@ -67,15 +75,19 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
             var org=await external.GetCurrentOrgLocation();
             if(!role.HasValue||role.Value==Guid.Empty||org==Guid.Empty||
                 (request!=null&&(request.Owner.Role!=role.Value||request.Owner.Organization!=org)))throw Denied();
+            var hasExpressions=false;
             async Task CheckScope()
             {
                 RequireEnabled();token.ThrowIfCancellationRequested();
+                if(hasExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
                 if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             }
 
             var report=await store.Open(id,inputs,token);
             var layout=await layouts.Open(id,inputs,token);
             if(report.Guid!=id||layout?.RevisionGuid!=expectedRevision)throw Denied();
+            hasExpressions=layout?.Document.Expressions?.Count>0;
+            await CheckScope();
             var reportStamp=Encode(report);var layoutStamp=Encode(layout);
             if(request!=null&&IndependentExportDefinitionStamp.Compute(report,layout)!=request.DefinitionStamp)throw Denied();
             var source=await resolver.Reopen(report.Identity,token);
@@ -91,6 +103,16 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
                 await CheckScope();
                 var expected=report.Schemas.Single(s=>s.DatasetGuid==dataset.DatasetGuid);
                 var info=new IndependentStreamingDataset(dataset.DatasetGuid,dataset.Label,Array.AsReadOnly(expected.Columns.ToArray()));
+                var expressions=(layout?.Document.Expressions??Array.Empty<LayoutExpressionProgram>()).Where(p=>p.DatasetGuid==dataset.DatasetGuid)
+                    .Select(p=>ReportLayoutExpressionBindingContract.Compile(report,p,token)).ToArray();
+                if(expressions.Length>0)
+                {
+                    var sections=expressions.Select(p=>new IndependentExpressionExport(
+                        IndependentExpressionExportPresentation.Section(Guid.NewGuid(),dataset.Label,p.Program.Scope,
+                            IndependentExpressionExportPresentation.Columns(p.Program)),
+                        (count,replay,sink,t)=>p.RenderStreaming(bound,count,replay,sink,t))).ToArray();
+                    info=info with{ExpressionOutputs=Array.AsReadOnly(sections)};
+                }
                 var local=source.TargetCatalog.Routes.Where(r=>r.DatasetGuid==dataset.DatasetGuid).ToArray();
                 if(dataset.SourceKind=="query")
                 {
