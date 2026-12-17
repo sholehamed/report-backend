@@ -113,6 +113,74 @@ public sealed class ReportLayoutExpressionBindingTests
     }
 
     [Fact]
+    public async Task StreamingExpressionsReplayAllRowsAndRetainExactDatasetAggregates()
+    {
+        var (report,schema,_,_)=Setup();
+        var field=Field(schema,2);var count=Agg(schema,"countRows");
+        var value=Cell("number",Op("add",Ref(field.SymbolGuid),Ref(count.SymbolGuid)));
+        var condition=Cell("boolean",Op("gt",Ref(field.SymbolGuid),Num("1")));
+        value=value with{ConditionalFormat=new(condition.CellGuid,"warning")};
+        var plan=ReportLayoutExpressionBindingContract.Compile(report,Program(schema,"row",new[]{field,count},value,condition));
+        const int length=10_104;
+        var passes=0;var emitted=0;
+        async Task<long> Replay(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        {
+            passes++;
+            for(var i=0;i<length;i++)await sink(new string?[]{"A","1.23","1",null,null},ct);
+            return length;
+        }
+        var section=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),"آزمایش","row",
+            IndependentExpressionExportPresentation.Columns(plan.Program));
+        var actual=await plan.RenderStreaming(Empty,length,Replay,(row,_)=>{
+            Assert.Equal(new[]{"10105.23","true"},row);
+            Assert.Equal("warning",IndependentExpressionExportPresentation.Tone(section.ToneRules,row,0));
+            Assert.Null(IndependentExpressionExportPresentation.Tone(section.ToneRules,row,1));
+            emitted++;
+            return ValueTask.CompletedTask;
+        },default);
+        Assert.Equal((long)length,actual);
+        Assert.Equal(length,emitted);
+        Assert.Equal(2,passes);
+        await Assert.ThrowsAsync<ServiceExeption>(()=>plan.RenderStreaming(Empty,length+1,Replay,
+            (_,_)=>ValueTask.CompletedTask,default));
+
+        var summary=ReportLayoutExpressionBindingContract.Compile(report,
+            Program(schema,"dataset",new[]{count},Cell("number",Ref(count.SymbolGuid))));
+        Assert.Equal(1L,await summary.RenderStreaming(Empty,0,(_,_)=>Task.FromResult(0L),(row,_)=>{
+            Assert.Equal(new[]{"0"},row);return ValueTask.CompletedTask;
+        },default));
+    }
+
+    [Fact]
+    public void ComputedExportSectionsPreserveValuesAndConditionalStyles()
+    {
+        var (report,schema,_,_)=Setup();
+        var field=Field(schema,2);
+        var condition=Cell("boolean",Op("gt",Ref(field.SymbolGuid),Num("5")));
+        var value=Cell("number",Ref(field.SymbolGuid)) with{ConditionalFormat=new(condition.CellGuid,"warning")};
+        var plan=ReportLayoutExpressionBindingContract.Compile(report,Program(schema,"row",new[]{field},value,condition));
+        var section=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),"آزمایش","row",
+            IndependentExpressionExportPresentation.Columns(plan.Program));
+        var raw=new IndependentExportDataset(schema.DatasetGuid,"آزمایش",schema.Columns,
+            Rows(new string?[]{"A","6","1",null,null}),null,1);
+        var computed=new IndependentExportDataset(section.DatasetGuid,section.Label,section.Columns,
+            Rows(new string?[]{"6","true"}),null,1){Calculated=true,ToneRules=section.ToneRules};
+        var snapshot=new IndependentExportSnapshot(report.Guid,"گزارش",Guid.NewGuid(),new[]{raw,computed});
+        var pdf=IndependentReportPdfDocument.Build(snapshot);
+        Assert.Equal(2,pdf.Datasets.Count);
+        using var html=new StringWriter();
+        IndependentReportPrintHtml.Write(pdf,html);
+        Assert.Contains("class=\"start warning\"",html.ToString());
+        using var xlsx=new System.IO.Compression.ZipArchive(new MemoryStream(IndependentReportExcel.Render(snapshot)));
+        using var sheet=new StreamReader(xlsx.GetEntry("xl/worksheets/sheet3.xml")!.Open());
+        var xml=System.Xml.Linq.XDocument.Parse(sheet.ReadToEnd());
+        var cell=xml.Descendants().Single(e=>e.Name.LocalName=="c"&&(string?)e.Attribute("r")=="A2");
+        Assert.Equal("7",(string?)cell.Attribute("s"));
+        using var csv=new System.IO.Compression.ZipArchive(new MemoryStream(IndependentReportCsvArchive.Render(snapshot)));
+        Assert.Contains(csv.Entries,e=>e.FullName.EndsWith(".csv"));
+    }
+
+    [Fact]
     public void RejectsUnknownDatasetForbiddenFieldShapeAndUnsupportedTypes()
     {
         var (report,schema,_,p)=Setup();

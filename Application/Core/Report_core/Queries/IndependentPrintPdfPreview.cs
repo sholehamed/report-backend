@@ -36,6 +36,18 @@ public static class IndependentPrintPdfPreview
             var columns=ordinals.Select(n=>d.Columns[n-1]).ToArray();
             var rows=d.Rows.Select(r=>(IReadOnlyList<string?>)ordinals.Select(n=>r[n-1]).ToArray()).ToArray();
             datasets.Add(new(d.DatasetGuid,label,columns,rows,table,rows.Length));
+            foreach(var formula in (preview.Expressions??Array.Empty<IndependentRenderedExpression>()).Where(e=>e.DatasetGuid==d.DatasetGuid))
+            {
+                var computed=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),d.Label,formula.Scope,formula.Columns);
+                var coverage=formula.Complete?" — محاسبه با کل داده مجاز":" — محاسبه با نمونه داده";
+                if(formula.Scope=="row"&&formula.HasMore)coverage+=" (نمایش نمونه)";
+                var byRow=formula.Scope=="row"?formula.Rows:new[]{formula.Values};
+                if(formula.Scope=="row"&&byRow.Count!=rows.Length)throw Denied();
+                var values=byRow.Select(r=>(IReadOnlyList<string?>)formula.Columns.Select(c=>
+                    r.Single(v=>v.CellGuid==c.CellGuid).Value).ToArray()).ToArray();
+                datasets.Add(new(computed.DatasetGuid,computed.Label+coverage,computed.Columns,values,null,values.Length)
+                    {Calculated=true,ToneRules=computed.ToneRules});
+            }
         }
         var snapshot=new IndependentExportSnapshot(preview.ReportGuid,
             "پیش‌نمایش چاپ — "+preview.Preview.Name,preview.RevisionGuid,datasets.AsReadOnly())

@@ -3756,6 +3756,46 @@ public class CustomQueryMetadataTests
                             var formattedRows=formattedPreview.Expressions!.Single(p=>p.Scope=="row");
                             Assert.Equal(formattedProgram.Definitions[0].ConditionalFormat,formattedRows.Columns.Single(c=>c.CellGuid==formattedProgram.Definitions[0].CellGuid).ConditionalFormat);
                             Assert.All(formattedRows.Rows,r=>Assert.Equal("true",r.Single(c=>c.CellGuid==formatCondition.CellGuid).Value));
+                            var expressionSpoolRoot=Directory.CreateTempSubdirectory("report-expression-spool-").FullName;
+                            config["Report:EnableIndependentLayoutExport"]="true";
+                            config["Report:EnableIndependentStreaming"]="true";
+                            config["ReportExport:Jobs:Spool:Enabled"]="true";
+                            config["ReportExport:Jobs:Spool:Root"]=expressionSpoolRoot;
+                            try
+                            {
+                                var completeExport=await layoutRuntime.CaptureExport(wideSaved.Guid,formattedSave.RevisionGuid,null);
+                                var computedRows=Assert.Single(completeExport.Datasets.Where(d=>d.Calculated&&d.Rows.Count==104));
+                                Assert.All(computedRows.Rows,row=>Assert.Equal(new[]{"12.24","تعداد: 104","true"},row));
+                                var computedSummary=Assert.Single(completeExport.Datasets.Where(d=>d.Calculated&&d.Rows.Count==1));
+                                Assert.Equal(new[]{"104","1283.36","0.1"},Assert.Single(computedSummary.Rows));
+                                Assert.Equal("warning",IndependentExpressionExportPresentation.Tone(computedRows.ToneRules,computedRows.Rows[0],0));
+                                var print=IndependentPrintPdfPreview.Build(formattedPreview,null);
+                                Assert.Contains(print.Datasets,d=>d.ToneRules?.Count==1&&d.Rows.Count==100);
+                                var streamingSource=new IndependentReportStreamingSource(independentStore,layoutStore,
+                                    independentResolver,designs,composedDesigns,policy,external,config,lookup,queryLookup);
+                                var capture=new IndependentReportSpoolCapture(streamingSource,new IndependentExportRowSpoolStorage(config),config);
+                                await using var computedSpool=await capture.Capture(wideSaved.Guid,formattedSave.RevisionGuid,null);
+                                Assert.Equal(4,computedSpool.Datasets.Count);
+                                var spoolRows=Assert.Single(computedSpool.Datasets.Where(d=>d.Dataset.Calculated&&d.Rows.Rows==104));
+                                Assert.Equal(104L,await spoolRows.Rows.Replay((row,_)=>{
+                                    Assert.Equal(new[]{"12.24","تعداد: 104","true"},row);
+                                    Assert.Equal("warning",IndependentExpressionExportPresentation.Tone(spoolRows.Dataset.ToneRules,row,0));
+                                    return ValueTask.CompletedTask;
+                                }));
+                                var spoolSummary=Assert.Single(computedSpool.Datasets.Where(d=>d.Dataset.Calculated&&d.Rows.Rows==1));
+                                Assert.Equal(1L,await spoolSummary.Rows.Replay((row,_)=>{
+                                    Assert.Equal(new[]{"104","1283.36","0.1"},row);
+                                    return ValueTask.CompletedTask;
+                                }));
+                            }
+                            finally
+                            {
+                                config["Report:EnableIndependentLayoutExport"]="false";
+                                config["Report:EnableIndependentStreaming"]="false";
+                                config["ReportExport:Jobs:Spool:Enabled"]="false";
+                                config["ReportExport:Jobs:Spool:Root"]=null;
+                                Directory.Delete(expressionSpoolRoot,true);
+                            }
                             var apiSaved=await expressionApi.Handle(new IndependentExpressionSaveCommand(wideSaved.Guid,formattedSave.RevisionGuid,new[]{exprProgram,rowProgram}),default);
                             var exprSaved=(await layoutStore.Open(wideSaved.Guid,null))!;
                             Assert.Equal(exprSaved.RevisionGuid,apiSaved.RevisionGuid);

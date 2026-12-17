@@ -80,6 +80,73 @@ internal static class ReportLayoutExpressionBindingContract
             return new Prepared(Program.Scope,frozen.AsReadOnly(),bindings.Where(b=>b.Binding.SourceKind=="field").ToArray(),
                 scalar,exact,expression);
         }
+        // A replay is the same private verified raw spool, not a second SQL execution.
+        // Aggregate state is bounded by the program, and rows are never materialized.
+        internal async Task<long> RenderStreaming(ReportParameterBindings bound,long expectedRows,
+            IndependentDatasetRead replay,Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(expectedRows<0||replay==null||sink==null||bound==null||bound.SqlValues==null||
+                bound.FilterValues==null||bound.FilterValues.Count!=0)throw Denied();
+            var scalar=new Dictionary<Guid,string?>();
+            var accumulators=new Dictionary<Guid,AggregateAccumulator>();
+            foreach(var item in bindings)
+            {
+                if(item.Binding.SourceKind=="parameter")scalar.Add(item.Binding.SymbolGuid,ReadParameter(item.Parameter!,bound));
+                else if(item.Binding.SourceKind=="aggregate")accumulators.Add(item.Binding.SymbolGuid,new(item.Binding));
+            }
+            void Check(IReadOnlyList<string?> row,CancellationToken token)
+            {
+                ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
+                if(row==null||row.Count!=schema.Columns.Count)throw Denied();
+            }
+            if(accumulators.Count>0)
+            {
+                long seen=0;
+                var count=await replay((row,token)=>{
+                    Check(row,token);seen=checked(seen+1);
+                    if(seen>expectedRows)throw Denied();
+                    foreach(var aggregate in accumulators.Values)aggregate.Add(row);
+                    return ValueTask.CompletedTask;
+                },ct);
+                if(count!=expectedRows||seen!=expectedRows)throw Denied();
+            }
+            var exact=accumulators.ToDictionary(a=>a.Key,a=>a.Value.Complete(expectedRows));
+            var fields=bindings.Where(b=>b.Binding.SourceKind=="field").ToArray();
+            async ValueTask Emit(IReadOnlyList<string?>? row,CancellationToken token)
+            {
+                ct.ThrowIfCancellationRequested();token.ThrowIfCancellationRequested();
+                var values=ValuesForRow(fields,scalar,row);
+                var computed=expression.EvaluateExact(values,exact,token).ToDictionary(v=>v.CellGuid);
+                await sink(Program.Definitions.Select(d=>computed[d.CellGuid].Value).ToArray(),token);
+            }
+            if(Program.Scope=="dataset")
+            {
+                await Emit(null,ct);
+                return 1;
+            }
+            long emitted=0;
+            var delivered=await replay(async(row,token)=>{
+                Check(row,token);
+                if(emitted>=expectedRows)throw Denied();
+                await Emit(row,token);emitted=checked(emitted+1);
+            },ct);
+            if(delivered!=expectedRows||emitted!=expectedRows)throw Denied();
+            return emitted;
+        }
+    }
+
+    private static Dictionary<Guid,string?> ValuesForRow(Bound[] fields,Dictionary<Guid,string?> scalar,IReadOnlyList<string?>? row)
+    {
+        var values=new Dictionary<Guid,string?>(scalar);
+        foreach(var item in fields)
+        {
+            var field=item.Binding.Field!;
+            var raw=(row??throw Denied())[field.Ordinal-1];
+            if(raw==null&&!field.Nullable)throw Denied();
+            values.Add(item.Binding.SymbolGuid,FieldValue(field,item.Info.ValueType,raw));
+        }
+        return values;
     }
 
     internal sealed class Prepared
@@ -99,16 +166,7 @@ internal static class ReportLayoutExpressionBindingContract
         {
             ct.ThrowIfCancellationRequested();
             if(scope=="row"?rowIndex==null||rowIndex.Value<0||rowIndex.Value>=rows.Count:rowIndex!=null)throw Denied();
-            var values=new Dictionary<Guid,string?>(scalar);
-            foreach(var item in fields)
-            {
-                ct.ThrowIfCancellationRequested();
-                var field=item.Binding.Field!;
-                var raw=rows[rowIndex!.Value][field.Ordinal-1];
-                if(raw==null&&!field.Nullable)throw Denied();
-                values.Add(item.Binding.SymbolGuid,FieldValue(field,item.Info.ValueType,raw));
-            }
-            return expression.EvaluateExact(values,exact,ct);
+            return expression.EvaluateExact(ValuesForRow(fields,scalar,rowIndex.HasValue?rows[rowIndex.Value]:null),exact,ct);
         }
     }
 
@@ -227,36 +285,44 @@ internal static class ReportLayoutExpressionBindingContract
     private static (BigInteger N,BigInteger D)? Aggregate(LayoutExpressionBinding binding,
         IReadOnlyList<IReadOnlyList<string?>> rows,CancellationToken ct)
     {
-        if(binding.Operation=="countRows")return (rows.Count,BigInteger.One);
-        var field=binding.Field!;
-        if(binding.Operation=="count")
+        var state=new AggregateAccumulator(binding);
+        foreach(var row in rows){ct.ThrowIfCancellationRequested();state.Add(row);}
+        return state.Complete(rows.Count);
+    }
+
+    private sealed class AggregateAccumulator
+    {
+        private readonly LayoutExpressionBinding binding;
+        private readonly NumericStats? stats;
+        private long count;
+        internal AggregateAccumulator(LayoutExpressionBinding binding)
         {
-            long count=0;
-            foreach(var row in rows)
+            this.binding=binding;
+            if(binding.Operation is not ("countRows" or "count"))stats=new(NumericScale(binding.Field!));
+        }
+        internal void Add(IReadOnlyList<string?> row)
+        {
+            if(binding.Operation=="countRows")return;
+            var field=binding.Field!;
+            if(row[field.Ordinal-1] is not string value){if(!field.Nullable)throw Denied();return;}
+            if(binding.Operation=="count")count=checked(count+1);
+            else stats!.Add(ParseUnits(value,field,stats.Scale));
+        }
+        internal (BigInteger N,BigInteger D)? Complete(long rows)
+        {
+            if(binding.Operation=="countRows")return (rows,BigInteger.One);
+            if(binding.Operation=="count")return (count,BigInteger.One);
+            var a=stats!;
+            if(a.Count==0)return null;
+            var divisor=Pow10(a.Scale);
+            return binding.Operation switch
             {
-                ct.ThrowIfCancellationRequested();
-                if(row[field.Ordinal-1]!=null)count++;
-                else if(!field.Nullable)throw Denied();
-            }
-            return (count,BigInteger.One);
+                "sum"=>(a.Sum,divisor),
+                "avg"=>(a.Sum,divisor*a.Count),
+                "min"=>(a.Min,divisor),
+                "max"=>(a.Max,divisor),
+                _=>throw Denied()
+            };
         }
-        var scale=NumericScale(field);
-        var stats=new NumericStats(scale);
-        foreach(var row in rows)
-        {
-            ct.ThrowIfCancellationRequested();
-            if(row[field.Ordinal-1] is string value)stats.Add(ParseUnits(value,field,scale));
-            else if(!field.Nullable)throw Denied();
-        }
-        if(stats.Count==0)return null;
-        var divisor=Pow10(scale);
-        return binding.Operation switch
-        {
-            "sum"=>(stats.Sum,divisor),
-            "avg"=>(stats.Sum,divisor*stats.Count),
-            "min"=>(stats.Min,divisor),
-            "max"=>(stats.Max,divisor),
-            _=>throw Denied()
-        };
     }
 }

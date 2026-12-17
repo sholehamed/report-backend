@@ -158,8 +158,9 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             }
             // The persisted layout is already revision-owned and revalidated. Compute
             // its formulas from the very same authorized snapshot used by the tables.
-            // Export integration is intentionally separate; retain its existing contract.
-            var renderedPlans=export==null&&configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")
+            if(export!=null&&document?.Expressions?.Count>0&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))
+                throw Denied();
+            var renderedPlans=configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")
                 ?(document?.Expressions??Array.Empty<LayoutExpressionProgram>()).Select(p=>ReportLayoutExpressionBindingContract.Compile(saved,p,token)).ToArray()
                 :Array.Empty<ReportLayoutExpressionBindingContract.Plan>();
             var renderedExpressions=new List<IndependentRenderedExpression>();
@@ -290,30 +291,52 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                         complete||!hasMore,rows.Count,hasMore,expressionPlan.Symbols,computed.AsReadOnly(),values));
                     continue;
                 }
+                var computedExports=new List<IndependentExportDataset>();
                 foreach(var plan in datasetPlans)
                 {
                     RequireComplete();
                     if(policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
                     var prepared=plan.Prepare(saved.Guid,expected,rows,complete||!hasMore,bound,token);
                     var computed=new List<IReadOnlyList<LayoutExpressionValue>>();
+                    var exported=new List<IReadOnlyList<string?>>();
                     IReadOnlyList<LayoutExpressionValue> values=Array.Empty<LayoutExpressionValue>();
+                    var expressionColumns=IndependentExpressionExportPresentation.Columns(plan.Program);
                     IReadOnlyList<LayoutExpressionValue> Evaluate(int? index)
                     {
                         var cells=prepared.Evaluate(index,token);
-                        foreach(var cell in cells)
+                        if(index==null||index<100)
+                            foreach(var cell in cells)
+                            {
+                                expressionBytes+=Encoding.UTF8.GetByteCount(cell.Value??"")+128L;
+                                if(expressionBytes>2_000_000)throw Denied();
+                            }
+                        if(export!=null)
                         {
-                            expressionBytes+=Encoding.UTF8.GetByteCount(cell.Value??"")+128L;
-                            if(expressionBytes>2_000_000)throw Denied();
+                            var output=expressionColumns.Select(c=>cells.Single(v=>v.CellGuid==c.CellGuid).Value).ToArray();
+                            exportCells+=output.Length;if(exportCells>500_000)throw Denied();
+                            foreach(var cell in output)
+                            {
+                                exportBytes+=cell==null?4:Encoding.UTF8.GetByteCount(cell)+2L;
+                                if(exportBytes>8_000_000)throw Denied();
+                            }
+                            exported.Add(Array.AsReadOnly(output));
                         }
                         return cells;
                     }
                     if(plan.Program.Scope=="row")
-                        for(var i=0;i<Math.Min(rows.Count,100);i++)computed.Add(Evaluate(i));
+                        for(var i=0;i<(export==null?Math.Min(rows.Count,100):rows.Count);i++)
+                        {
+                            var row=Evaluate(i);if(i<100)computed.Add(row);
+                        }
                     else values=Evaluate(null);
-                    var expressionColumns=Array.AsReadOnly(plan.Program.Definitions.Select(d=>
-                        new IndependentRenderedExpressionColumn(d.CellGuid,d.Label,d.ValueType){ConditionalFormat=d.ConditionalFormat}).ToArray());
                     renderedExpressions.Add(new(dataset.DatasetGuid,plan.Program.Scope,complete||!hasMore,
                         rows.Count,hasMore,expressionColumns,computed.AsReadOnly(),values));
+                    if(export!=null)
+                    {
+                        var section=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),dataset.Label,plan.Program.Scope,expressionColumns);
+                        computedExports.Add(new(section.DatasetGuid,section.Label,section.Columns,exported.AsReadOnly(),null,Math.Min(100,exported.Count))
+                            {Calculated=true,ToneRules=section.ToneRules});
+                    }
                 }
                 var sample=Array.AsReadOnly(rows.Take(100).Select(r=>(IReadOnlyList<string?>)Array.AsReadOnly(r.ToArray())).ToArray());
                 if(complete&&sample.Sum(row=>row.Sum(value=>(long)(value?.Length??0)))>250_000)throw Denied();
@@ -362,6 +385,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                         projected.Add(Array.AsReadOnly(values));
                     }
                     export.Add(new(dataset.DatasetGuid,dataset.Label,projectedColumns,projected.AsReadOnly(),presentation,sample.Count));
+                    export.AddRange(computedExports);
                 }
             }
             token.ThrowIfCancellationRequested();

@@ -74,11 +74,21 @@ public sealed class IndependentReportSpoolCapture(IndependentReportStreamingSour
         try
         {
             var report=await capture(async(dataset,read,token)=>{
-                if(datasets.Count>=8||datasets.Any(d=>d.Dataset.DatasetGuid==dataset.DatasetGuid))
+                if(datasets.Count(d=>!d.Dataset.Calculated)>=8||datasets.Any(d=>d.Dataset.DatasetGuid==dataset.DatasetGuid)||dataset.Calculated)
                     throw IndependentExportRowSpoolStorage.Denied();
                 var spool=await storage.CaptureWithin(dataset.Columns.Count,(sink,t)=>read(sink,t),remaining,token);
                 datasets.Add(new(dataset,spool));
                 remaining-=spool.Bytes;
+                // Replay the exact authorized spool: never re-query SQL for calculations.
+                foreach(var section in dataset.ExpressionOutputs??Array.Empty<IndependentExpressionExport>())
+                {
+                    if(datasets.Count>=IndependentExpressionExportPresentation.MaxSections||!section.Dataset.Calculated||
+                        datasets.Any(d=>d.Dataset.DatasetGuid==section.Dataset.DatasetGuid))throw IndependentExportRowSpoolStorage.Denied();
+                    var computed=await storage.CaptureWithin(section.Dataset.Columns.Count,
+                        (sink,t)=>section.Render(spool.Rows,spool.Replay,sink,t),remaining,token);
+                    datasets.Add(new(section.Dataset,computed));
+                    remaining-=computed.Bytes;
+                }
             },ct);
             ct.ThrowIfCancellationRequested();
             return new(report,datasets);

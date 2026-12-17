@@ -18,7 +18,8 @@ public static class IndependentReportCsvArchive
     {
         ct.ThrowIfCancellationRequested();
         if(snapshot==null||snapshot.ReportGuid==Guid.Empty||snapshot.Datasets==null||
-            snapshot.Datasets.Count is <1 or >8)throw Denied();
+            snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Calculated) is <1 or >8)throw Denied();
         using var buffer=new MemoryStream();
         long bytes=0;
         using(var archive=new ZipArchive(buffer,ZipArchiveMode.Create,true))
@@ -48,7 +49,8 @@ public static class IndependentReportCsvArchive
                 totalRows+=d.Rows.Count;totalCells+=(long)d.Rows.Count*width;
                 if(totalRows>20_000||totalCells>500_000)throw Denied();
                 var prefix="dataset-"+(i+1).ToString("D3",CultureInfo.InvariantCulture);
-                var table=d.Table;
+                var table=d.Table;if(d.Calculated&&table!=null)throw Denied();
+                IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,width);
                 var header=table?.Header;
                 var leafLabels=d.Columns.Select(c=>c.Label).ToArray();
                 if(header!=null)

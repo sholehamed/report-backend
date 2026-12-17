@@ -130,7 +130,8 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
         var maxRows=configuration.GetValue("ReportExport:Jobs:StreamingExcel:MaxRowsPerSheet",1048576);
         var maxSheets=configuration.GetValue("ReportExport:Jobs:StreamingExcel:MaxSheets",512);
         var maxBytes=configuration.GetValue("ReportExport:Jobs:StreamingExcel:MaxUncompressedBytes",8_000_000_000L);
-        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >8||
+        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Dataset.Calculated) is <1 or >8||
             destination==null||!destination.CanWrite||!destination.CanSeek||destination.Position!=0||destination.Length!=0||
             maxRows is <10 or >1048576||maxSheets is <2 or >4096||maxBytes<1||maxBytes>1_000_000_000_000L)
             throw IndependentExportRowSpoolStorage.Denied();
@@ -147,6 +148,8 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
                 data.Rows.Columns!=d.Columns.Count||d.Columns.Where((col,i)=>col.Ordinal!=i+1).Any())
                 throw IndependentExportRowSpoolStorage.Denied();
             var table=tables.SingleOrDefault(t=>t.Table.DatasetGuid==d.DatasetGuid);
+            if(d.Calculated&&table!=null)throw IndependentExportRowSpoolStorage.Denied();
+            IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,d.Columns.Count);
             var schema=new IndependentDatasetSchema(d.DatasetGuid,d.Columns);
             var header=table==null?null:ReportTableLayoutContract.Compile(table.Table,schema);
             if(table?.Footer is { } footer)
@@ -236,6 +239,7 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
                             {
                                 var ordinal=p.Ordinals[c];
                                 var style=p.Header?.Layout.Columns[c].Alignment switch{"center"=>2,"end"=>3,_=>1};
+                                style=IndependentExpressionExportPresentation.ExcelStyle(IndependentExpressionExportPresentation.Tone(data.Dataset.ToneRules,row,ordinal),style);
                                 cell(c+1,row[ordinal],style,data.Dataset.Columns[ordinal].SqlType is 48 or 52 or 56 or 106 or 108 or 127 or 60 or 122);
                             }
                         });

@@ -25,7 +25,8 @@ public sealed class IndependentStreamingCsvArchive(IndependentExternalGroupEvalu
         }
         RequireEnabled();ct.ThrowIfCancellationRequested();
         var max=configuration.GetValue("ReportExport:Jobs:StreamingCsv:MaxUncompressedBytes",4_000_000_000L);
-        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >8||
+        if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
+            snapshot.Datasets.Count(d=>!d.Dataset.Calculated) is <1 or >8||
             destination==null||!destination.CanWrite||!destination.CanSeek||destination.Position!=0||destination.Length!=0||
             max<1||max>1_000_000_000_000L)throw IndependentExportRowSpoolStorage.Denied();
         var tables=snapshot.Report.Layout?.Tables??Array.Empty<IndependentTableDesign>();
@@ -42,6 +43,8 @@ public sealed class IndependentStreamingCsvArchive(IndependentExternalGroupEvalu
                 data.Rows.Columns!=d.Columns.Count||d.Columns.Where((col,i)=>col.Ordinal!=i+1).Any())
                 throw IndependentExportRowSpoolStorage.Denied();
             var table=tables.SingleOrDefault(t=>t.Table.DatasetGuid==d.DatasetGuid);
+            if(d.Calculated&&table!=null)throw IndependentExportRowSpoolStorage.Denied();
+            IndependentExpressionExportPresentation.ValidateRules(d.ToneRules,d.Columns.Count);
             var schema=new IndependentDatasetSchema(d.DatasetGuid,d.Columns);
             var header=table==null?null:ReportTableLayoutContract.Compile(table.Table,schema);
             if(table?.Footer is { } footer)
