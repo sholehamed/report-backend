@@ -287,4 +287,99 @@ public class IndependentReportPdfDocumentTests
         finally{Directory.Delete(root,true);}
     }
 
+    [Fact]
+    public async Task VisualStreamingPdfPrintsCompleteDataInSavedOrderWithExactPivotAndFormulaReferences()
+    {
+        var root=Directory.CreateTempSubdirectory("report-visual-pdf-").FullName;
+        try
+        {
+            var config=ChunkConfig(root);
+            config["Report:EnableIndependentVisualLayout"]="true";
+            config["Report:EnableIndependentPivotPreview"]="true";
+            config["Report:EnableIndependentLayoutExpressions"]="true";
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var producer=ChunkProducer(storage,config);
+            var id=Guid.NewGuid();var omittedId=Guid.NewGuid();
+            var fields=new[]{Field(1,"گروه"),Field(2,"ستون")};
+            var measure=Guid.NewGuid();
+            var pivot=new ReportAdvancedPivotDefinition(2,id,new[]{TableLayoutField.From(fields[0])},new[]{TableLayoutField.From(fields[1])},
+                new[]{new ReportPivotMeasure(measure,"تعداد","countRows")});
+            LayoutExpressionProgram Formula(string scope)=>new(1,id,scope,Array.Empty<LayoutExpressionBinding>(),
+                new[]{new LayoutExpressionDefinition(Guid.NewGuid(),"نتیجه","number",new("literal",LiteralType:"number",Literal:"104"))});
+            var rowProgram=Formula("row");var summaryProgram=Formula("dataset");
+            var rowInfo=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),"فرمول", "row",
+                IndependentExpressionExportPresentation.Columns(rowProgram)) with{SourceDatasetGuid=id,ExpressionScope="row"};
+            var summaryInfo=IndependentExpressionExportPresentation.Section(Guid.NewGuid(),"فرمول","dataset",
+                IndependentExpressionExportPresentation.Columns(summaryProgram)) with{SourceDatasetGuid=id,ExpressionScope="dataset"};
+            var draft=new IndependentVisualLayout(1,new IndependentVisualBlock[]{
+                new(Guid.NewGuid(),"text",Text:"VISUAL-START",TextStyle:"title",Alignment:"center"),
+                new(Guid.NewGuid(),"pivotChart",id,MeasureGuid:measure,ChartMode:"stacked"),
+                new(Guid.NewGuid(),"table",id),
+                new(Guid.NewGuid(),"rowExpressions",id),
+                new(Guid.NewGuid(),"pivot",id),
+                new(Guid.NewGuid(),"datasetExpressions",id),
+                new(Guid.NewGuid(),"pageBreak"),
+                new(Guid.NewGuid(),"signature",Text:"VISUAL-END",TextStyle:"body",Alignment:"end")});
+            var doc=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>()){
+                VisualLayout=draft,Pivots=new[]{pivot},Expressions=new[]{rowProgram,summaryProgram}};
+            var report=new IndependentStreamingReport(Guid.NewGuid(),"گزارش",Guid.NewGuid(),doc);
+            await using var main=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=0;i<104;i++)await sink(new[]{i%2==0?"A":"B","X"},ct);
+                return 104;
+            });
+            await using var rowSpool=await storage.Capture(1,async(sink,ct)=>{
+                for(var i=0;i<104;i++)await sink(new[]{"104"},ct);
+                return 104;
+            });
+            await using var summarySpool=await storage.Capture(1,async(sink,ct)=>{await sink(new[]{"104"},ct);return 1;});
+            await using var omitted=await storage.Capture(2,async(sink,ct)=>{await sink(new[]{"UNREFERENCED","DATA"},ct);return 1;});
+            await using var snapshot=new Infrastructure.Services.IndependentSpooledReport(report,
+                new Infrastructure.Services.IndependentSpooledDataset[]{
+                    new(new(id,"TABLE",fields),main),new(rowInfo,rowSpool),new(summaryInfo,summarySpool),
+                    new(new(omittedId,"UNREFERENCED",fields),omitted)});
+            var docs=new List<IndependentPdfDocument>();
+            var count=await producer.Produce(snapshot,(part,_)=>{docs.Add(part);return ValueTask.CompletedTask;});
+            Assert.Equal((long)docs.Count,count);
+            Assert.All(docs,part=>{
+                Assert.NotNull(part.Flow);Assert.False(part.SampleOnly);
+                Assert.InRange(part.Datasets.Sum(d=>d.Rows.Count),0,30);
+            });
+            var blocks=docs.SelectMany(part=>part.Flow!).ToArray();
+            Assert.Equal("VISUAL-START",blocks[0].Text);
+            var chart=Assert.Single(blocks.Where(b=>b.Kind=="chart")).Chart!;
+            Assert.Equal("stacked",chart.Mode);Assert.Equal(104L,chart.SourceRows);
+            Assert.Equal(new[]{"52","52"},Assert.Single(chart.Series).Values);
+            var datasets=docs.SelectMany(part=>part.Datasets).ToArray();
+            Assert.DoesNotContain(datasets,d=>d.Label=="UNREFERENCED");
+            Assert.Equal(104,datasets.Where(d=>d.Label=="TABLE").Sum(d=>d.Rows.Count));
+            Assert.Equal(104,datasets.Where(d=>d.Label==rowInfo.Label).Sum(d=>d.Rows.Count));
+            Assert.Equal(1,datasets.Where(d=>d.Label==summaryInfo.Label).Sum(d=>d.Rows.Count));
+            Assert.Contains(datasets,d=>d.Footer?.Summaries.Any(x=>x.Cells.Any(c=>c.Text=="104"))==true);
+            Assert.Equal("VISUAL-END",Assert.Single(docs[^1].Flow!).Text);
+            Assert.Empty(docs[^1].Datasets);
+            using(var writer=new StringWriter())
+            {
+                foreach(var part in docs)IndependentReportPrintHtml.Write(part,writer);
+                var html=writer.ToString();
+                Assert.Contains("<svg",html);
+                Assert.DoesNotContain("پیش‌نمایش چاپ — نمونه داده",html);
+                Assert.DoesNotContain("UNREFERENCED",html);
+                Assert.True(html.IndexOf("VISUAL-START",StringComparison.Ordinal)<html.IndexOf("<svg",StringComparison.Ordinal));
+                Assert.True(html.IndexOf("<svg",StringComparison.Ordinal)<html.IndexOf("VISUAL-END",StringComparison.Ordinal));
+            }
+            config["Report:EnableIndependentPivotPreview"]="false";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(snapshot,(_,_)=>ValueTask.CompletedTask));
+            config["Report:EnableIndependentPivotPreview"]="true";
+            config["Report:EnableIndependentVisualLayout"]="false";
+            docs.Clear();await producer.Produce(snapshot,(part,_)=>{docs.Add(part);return ValueTask.CompletedTask;});
+            Assert.All(docs,part=>Assert.Null(part.Flow));
+            Assert.Contains(docs.SelectMany(part=>part.Datasets),d=>d.Label=="UNREFERENCED");
+            config["Report:EnableIndependentVisualLayout"]="true";
+            await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(snapshot,(_,_)=>{
+                config["Report:EnableIndependentVisualLayout"]="false";return ValueTask.CompletedTask;
+            }));
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
 }

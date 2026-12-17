@@ -151,4 +151,25 @@ public class ReportAdvancedPivotContractTests
         using var cancel=new CancellationTokenSource();cancel.Cancel();
         Assert.ThrowsAny<OperationCanceledException>(()=>ReportAdvancedPivotContract.Evaluate(schema,def,data,cancel.Token));
     }
+    [Fact]
+    public async Task StreamingPivotMatchesExactBufferedMatrixAndRejectsPartialReplay()
+    {
+        var (schema,def)=Setup();
+        def=def with{RowSubtotals=true,ColumnSubtotals=true};
+        var rows=new IReadOnlyList<string?>[]{
+            new[]{"A","1","X","1","12.34567890"},new[]{"A","2","X","2","-10.00000001"},
+            new string?[]{"B","2","Y","2",null}};
+        async Task<long> Replay(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken ct)
+        {
+            foreach(var row in rows)await sink(row,ct);
+            return rows.Length;
+        }
+        var expected=ReportAdvancedPivotContract.Evaluate(schema,def,rows);
+        var actual=await ReportAdvancedPivotContract.EvaluateStreaming(schema,def,rows.Length,Replay);
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(expected),System.Text.Json.JsonSerializer.Serialize(actual));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportAdvancedPivotContract.EvaluateStreaming(schema,def,rows.Length+1,Replay));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportAdvancedPivotContract.EvaluateStreaming(schema,def,rows.Length-1,Replay));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportAdvancedPivotContract.EvaluateStreaming(schema,def,10_001,Replay));
+    }
+
 }

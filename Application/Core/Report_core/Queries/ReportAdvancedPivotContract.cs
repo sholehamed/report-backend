@@ -98,8 +98,35 @@ public static class ReportAdvancedPivotContract
         IReadOnlyList<IReadOnlyList<string?>> rows,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
-        var def=Freeze(schema,requested);
         if(rows==null||rows.Count>ReportTableFooterContract.MaxRows)throw Denied();
+        var (add,finish)=Prepare(schema,requested);
+        foreach(var row in rows){ct.ThrowIfCancellationRequested();add(row);}
+        return finish(rows.Count,ct);
+    }
+
+    // Same limits and exact measure arithmetic as the advanced preview, sourced
+    // from a private spool rather than a second query or retained full rows.
+    public static async Task<ReportAdvancedPivotResult> EvaluateStreaming(IndependentDatasetSchema schema,
+        ReportAdvancedPivotDefinition requested,long rowCount,IndependentDatasetRead replay,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(rowCount<0||rowCount>ReportTableFooterContract.MaxRows||replay==null)throw Denied();
+        var (add,finish)=Prepare(schema,requested);
+        long seen=0;
+        var delivered=await replay((row,token)=>{
+            token.ThrowIfCancellationRequested();ct.ThrowIfCancellationRequested();
+            if(seen>=rowCount)throw Denied();
+            add(row);seen++;
+            return ValueTask.CompletedTask;
+        },ct);
+        if(seen!=rowCount||delivered!=rowCount)throw Denied();
+        return finish(seen,ct);
+    }
+
+    private static (Action<IReadOnlyList<string?>> Add,Func<long,CancellationToken,ReportAdvancedPivotResult> Finish)
+        Prepare(IndependentDatasetSchema schema,ReportAdvancedPivotDefinition requested)
+    {
+        var def=Freeze(schema,requested);
         var plans=def.Measures.Select(m=>m.Operation=="formula"?null:new ReportPivotDefinition(1,def.DatasetGuid,def.RowDimensions[0],
             def.ColumnDimensions[0],m.Operation,m.Value)).ToArray();
         var indices=def.Measures.Select((m,i)=>(m.MeasureGuid,Index:i)).ToDictionary(x=>x.MeasureGuid,x=>x.Index);
@@ -152,9 +179,8 @@ public static class ReportAdvancedPivotContract
             }
             return keys;
         }
-        foreach(var row in rows)
+        void AddRow(IReadOnlyList<string?> row)
         {
-            ct.ThrowIfCancellationRequested();
             if(row==null||row.Count!=schema.Columns.Count)throw Denied();
             var rowScopes=GetKeys(rowKeys,rowLeaves,def.RowDimensions,row,ReportPivotContract.MaxRowCategories,def.RowSubtotals);
             var columnScopes=GetKeys(colKeys,colLeaves,def.ColumnDimensions,row,ReportPivotContract.MaxColumnCategories,def.ColumnSubtotals);
@@ -171,21 +197,25 @@ public static class ReportAdvancedPivotContract
             foreach(var c in columnScopes)Add(colKeys[c].Totals,row);
             Add(grand,row);
         }
-        var comparer=new TupleComparer();
-        var orderedRows=rowKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
-        var orderedColumns=colKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
-        var empty=Finish(NewMeasures());
-        var result=new List<ReportAdvancedPivotRow>(orderedRows.Length);
-        foreach(var r in orderedRows)
+        ReportAdvancedPivotResult Complete(long rowCount,CancellationToken ct)
         {
+            var comparer=new TupleComparer();
+            var orderedRows=rowKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
+            var orderedColumns=colKeys.OrderBy(p=>p.Value.Key,comparer).ToArray();
+            var empty=Finish(NewMeasures());
+            var result=new List<ReportAdvancedPivotRow>(orderedRows.Length);
+            foreach(var r in orderedRows)
+            {
+                ct.ThrowIfCancellationRequested();
+                result.Add(new(Array.AsReadOnly(r.Value.Key),
+                    Array.AsReadOnly(orderedColumns.Select(c=>cells.TryGetValue((r.Key,c.Key),out var m)?Finish(m):empty).ToArray()),
+                    Finish(r.Value.Totals)));
+            }
             ct.ThrowIfCancellationRequested();
-            result.Add(new(Array.AsReadOnly(r.Value.Key),
-                Array.AsReadOnly(orderedColumns.Select(c=>cells.TryGetValue((r.Key,c.Key),out var m)?Finish(m):empty).ToArray()),
-                Finish(r.Value.Totals)));
+            return new(def.DatasetGuid,rowCount,def.Measures,
+                Array.AsReadOnly(orderedColumns.Select(c=>(IReadOnlyList<string?>)Array.AsReadOnly(c.Value.Key)).ToArray()),
+                result.AsReadOnly(),Array.AsReadOnly(orderedColumns.Select(c=>Finish(c.Value.Totals)).ToArray()),Finish(grand));
         }
-        ct.ThrowIfCancellationRequested();
-        return new(def.DatasetGuid,rows.Count,def.Measures,
-            Array.AsReadOnly(orderedColumns.Select(c=>(IReadOnlyList<string?>)Array.AsReadOnly(c.Value.Key)).ToArray()),
-            result.AsReadOnly(),Array.AsReadOnly(orderedColumns.Select(c=>Finish(c.Value.Totals)).ToArray()),Finish(grand));
+        return (AddRow,Complete);
     }
 }

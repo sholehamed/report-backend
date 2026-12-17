@@ -14,6 +14,10 @@ public sealed record IndependentStreamingDataset(Guid DatasetGuid,string Label,I
     [System.Text.Json.Serialization.JsonIgnore]
     public bool Calculated{get;init;}
     [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? SourceDatasetGuid{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? ExpressionScope{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<IndependentExpressionToneRule>? ToneRules{get;init;}
 }
 public sealed record IndependentStreamingReport(Guid ReportGuid,string Name,Guid? RevisionGuid,IndependentLayoutDocument? Layout);
@@ -109,7 +113,7 @@ public sealed class IndependentReportStreamingSource(IndependentReportDesignStor
                 {
                     var sections=expressions.Select(p=>new IndependentExpressionExport(
                         IndependentExpressionExportPresentation.Section(Guid.NewGuid(),dataset.Label,p.Program.Scope,
-                            IndependentExpressionExportPresentation.Columns(p.Program)),
+                            IndependentExpressionExportPresentation.Columns(p.Program)) with{SourceDatasetGuid=dataset.DatasetGuid,ExpressionScope=p.Program.Scope},
                         (count,replay,sink,t)=>p.RenderStreaming(bound,count,replay,sink,t))).ToArray();
                     info=info with{ExpressionOutputs=Array.AsReadOnly(sections)};
                 }

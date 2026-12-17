@@ -3777,12 +3777,16 @@ public class CustomQueryMetadataTests
                                 await using var computedSpool=await capture.Capture(wideSaved.Guid,formattedSave.RevisionGuid,null);
                                 Assert.Equal(4,computedSpool.Datasets.Count);
                                 var spoolRows=Assert.Single(computedSpool.Datasets.Where(d=>d.Dataset.Calculated&&d.Rows.Rows==104));
+                                Assert.Equal(exprSchema.DatasetGuid,spoolRows.Dataset.SourceDatasetGuid);
+                                Assert.Equal("row",spoolRows.Dataset.ExpressionScope);
                                 Assert.Equal(104L,await spoolRows.Rows.Replay((row,_)=>{
                                     Assert.Equal(new[]{"12.24","تعداد: 104","true"},row);
                                     Assert.Equal("warning",IndependentExpressionExportPresentation.Tone(spoolRows.Dataset.ToneRules,row,0));
                                     return ValueTask.CompletedTask;
                                 }));
                                 var spoolSummary=Assert.Single(computedSpool.Datasets.Where(d=>d.Dataset.Calculated&&d.Rows.Rows==1));
+                                Assert.Equal(exprSchema.DatasetGuid,spoolSummary.Dataset.SourceDatasetGuid);
+                                Assert.Equal("dataset",spoolSummary.Dataset.ExpressionScope);
                                 Assert.Equal(1L,await spoolSummary.Rows.Replay((row,_)=>{
                                     Assert.Equal(new[]{"104","1283.36","0.1"},row);
                                     return ValueTask.CompletedTask;

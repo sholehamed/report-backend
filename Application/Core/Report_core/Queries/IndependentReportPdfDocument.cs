@@ -34,6 +34,8 @@ public sealed record IndependentPdfDocument(string Title,IReadOnlyList<Independe
     public IndependentPrintSettings? PrintSettings {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<IndependentPdfFlowBlock>? Flow{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SampleOnly{get;init;}
 }
 
 public static class IndependentReportPdfDocument

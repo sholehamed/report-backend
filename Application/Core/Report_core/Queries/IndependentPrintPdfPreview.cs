@@ -107,7 +107,7 @@ public static class IndependentPrintPdfPreview
             }
             flow.Add(new("data",DatasetIndices:blockIndices));
         }
-        var result=document with{Datasets=printDatasets.AsReadOnly(),Flow=flow.AsReadOnly()};
+        var result=document with{Datasets=printDatasets.AsReadOnly(),Flow=flow.AsReadOnly(),SampleOnly=true};
         if(JsonSerializer.SerializeToUtf8Bytes(result,json).Length>24_000_000)throw Denied();
         return result;
     }

@@ -6,7 +6,7 @@ namespace Application.Core.Report_core.Queries;
 
 // Static print chart: bounded, trusted presentation values only. Plotted geometry
 // is approximate; the accompanying table preserves exact evaluated strings.
-internal static class IndependentPrintVisualChart
+public static class IndependentPrintVisualChart
 {
     private static ServiceExeption Denied()=>new("ساخت نمودار چاپی گزارش امکان‌پذیر نیست.");
     private static readonly string[] Colors={"#168c88","#557fc8","#b678ac","#c58c38","#727bc8","#5e9b62"};
