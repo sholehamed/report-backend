@@ -110,7 +110,10 @@ public class IndependentReportNswagTests
                 var rendered=Resolve(document,expressions.GetProperty("items"));
                 Properties(rendered,"datasetGuid","scope","complete","rowsRead","hasMore","columns","rows","values");
                 var columns=Resolve(document,rendered.GetProperty("properties").GetProperty("columns"));
-                Properties(Resolve(document,columns.GetProperty("items")),"cellGuid","label","valueType");
+                var column=Resolve(document,columns.GetProperty("items"));
+                Properties(column,"cellGuid","label","valueType","conditionalFormat");
+                var format=Resolve(document,column.GetProperty("properties").GetProperty("conditionalFormat"));
+                Properties(format,"conditionCellGuid","tone","wholeRow");
             }
             foreach(var status in new[]{"400","413","415","500"})
                 Properties(Schema(document,responses.GetProperty(status)),"message");
