@@ -6,13 +6,13 @@ using Application.Common.Exceptions;
 namespace Application.Core.Report_core.Queries;
 
 // Shared validated projection for private pivot renderers. No client matrix binding.
-internal static class IndependentPivotMatrix
+public static class IndependentPivotMatrix
 {
     private static readonly JsonSerializerOptions KeyJson=new(){Encoder=JavaScriptEncoder.UnsafeRelaxedJsonEscaping};
     private static readonly Regex Number=new(@"\A-?[0-9]+(?:\.[0-9]+)?\z",RegexOptions.CultureInvariant|RegexOptions.NonBacktracking);
     private static ServiceExeption Denied()=>new("ساخت خروجی جدول متقاطع امکان‌پذیر نیست یا از محدودیت مجاز عبور کرده است.");
 
-    internal static void Visit(IndependentSavedPivotPreview saved,Action<string?[]> emit,CancellationToken ct=default)
+    public static void Visit(IndependentSavedPivotPreview saved,Action<string?[]> emit,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
         if(saved==null||saved.ReportGuid==Guid.Empty||saved.RevisionGuid==Guid.Empty||
