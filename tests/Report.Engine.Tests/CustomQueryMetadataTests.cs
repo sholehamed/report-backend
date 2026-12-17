@@ -98,6 +98,14 @@ public class CustomQueryMetadataTests
         Assert.True(!exportLoad||exportBrowser,"Real export load requires the disposable authenticated export handshake.");
         var exportConcurrent=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_EXPORT_CONCURRENT")=="true";
         Assert.True(!exportConcurrent||exportLoad,"Concurrent load requires the larger disposable export fixture.");
+        var manualDesigner=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_MANUAL")== "true";
+        if(manualDesigner)
+        {
+            Assert.True(live&&extended&&layoutBrowser&&pivotBrowser&&!exportLoad&&Environment.GetEnvironmentVariable("CI")!="true",
+                "Manual designer requires the local disposable extended fixture, never CI or a load test.");
+            var server=new SqlConnectionStringBuilder(cs).DataSource;
+            Assert.Matches(@"(?i)^(?:tcp:)?(?:localhost|127\.0\.0\.1|\.|\(local\))(?:\\[A-Za-z0-9_]+|,\d+)?$",server);
+        }
         var pivotExportBrowser=Environment.GetEnvironmentVariable("REPORT_BINDING_BROWSER_PIVOT_EXPORT")== "true";
         Assert.True(!pivotExportBrowser||(pivotBrowser&&printBrowser&&exportBrowser&&!exportLoad),
             "Pivot download browser acceptance requires the small isolated authenticated pivot/print/export handshake.");
@@ -110,7 +118,7 @@ public class CustomQueryMetadataTests
             var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions(JsonSerializerDefaults.Web));
             await File.WriteAllTextAsync(readyFile!+".tmp",json);
             File.Move(readyFile!+".tmp",readyFile!);
-            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
+            using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(manualDesigner?60:8));
             while(!File.Exists(doneFile!))await Task.Delay(200,timeout.Token);
             Assert.Equal("success",(await File.ReadAllTextAsync(doneFile!)).Trim());
         }
@@ -4960,6 +4968,14 @@ public class CustomQueryMetadataTests
                         IndependentExportBrowserFixture.SetPivotDownloadGate(config,pivotExportBrowser);
                         // Only the isolated, signed browser acceptance opts in to visual output.
                         if(pivotExportBrowser)config["Report:EnableIndependentVisualLayout"]="true";
+                        // Manual browsing uses the same restricted-login/sample database and
+                        // real services, not mock report results. Keep production and CI gates intact.
+                        if(manualDesigner)
+                        {
+                            config["Report:EnableIndependentLayoutExpressions"]="true";
+                            config["Report:EnableIndependentVisualLayout"]="true";
+                            config["Report:EnableIndependentStreaming"]="true";
+                        }
                         // Publish only semantic identities and known disposable test values.
                         await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                             designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
@@ -4987,7 +5003,7 @@ public class CustomQueryMetadataTests
                             config["Report:EnableIndependentPrintPdfPreview"]="false";
                             config["ReportExport:Pdf:Enabled"]="false";
                         }
-                        if(pivotExportBrowser)
+                        if(pivotExportBrowser||manualDesigner)
                         {
                             config["Report:EnableIndependentLayoutExpressions"]="false";
                             config["Report:EnableIndependentVisualLayout"]="false";
