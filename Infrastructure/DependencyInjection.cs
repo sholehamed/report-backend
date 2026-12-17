@@ -1,5 +1,4 @@
 ﻿using System.Data;
-using System.Text;
 using Application.Common.Interfaces;
 using Infrastructure.Data;
 using Infrastructure.Data.Interceptors;
@@ -8,7 +7,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Hosting;
-using Microsoft.IdentityModel.Tokens;
+using Infrastructure;
 
 namespace Microsoft.Extensions.DependencyInjection;
 
@@ -32,10 +31,9 @@ public static class DependencyInjection
 
         var UseNpgsqlConnectionString =
             $"Server={Environment.GetEnvironmentVariable("DataBaseServer")};Port={Environment.GetEnvironmentVariable("DataBasePort")};Database={DBNAME};Username={Environment.GetEnvironmentVariable("DataBaseUsername")};Password={Environment.GetEnvironmentVariable("DataBasePassword")};";
-        //var SqlConnectionString =
-        //    $"Server={Environment.GetEnvironmentVariable("DataBaseServer")};Database={DBNAME};User Id={Environment.GetEnvironmentVariable("DataBaseUsername")};password={Environment.GetEnvironmentVariable("DataBasePassword")};MultipleActiveResultSets=true;TrustServerCertificate=True";
-        var SqlConnectionString =
-            $"Server=.;Database=ReportGenerator;User Id=sa;password=H@med24121373;MultipleActiveResultSets=true;TrustServerCertificate=True";
+        // PostgreSQL metadata remains independent of the legacy SQL Server
+        // access path. SQL credentials must come from host secret configuration.
+        string SqlConnectionString() => ReportHostConfiguration.RequireSqlServerConnectionString(builder.Configuration);
 
         builder.Services.AddScoped<ISaveChangesInterceptor, AuditableEntityInterceptor>();
         builder.Services.AddScoped<ISaveChangesInterceptor, DispatchDomainEventsInterceptor>();
@@ -53,14 +51,14 @@ public static class DependencyInjection
                 }
                 case "2":
                 {
-                    options.UseSqlServer(SqlConnectionString);
+                    options.UseSqlServer(SqlConnectionString());
                     break;
                 }
             }
         });
         
         builder.Services.AddTransient<IDbConnection>(sp =>
-            new SqlConnection(SqlConnectionString));
+            new SqlConnection(SqlConnectionString()));
 
 
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
@@ -107,17 +105,7 @@ public static class DependencyInjection
             options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
         }).AddJwtBearer(o =>
         {
-            o.TokenValidationParameters = new TokenValidationParameters
-            {
-                ValidIssuer = Environment.GetEnvironmentVariable("ValidIssuer"),
-                ValidAudience = Environment.GetEnvironmentVariable("ValidAudience"),
-                IssuerSigningKey = new SymmetricSecurityKey
-                    (Encoding.UTF8.GetBytes(Environment.GetEnvironmentVariable("IssuerSigningKey"))),
-                ValidateIssuer = true,
-                ValidateAudience = true,
-                ValidateLifetime = false,
-                ValidateIssuerSigningKey = true
-            };
+            o.TokenValidationParameters = ReportHostConfiguration.JwtValidation(builder.Configuration);
         });
 
         builder.Services.AddAuthorization();

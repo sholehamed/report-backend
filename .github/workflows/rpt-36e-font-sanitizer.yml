@@ -3,6 +3,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'Infrastructure/ReportHostConfiguration.cs'
+      - 'Infrastructure/DependencyInjection.cs'
+      - 'web/appsettings*.json'
+      - 'web/appsettings/*.json'
       - 'Application/Core/Report_core/Queries/IPrintFontSanitizer.cs'
       - 'Application/Core/Report_core/Queries/PersianPrintFontCoverage.cs'
       - 'Infrastructure/Services/OtsPrintFontSanitizer.cs'
