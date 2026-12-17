@@ -30,12 +30,17 @@ public sealed record IndependentRenderedExpressionColumn(Guid CellGuid,string La
 public sealed record IndependentRenderedExpression(Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
     IReadOnlyList<IndependentRenderedExpressionColumn> Columns,IReadOnlyList<IReadOnlyList<LayoutExpressionValue>> Rows,
     IReadOnlyList<LayoutExpressionValue> Values);
+public sealed record IndependentRenderedPivot(ReportAdvancedPivotDefinition Definition,ReportAdvancedPivotResult Result);
 public sealed record IndependentLayoutPreview(Guid ReportGuid,Guid? RevisionGuid,IndependentReportPreview Preview,
     IReadOnlyList<IndependentRenderedTable> Tables)
 {
     // Presentation only; never expose the saved AST, bindings or effective parameters.
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<IndependentRenderedExpression>? Expressions{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndependentVisualLayout? VisualLayout{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IndependentRenderedPivot>? VisualPivots{get;init;}
 }
 
 // Private authoring preview: computed values only, no raw row/parameter snapshot.
@@ -108,8 +113,8 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
 
     // Only the scoped saved-layout runtime supplies the persisted document.
     internal Task<IndependentLayoutPreview> PreviewSavedLayout(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
-        IndependentSavedLayout? layout,CancellationToken ct)
-        =>ReadPreview(id,supplied,layout,ct);
+        IndependentSavedLayout? layout,bool renderVisual,CancellationToken ct)
+        =>ReadPreview(id,supplied,layout,ct,renderVisual:renderVisual);
 
     internal Task<IndependentLayoutPreview> ReadForExport(Guid id,IReadOnlyList<ReportParameterInput>? supplied,
         IndependentSavedLayout? layout,List<IndependentExportDataset> datasets,CancellationToken ct)
@@ -119,7 +124,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
         IndependentSavedLayout? layout,CancellationToken ct,List<IndependentExportDataset>? export=null,
         Guid? pivotDataset=null,Action<IndependentDatasetSchema>? validatePivot=null,
         Action<IndependentDatasetSchema,IReadOnlyList<IReadOnlyList<string?>>,CancellationToken>? evaluatePivot=null,
-        LayoutExpressionProgram? expressionProgram=null,Action<IndependentExpressionPreview>? receiveExpressions=null)
+        LayoutExpressionProgram? expressionProgram=null,Action<IndependentExpressionPreview>? receiveExpressions=null,bool renderVisual=false)
     {
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(25));
@@ -156,6 +161,12 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                     !configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
                 expressionPlan=ReportLayoutExpressionBindingContract.Compile(saved,expressionProgram,token);
             }
+            var visual=renderVisual?document?.VisualLayout??throw Denied():null;
+            if(visual!=null)IndependentVisualLayoutContract.RequireSources(document!);
+            var visualPivotIds=visual?.Blocks.Where(b=>b.Kind is "pivot" or "pivotChart")
+                .Select(b=>b.DatasetGuid!.Value).ToHashSet()??new HashSet<Guid>();
+            var visualExpressions=visual?.Blocks.Any(b=>b.Kind is "rowExpressions" or "datasetExpressions")==true;
+            var renderedPivots=new List<IndependentRenderedPivot>();
             // The persisted layout is already revision-owned and revalidated. Compute
             // its formulas from the very same authorized snapshot used by the tables.
             if(export!=null&&document?.Expressions?.Count>0&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))
@@ -166,12 +177,14 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             var renderedExpressions=new List<IndependentRenderedExpression>();
             long expressionBytes=0;
             var selectedDataset=pivotDataset??expressionProgram?.DatasetGuid;
-            var needsComplete=export!=null||pivotDataset.HasValue||expressionPlan?.RequiresComplete==true||
+            var needsComplete=export!=null||pivotDataset.HasValue||visualPivotIds.Count>0||expressionPlan?.RequiresComplete==true||
                 renderedPlans.Any(p=>p.RequiresComplete)||document?.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true;
             void RequireComplete()
             {
                 if(needsComplete&&!configuration.GetValue<bool>("Report:EnableTableFooterDatasetTotals"))throw Denied();
-                if(pivotDataset.HasValue&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
+                if((pivotDataset.HasValue||visualPivotIds.Count>0)&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
+                if(renderVisual&&!configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))throw Denied();
+                if(visualExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
                 if((expressionPlan!=null||renderedPlans.Length>0)&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
             }
             RequireComplete();
@@ -199,7 +212,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 var expected=saved.Schemas.Single(s=>s.DatasetGuid==dataset.DatasetGuid);
                 var table=document?.Tables.SingleOrDefault(t=>t.Table.DatasetGuid==dataset.DatasetGuid);
                 var datasetPlans=renderedPlans.Where(p=>p.Program.DatasetGuid==dataset.DatasetGuid).ToArray();
-                var complete=export!=null||pivotDataset.HasValue||expressionPlan?.RequiresComplete==true||
+                var complete=export!=null||pivotDataset.HasValue||visualPivotIds.Contains(dataset.DatasetGuid)||expressionPlan?.RequiresComplete==true||
                     datasetPlans.Any(p=>p.RequiresComplete)||table?.Footer?.Scope is "dataset" or "group";
                 RequireComplete();
                 IReadOnlyList<CustomQueryVerifiedColumn> columns;
@@ -290,6 +303,12 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                     receiveExpressions!(new(saved.Guid,expected.DatasetGuid,expressionPlan.Program.Scope,
                         complete||!hasMore,rows.Count,hasMore,expressionPlan.Symbols,computed.AsReadOnly(),values));
                     continue;
+                }
+                if(visualPivotIds.Contains(dataset.DatasetGuid))
+                {
+                    RequireComplete();
+                    var definition=document!.Pivots!.Single(p=>p.DatasetGuid==dataset.DatasetGuid);
+                    renderedPivots.Add(new(definition,ReportAdvancedPivotContract.Evaluate(expected,definition,rows,token)));
                 }
                 var computedExports=new List<IndependentExportDataset>();
                 foreach(var plan in datasetPlans)
@@ -390,7 +409,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
             }
             token.ThrowIfCancellationRequested();
             // Revalidate the persisted definition and schema as well as all source revisions.
-            if(selectedDataset.HasValue||renderedPlans.Length>0)
+            if(selectedDataset.HasValue||renderedPlans.Length>0||renderVisual)
             {
                 var reopened=await store.Open(id,inputs,token);
                 if(reopened.Guid!=saved.Guid||
@@ -404,10 +423,11 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                 policy.Role!=role||await external.GetCurrentOrgLocation()!=org)throw Denied();
             token.ThrowIfCancellationRequested();
             RequireComplete();
-            if(renderedExpressions.Count!=renderedPlans.Length)throw Denied();
+            if(renderedExpressions.Count!=renderedPlans.Length||renderedPivots.Count!=visualPivotIds.Count)throw Denied();
             return new IndependentLayoutPreview(saved.Guid,layout?.RevisionGuid,new(saved.Guid,saved.Name,results.AsReadOnly()),
                 Array.AsReadOnly(document?.Tables.Select(t=>rendered[t.Table.TableGuid]).ToArray()??Array.Empty<IndependentRenderedTable>()))
-                {Expressions=renderedExpressions.Count==0?null:renderedExpressions.AsReadOnly()};
+                {Expressions=renderedExpressions.Count==0?null:renderedExpressions.AsReadOnly(),
+                    VisualLayout=visual,VisualPivots=visual==null?null:renderedPivots.AsReadOnly()};
         }
         catch(JsonException){throw Denied();}
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}

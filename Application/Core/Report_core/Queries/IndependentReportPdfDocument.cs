@@ -24,9 +24,16 @@ public sealed record IndependentPdfDataset(string Label,IReadOnlyList<Independen
 }
 // Streaming-only metadata; row ranges are one-based, or zero for empty/summary chunks.
 public sealed record IndependentPdfChunkInfo(long DatasetRows,long FirstRow,long LastRow,bool SummaryOnly);
+public sealed record IndependentPdfChartSeries(string Label,IReadOnlyList<string?> Values);
+public sealed record IndependentPdfChart(string Title,string Mode,long SourceRows,bool Partial,
+    IReadOnlyList<string> Labels,IReadOnlyList<IndependentPdfChartSeries> Series);
+public sealed record IndependentPdfFlowBlock(string Kind,string? Text=null,string? TextStyle=null,
+    string? Alignment=null,int? HeightMm=null,IReadOnlyList<int>? DatasetIndices=null,IndependentPdfChart? Chart=null);
 public sealed record IndependentPdfDocument(string Title,IReadOnlyList<IndependentPdfDataset> Datasets)
 {
     public IndependentPrintSettings? PrintSettings {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IndependentPdfFlowBlock>? Flow{get;init;}
 }
 
 public static class IndependentReportPdfDocument

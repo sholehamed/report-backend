@@ -80,8 +80,9 @@ td.positive,td.warning,td.negative,td.emphasis {print-color-adjust:exact;-webkit
             if(font.HasBold)Face(font.BoldFormat,font.BoldBase64,700);
             W("html{font-family:ReportBundled,sans-serif}</style>");
         }
+        if(document.Flow!=null)W("<style>section.band + section.band{break-before:auto}.visual-text{white-space:pre-wrap;overflow-wrap:anywhere;margin:2mm 0}.visual-signature span{display:inline-block;min-width:40mm;border-bottom:1px solid;padding-bottom:8mm}.visual-break{break-before:page}.visual-chart{break-inside:avoid;margin:3mm 0}.visual-chart svg{max-height:70mm}section.band{margin:2mm 0}</style>");
         W("</head><body>");
-        foreach(var d in document.Datasets)
+        void WriteDataset(IndependentPdfDataset d)
         {
             ct.ThrowIfCancellationRequested();
             var width=d.Columns.Count;
@@ -140,7 +141,9 @@ td.positive,td.warning,td.negative,td.emphasis {print-color-adjust:exact;-webkit
                         W("</tr>");
                     }
                 }
-                W("<section class=\"band\"><h1>");T(document.Title);W("</h1><h2>");T(d.Label);
+                W("<section class=\"band\">");
+                if(document.Flow==null){W("<h1>");T(document.Title);W("</h1>");}
+                W("<h2>");T(d.Label);
                 W("</h2><p class=\"meta\">تعداد ردیف خروجی: ");Number(d.Chunk?.DatasetRows??d.Rows.Count);
                 if(d.Chunk is { } chunk)
                 {
@@ -197,6 +200,43 @@ td.positive,td.warning,td.negative,td.emphasis {print-color-adjust:exact;-webkit
                     }
                 }
                 W("</section>");
+            }
+        }
+        if(document.Flow==null)
+            foreach(var d in document.Datasets)WriteDataset(d);
+        else
+        {
+            if(document.Flow.Count is <1 or >64)throw Denied();
+            W("<p class=\"meta\">پیش‌نمایش چاپ — نمونه داده</p>");
+            foreach(var b in document.Flow)
+            {
+                ct.ThrowIfCancellationRequested();
+                switch(b.Kind)
+                {
+                    case "text":case "signature":
+                        if(b.Alignment is not ("start" or "center" or "end")||b.TextStyle is not ("title" or "body")||b.Text==null)throw Denied();
+                        var tag=b.TextStyle=="title"?"h1":"div";
+                        W("<"+tag+" class=\"visual-text"+(b.Kind=="signature"?" visual-signature":"")+"\" style=\"text-align:"+b.Alignment+"\">");
+                        if(b.Kind=="signature")W("<span>");
+                        T(b.Text);
+                        if(b.Kind=="signature")W("</span>");
+                        W("</"+tag+">");break;
+                    case "divider":W("<hr/>");break;
+                    case "spacer":
+                        if(b.HeightMm is not int height||height is <4 or >120)throw Denied();
+                        W("<div style=\"height:");Number(height);W("mm\"></div>");break;
+                    case "pageBreak":W("<div class=\"visual-break\"></div>");break;
+                    case "data":
+                        if(b.DatasetIndices==null||b.DatasetIndices.Count==0)throw Denied();
+                        foreach(var index in b.DatasetIndices)
+                        {
+                            if(index<0||index>=document.Datasets.Count)throw Denied();
+                            WriteDataset(document.Datasets[index]);
+                        }
+                        break;
+                    case "chart":IndependentPrintVisualChart.Write(b.Chart??throw Denied(),output,ct);break;
+                    default:throw Denied();
+                }
             }
         }
         W("</body></html>");ct.ThrowIfCancellationRequested();

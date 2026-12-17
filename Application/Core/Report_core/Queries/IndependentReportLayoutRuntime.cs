@@ -145,12 +145,24 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             await CheckScope();
             var saved=await layouts.Open(id,inputs,token);
             if(export!=null&&saved?.RevisionGuid!=expectedRevision)throw Denied();
+            var renderVisual=export==null&&saved?.Document.VisualLayout!=null&&
+                configuration.GetValue<bool>("Report:EnableIndependentVisualLayout");
+            var visualPivot=renderVisual&&saved!.Document.VisualLayout!.Blocks.Any(b=>b.Kind is "pivot" or "pivotChart");
+            var visualExpressions=renderVisual&&saved!.Document.VisualLayout!.Blocks.Any(b=>b.Kind is "rowExpressions" or "datasetExpressions");
+            void CheckVisual()
+            {
+                if(saved?.Document.VisualLayout!=null&&export==null&&
+                    renderVisual!=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))throw Denied();
+                if(visualPivot&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")||
+                    visualExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
+            }
+            CheckVisual();
             var renderExpressions=configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")&&
                 saved?.Document.Expressions?.Count>0;
-            var complete=export!=null||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true||
+            var complete=export!=null||visualPivot||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true||
                 (renderExpressions&&saved!.Document.Expressions!.Any(p=>p.Bindings.Any(b=>b.SourceKind=="aggregate")));
             await CheckScope(complete);
-            var result=export==null?await previews.PreviewSavedLayout(id,inputs,saved,token):
+            var result=export==null?await previews.PreviewSavedLayout(id,inputs,saved,renderVisual,token):
                 await previews.ReadForExport(id,inputs,saved,export,token);
             // Bound the new response separately from the legacy preview. Complete rows
             // never leave the service, and excessive repeated group labels fail closed.
@@ -159,6 +171,9 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
             if(result.ReportGuid!=id||result.RevisionGuid!=saved?.RevisionGuid||
                 JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
             await CheckScope(complete);
+            CheckVisual();
+            if(renderVisual!=(result.VisualLayout!=null)||
+                (renderVisual&&JsonSerializer.Serialize(result.VisualLayout,Json)!=JsonSerializer.Serialize(saved!.Document.VisualLayout,Json)))throw Denied();
             if(saved?.Document.Expressions?.Count>0&&
                 (renderExpressions!=configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")||
                  (renderExpressions?result.Expressions?.Count!=saved.Document.Expressions.Count:result.Expressions!=null)))throw Denied();

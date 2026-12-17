@@ -97,7 +97,7 @@ public class IndependentReportNswagTests
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Visual/Save",new[]{"reportGuid","expectedRevisionGuid","visualLayout","inputs"},new[]{"reportGuid","revisionGuid","document"}),
-            ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables","expressions"}),
+            ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables","expressions","visualLayout","visualPivots"}),
             ("Print/Save",new[]{"reportGuid","expectedRevisionGuid","settings","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Print/Fonts",new[]{"reportGuid","inputs"},new[]{"fonts"}),
             ("Print/FontPreview",new[]{"reportGuid","reference","inputs"},new[]{"reference","regularFormat","regularBase64","hasBold","boldFormat","boldBase64"}),
@@ -125,6 +125,14 @@ public class IndependentReportNswagTests
                 Properties(column,"cellGuid","label","valueType","conditionalFormat");
                 var format=Resolve(document,column.GetProperty("properties").GetProperty("conditionalFormat"));
                 Properties(format,"conditionCellGuid","tone","wholeRow");
+                var visual=Resolve(document,success.GetProperty("properties").GetProperty("visualLayout"));
+                Properties(visual,"contractVersion","blocks");
+                var blocks=Resolve(document,visual.GetProperty("properties").GetProperty("blocks"));
+                var block=Resolve(document,blocks.GetProperty("items"));
+                Properties(block,"blockGuid","kind","datasetGuid","text","textStyle","alignment","heightMm","measureGuid","chartMode");
+                var pivots=Resolve(document,success.GetProperty("properties").GetProperty("visualPivots"));
+                var pivot=Resolve(document,pivots.GetProperty("items"));
+                Properties(pivot,"definition","result");
             }
             foreach(var status in new[]{"400","413","415","500"})
                 Properties(Schema(document,responses.GetProperty(status)),"message");
