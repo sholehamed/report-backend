@@ -16,10 +16,15 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
     public async Task<long> Produce(IndependentSpooledReport snapshot,
         Func<IndependentPdfDocument,CancellationToken,ValueTask> sink,CancellationToken ct=default)
     {
+        bool? visualFlag=null;
+        bool requiresPivot=false,requiresExpressions=false;
         void Check()
         {
             ct.ThrowIfCancellationRequested();
-            if(!configuration.GetValue<bool>("ReportExport:Jobs:StreamingPdf:Enabled"))
+            if(!configuration.GetValue<bool>("ReportExport:Jobs:StreamingPdf:Enabled")||
+                (visualFlag!=null&&visualFlag!=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))||
+                (requiresPivot&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))||
+                (requiresExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")))
                 throw IndependentExportRowSpoolStorage.Denied();
         }
         Check();
@@ -31,6 +36,18 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
             snapshot.Datasets.Count(d=>!d.Dataset.Calculated) is <1 or >8||sink==null||
             maxRows is <1 or >2000||maxSummaries is <1 or >128||maxBytes is <1024 or >16_000_000||
             maxChunks is <1 or >65536)throw IndependentExportRowSpoolStorage.Denied();
+        var layout=snapshot.Report.Layout;
+        if(layout?.VisualLayout!=null)visualFlag=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout");
+        var visual=visualFlag==true?layout!.VisualLayout:null;
+        if(visual!=null)
+        {
+            if(snapshot.Report.RevisionGuid==null||snapshot.Report.RevisionGuid==Guid.Empty||visual.ContractVersion!=IndependentVisualLayoutContract.Version||
+                visual.Blocks.Count is <1 or >IndependentVisualLayoutContract.MaxBlocks)throw IndependentExportRowSpoolStorage.Denied();
+            IndependentVisualLayoutContract.RequireSources(layout!);
+            requiresPivot=visual.Blocks.Any(b=>b.Kind is "pivot" or "pivotChart");
+            requiresExpressions=visual.Blocks.Any(b=>b.Kind is "rowExpressions" or "datasetExpressions");
+            Check();
+        }
         var print=snapshot.Report.Layout?.PrintSettings;
         if(print!=null)print=IndependentPrintSettingsContract.Resolve(print).Settings;
         var tables=snapshot.Report.Layout?.Tables??Array.Empty<IndependentTableDesign>();
@@ -79,20 +96,108 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
         }
 
         long emitted=0;
+        var pendingData=new List<IndependentPdfDataset>();
+        var pendingFlow=new List<IndependentPdfFlowBlock>();
         IndependentPdfDocument Document(IndependentPdfDataset d)
-            =>new(snapshot.Report.Name,Array.AsReadOnly(new[]{d})){PrintSettings=print};
-        async ValueTask Emit(IndependentPdfDataset d,CancellationToken token)
+            =>new(snapshot.Report.Name,Array.AsReadOnly(new[]{d})){
+                PrintSettings=print,Flow=visual==null?null:new[]{new IndependentPdfFlowBlock("data",DatasetIndices:new[]{0})}};
+        IndependentPdfDocument VisualDocument()
+            =>new(snapshot.Report.Name,Array.AsReadOnly(pendingData.ToArray())){
+                PrintSettings=print,Flow=Array.AsReadOnly(pendingFlow.ToArray())};
+        async ValueTask EmitDocument(IndependentPdfDocument doc,CancellationToken token)
         {
             Check();token.ThrowIfCancellationRequested();
-            if(emitted>=maxChunks)throw IndependentExportRowSpoolStorage.Denied();
-            var doc=Document(d);
-            if(JsonSerializer.SerializeToUtf8Bytes(doc,Json).Length>maxBytes)
+            if(emitted>=maxChunks||JsonSerializer.SerializeToUtf8Bytes(doc,Json).Length>maxBytes)
                 throw IndependentExportRowSpoolStorage.Denied();
             await sink(doc,token);
             emitted++;
             Check();token.ThrowIfCancellationRequested();
         }
-        foreach(var p in plans)
+        async ValueTask FlushVisual(CancellationToken token)
+        {
+            if(pendingFlow.Count==0)return;
+            await EmitDocument(VisualDocument(),token);
+            pendingFlow.Clear();pendingData.Clear();
+        }
+        // Keep adjacent small blocks on the same printable document. A row/byte
+        // budget split starts the next PDF part; explicit page breaks flush a part.
+        async ValueTask Pack(IndependentPdfFlowBlock block,IndependentPdfDataset? data,CancellationToken token)
+        {
+            Check();token.ThrowIfCancellationRequested();
+            if(pendingFlow.Count>=IndependentVisualLayoutContract.MaxBlocks||
+                (data!=null&&pendingData.Sum(d=>(long)d.Rows.Count)+data.Rows.Count>maxRows))
+                await FlushVisual(token);
+            void Append()
+            {
+                if(data!=null)pendingData.Add(data);
+                pendingFlow.Add(data!=null?block with{DatasetIndices=new[]{pendingData.Count-1}}:block);
+            }
+            Append();
+            if(JsonSerializer.SerializeToUtf8Bytes(VisualDocument(),Json).Length<=maxBytes)return;
+            pendingFlow.RemoveAt(pendingFlow.Count-1);
+            if(data!=null)pendingData.RemoveAt(pendingData.Count-1);
+            await FlushVisual(token);
+            Append();
+            if(JsonSerializer.SerializeToUtf8Bytes(VisualDocument(),Json).Length>maxBytes)
+                throw IndependentExportRowSpoolStorage.Denied();
+        }
+        async ValueTask Emit(IndependentPdfDataset d,CancellationToken token)
+        {
+            if(visual==null)await EmitDocument(Document(d),token);
+            else await Pack(new("data"),d,token);
+        }
+
+        // All referenced pivots are evaluated once from the same authorized
+        // private spool as the tables and expression sections; no SQL re-read.
+        var pivotCache=new Dictionary<Guid,IndependentRenderedPivot>();
+        long pivotBytes=0;
+        if(visual!=null)
+        {
+            foreach(var id in visual.Blocks.Where(b=>b.Kind is "pivot" or "pivotChart").Select(b=>b.DatasetGuid!.Value).Distinct())
+            {
+                Check();
+                var source=plans.SingleOrDefault(p=>!p.Data.Dataset.Calculated&&p.Data.Dataset.DatasetGuid==id)
+                    ??throw IndependentExportRowSpoolStorage.Denied();
+                var def=layout!.Pivots!.Single(p=>p.DatasetGuid==id);
+                var result=await ReportAdvancedPivotContract.EvaluateStreaming(new(id,source.Data.Dataset.Columns),
+                    def,source.Data.Rows.Rows,source.Data.Rows.Replay,ct);
+                pivotBytes+=JsonSerializer.SerializeToUtf8Bytes(result,Json).LongLength;
+                if(pivotBytes>16_000_000)throw IndependentExportRowSpoolStorage.Denied();
+                pivotCache.Add(id,new(def,result));
+            }
+        }
+
+        async ValueTask EmitPivot(IndependentPdfDataset band,CancellationToken token)
+        {
+            // Split unusually large pivot bands using the same row/byte budget;
+            // the private exact totals are emitted once, not recalculated.
+            if(band.Rows.Count<=maxRows&&JsonSerializer.SerializeToUtf8Bytes(Document(band),Json).Length<=maxBytes)
+            {await Emit(band,token);return;}
+            var total=band.Rows.Count;
+            var shape=band with{Rows=Array.Empty<IReadOnlyList<string?>>(),Footer=null};
+            var rowBase=JsonSerializer.SerializeToUtf8Bytes(Document(shape with{
+                Chunk=new(total,long.MaxValue,long.MaxValue,false)}),Json).Length;
+            long charge=rowBase;var rows=new List<IReadOnlyList<string?>>();long seen=0;
+            async ValueTask Flush()
+            {
+                if(rows.Count==0)return;
+                await Emit(shape with{Rows=Array.AsReadOnly(rows.ToArray()),Chunk=new(total,seen-rows.Count+1,seen,false)},token);
+                rows.Clear();charge=rowBase;
+            }
+            foreach(var row in band.Rows)
+            {
+                Check();token.ThrowIfCancellationRequested();
+                var size=JsonSerializer.SerializeToUtf8Bytes(row,Json).LongLength+1;
+                if(size>maxBytes-rowBase)throw IndependentExportRowSpoolStorage.Denied();
+                if(rows.Count>=maxRows||size>maxBytes-charge)await Flush();
+                rows.Add(row);charge+=size;seen++;
+            }
+            await Flush();
+            if(total==0)await Emit(shape with{Chunk=new(total,0,0,false)},token);
+            if(band.Footer!=null)await Emit(shape with{Footer=band.Footer,Chunk=new(total,0,0,true)},token);
+        }
+
+        async Task ProducePlan(Plan p)
         {
             Check();
             var total=p.Data.Rows.Rows;
@@ -122,7 +227,7 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
             if(delivered!=total||seen!=total)throw IndependentExportRowSpoolStorage.Denied();
             await FlushRows(ct);
             if(total==0)await Emit(shape with{Chunk=new(total,0,0,false)},ct);
-            if(p.Table?.Footer is not { } footer)continue;
+            if(p.Table?.Footer is not { } footer)return;
 
             var summaries=new List<IndependentPdfSummary>();
             var summaryShape=shape with{Chunk=new(total,0,0,true),
@@ -164,6 +269,45 @@ public sealed class IndependentStreamingPdfChunks(IndependentExternalGroupEvalua
                     Array.Empty<IndependentPdfKey>(),result.Cells,ct);
                 await FlushSummaries(ct);
             }
+        }
+        if(visual==null)
+        {
+            foreach(var p in plans)await ProducePlan(p);
+        }
+        else
+        {
+            foreach(var b in visual.Blocks)
+            {
+                Check();
+                switch(b.Kind)
+                {
+                    case "text":case "signature":case "divider":case "spacer":
+                        await Pack(new(b.Kind,b.Text,b.TextStyle,b.Alignment,b.HeightMm),null,ct);break;
+                    case "pageBreak":
+                        await FlushVisual(ct);break;
+                    case "table":case "rowExpressions":case "datasetExpressions":
+                        var selected=plans.SingleOrDefault(p=>b.Kind=="table"?
+                            !p.Data.Dataset.Calculated&&p.Data.Dataset.DatasetGuid==b.DatasetGuid:
+                            p.Data.Dataset.Calculated&&p.Data.Dataset.SourceDatasetGuid==b.DatasetGuid&&
+                            p.Data.Dataset.ExpressionScope==(b.Kind=="rowExpressions"?"row":"dataset"))
+                            ??throw IndependentExportRowSpoolStorage.Denied();
+                        await ProducePlan(selected);break;
+                    case "pivot":case "pivotChart":
+                        var id=b.DatasetGuid!.Value;
+                        var pivotPresentation=pivotCache[id];
+                        if(b.Kind=="pivotChart")
+                        {
+                            await Pack(new("chart",Chart:IndependentPrintVisualChart.Build(pivotPresentation,b)),null,ct);break;
+                        }
+                        var bands=IndependentPivotPdf.Build(new(snapshot.Report.ReportGuid,snapshot.Report.RevisionGuid!.Value,
+                            pivotPresentation.Result),print,ct).Datasets;
+                        foreach(var band in bands)await EmitPivot(band,ct);
+                        break;
+                    default:throw IndependentExportRowSpoolStorage.Denied();
+                }
+            }
+            await FlushVisual(ct);
+            if(emitted==0)throw IndependentExportRowSpoolStorage.Denied();
         }
         Check();
         return emitted;

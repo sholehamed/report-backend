@@ -55,7 +55,19 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
             if(grouped&&!configuration.GetValue<bool>("ReportExport:Jobs:Spool:Sort:Enabled"))
                 throw IndependentExportJobRequest.Denied();
         }
-        RequireGrouping();
+        void RequireVisual()
+        {
+            if(request.Format!="pdf"||layout?.Document.VisualLayout==null||
+                !configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))return;
+            IndependentVisualLayoutContract.RequireSources(layout.Document);
+            var blocks=layout.Document.VisualLayout.Blocks;
+            if(blocks.Any(b=>b.Kind is "pivot" or "pivotChart")&&
+                !configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")||
+                blocks.Any(b=>b.Kind is "rowExpressions" or "datasetExpressions")&&
+                !configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))
+                throw IndependentExportJobRequest.Denied();
+        }
+        RequireGrouping();RequireVisual();
         if(request.Format=="pdf"&&layout?.Document.PrintSettings?.Font is { } reference)
         {
             if(fonts==null)throw IndependentExportJobRequest.Denied();
@@ -65,7 +77,7 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
         await scope.RequireCurrent(request.Owner,operation,ct);
         external.RequireExportScope(scope);
         RequirePolicy(request.Format);
-        RequireGrouping();
+        RequireGrouping();RequireVisual();
         ct.ThrowIfCancellationRequested();
     }
 }

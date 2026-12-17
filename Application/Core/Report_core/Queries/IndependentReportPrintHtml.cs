@@ -15,7 +15,7 @@ public static class IndependentReportPrintHtml
     public static void Write(IndependentPdfDocument document,TextWriter output,CancellationToken ct=default,IndependentPrintFont? font=null)
     {
         ct.ThrowIfCancellationRequested();
-        if(document==null||output==null||document.Datasets==null||document.Datasets.Count==0)throw Denied();
+        if(document==null||output==null||document.Datasets==null||(document.Datasets.Count==0&&document.Flow==null))throw Denied();
         var page=IndependentPrintSettingsContract.Resolve(document.PrintSettings);
         var pageWidthPixels=page.PrintableWidthPixels;
         if(document.PrintSettings?.Font!=null&&font==null)throw Denied();
@@ -207,7 +207,7 @@ td.positive,td.warning,td.negative,td.emphasis {print-color-adjust:exact;-webkit
         else
         {
             if(document.Flow.Count is <1 or >64)throw Denied();
-            W("<p class=\"meta\">پیش‌نمایش چاپ — نمونه داده</p>");
+            if(document.SampleOnly)W("<p class=\"meta\">پیش‌نمایش چاپ — نمونه داده</p>");
             foreach(var b in document.Flow)
             {
                 ct.ThrowIfCancellationRequested();

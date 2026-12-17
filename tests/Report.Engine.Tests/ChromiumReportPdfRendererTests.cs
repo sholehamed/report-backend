@@ -293,6 +293,51 @@ public class ChromiumReportPdfRendererTests
                     },cancel.Token));
                 Assert.Empty(Directory.GetDirectories(root));
                 Assert.Equal(17L,await rows.Replay((row,ct)=>ValueTask.CompletedTask));
+                // Exercise the real complete visual PDF path, including a standalone
+                // signature page and chart generated from the same full spool.
+                config["Report:EnableIndependentVisualLayout"]="true";
+                config["Report:EnableIndependentPivotPreview"]="true";
+                var measure=Guid.NewGuid();
+                var pivot=new ReportAdvancedPivotDefinition(2,id,new[]{TableLayoutField.From(cols[0])},new[]{TableLayoutField.From(cols[1])},
+                    new[]{new ReportPivotMeasure(measure,"تعداد","countRows")});
+                var flow=new IndependentVisualLayout(1,new IndependentVisualBlock[]{
+                    new(Guid.NewGuid(),"text",Text:"VISUALBEGIN",TextStyle:"title",Alignment:"center"),
+                    new(Guid.NewGuid(),"table",id),
+                    new(Guid.NewGuid(),"pivotChart",id,MeasureGuid:measure,ChartMode:"grouped"),
+                    new(Guid.NewGuid(),"pageBreak"),
+                    new(Guid.NewGuid(),"signature",Text:"VISUALFINISH",TextStyle:"body",Alignment:"end")});
+                var visualReport=snapshot.Report with{Layout=snapshot.Report.Layout! with{VisualLayout=flow,Pivots=new[]{pivot}}};
+                await using var visualRows=await storage.Capture(2,rows.Replay);
+                await using var visualSnapshot=new IndependentSpooledReport(visualReport,
+                    new[]{new IndependentSpooledDataset(new(id,"مجموعه",cols),visualRows)});
+                var visualPath=Path.Combine(root,"visual.pdf");
+                await using(var visualOutput=new FileStream(visualPath,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
+                    await assembly.Render(visualSnapshot,visualOutput,renderer.RenderAsync);
+                using var visualTextProcess=new Process{StartInfo=new ProcessStartInfo{
+                    FileName="pdftotext",UseShellExecute=false,RedirectStandardOutput=true,
+                    RedirectStandardError=true,StandardOutputEncoding=Encoding.UTF8}};
+                visualTextProcess.StartInfo.ArgumentList.Add("-layout");
+                visualTextProcess.StartInfo.ArgumentList.Add(visualPath);
+                visualTextProcess.StartInfo.ArgumentList.Add("-");
+                Assert.True(visualTextProcess.Start());
+                var visualTextTask=visualTextProcess.StandardOutput.ReadToEndAsync();
+                var visualError=visualTextProcess.StandardError.ReadToEndAsync();
+                using(var visualBudget=new CancellationTokenSource(TimeSpan.FromSeconds(30)))
+                {
+                    try{await visualTextProcess.WaitForExitAsync(visualBudget.Token);}
+                    catch(OperationCanceledException){visualTextProcess.Kill(true);throw;}
+                }
+                Assert.True(visualTextProcess.ExitCode==0,await visualError);
+                var visualText=await visualTextTask;
+                var firstVisual=visualText.IndexOf("VISUALBEGIN",StringComparison.Ordinal);
+                var lastRow=visualText.IndexOf("CHUNKROW017",StringComparison.Ordinal);
+                var lastVisual=visualText.IndexOf("VISUALFINISH",StringComparison.Ordinal);
+                Assert.True(firstVisual>=0&&lastRow>firstVisual&&lastVisual>lastRow);
+                for(var i=1;i<=17;i++)Assert.Contains("CHUNKROW"+i.ToString("D3"),visualText);
+                Assert.True(await checker.Pages(visualPath)>=2);
+                File.Delete(visualPath);
+                Assert.Empty(Directory.GetDirectories(root));
+
             }
             Assert.Empty(Directory.GetFileSystemEntries(root));
         }

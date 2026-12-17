@@ -72,7 +72,7 @@ public static class IndependentVisualLayoutContract
     // Only explicit visual saves require a complete reference set. Legacy editors
     // may remove Pivot/program definitions; retain the orphaned draft block so its
     // author can repair/remove it without breaking the existing editing paths.
-    internal static void RequireSources(IndependentLayoutDocument document)
+    public static void RequireSources(IndependentLayoutDocument document)
     {
         foreach(var b in document.VisualLayout?.Blocks??Array.Empty<IndependentVisualBlock>())
         {

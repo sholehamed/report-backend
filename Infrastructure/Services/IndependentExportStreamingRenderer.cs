@@ -13,10 +13,13 @@ public sealed class IndependentExportStreamingRenderer(IndependentReportSpoolCap
 {
     public async Task<Stream> Render(IndependentExportJobRequest request,CancellationToken ct=default)
     {
+        bool? expectedVisualFlag=null;
+        var initialVisualFlag=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout");
         void Check()
         {
             ct.ThrowIfCancellationRequested();
-            if(!configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled"))
+            if(!configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled")||
+                (expectedVisualFlag!=null&&expectedVisualFlag!=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout")))
                 throw IndependentExportRowSpoolStorage.Denied();
         }
         Check();
@@ -29,6 +32,7 @@ public sealed class IndependentExportStreamingRenderer(IndependentReportSpoolCap
         {
             await using(var snapshot=await capture.CapturePinned(request,ct))
             {
+                if(request.Format=="pdf"&&snapshot.Report.Layout?.VisualLayout!=null)expectedVisualFlag=initialVisualFlag;
                 Check();
                 output=BoundedRenderFile.Create(configuration,Check);
                 switch(request.Format)
