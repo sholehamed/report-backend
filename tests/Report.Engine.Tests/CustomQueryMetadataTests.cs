@@ -3893,6 +3893,31 @@ public class CustomQueryMetadataTests
                                 Assert.Equal(visualJson,JsonSerializer.Serialize(visualSaved.Document.VisualLayout));
                                 Assert.Equal(visualJson,JsonSerializer.Serialize((await layoutStore.Open(wideSaved.Guid,null))!.Document.VisualLayout));
                                 Assert.Equal(104,(await layoutRuntime.PreviewSavedPivot(wideSaved.Guid,visualSaved.RevisionGuid,exprSchema.DatasetGuid,null)).Result.SourceRows);
+                                var visualPreview=await layoutRuntime.Preview(wideSaved.Guid,null);
+                                Assert.Equal(visualSaved.RevisionGuid,visualPreview.RevisionGuid);
+                                Assert.Equal(visualJson,JsonSerializer.Serialize(visualPreview.VisualLayout));
+                                Assert.Equal(104,Assert.Single(visualPreview.VisualPivots!).Result.SourceRows);
+                                Assert.Equal(new[]{"104","1283.36","0.1"},visualPreview.Expressions!.Single(e=>e.Scope=="dataset").Values.Select(v=>v.Value));
+                                var visualPdf=IndependentPrintPdfPreview.Build(visualPreview,null);
+                                Assert.Equal(new[]{"text","data","spacer","data","data","data","data","chart","signature"},
+                                    visualPdf.Flow!.Select(b=>b.Kind));
+                                Assert.Equal("stacked",visualPdf.Flow![7].Chart!.Mode);
+                                using(var writer=new StringWriter())
+                                {
+                                    IndependentReportPrintHtml.Write(visualPdf,writer);
+                                    var html=writer.ToString();
+                                    Assert.Contains("<svg",html);
+                                    Assert.Contains("1283.36",html);
+                                    // The chart follows the data/formula blocks and precedes the signature.
+                                    Assert.True(html.IndexOf("<svg",StringComparison.Ordinal)<html.IndexOf("امضا",StringComparison.Ordinal));
+                                }
+                                config["Report:EnableIndependentPivotPreview"]="false";
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));}
+                                finally{config["Report:EnableIndependentPivotPreview"]="true";}
+                                config["Report:EnableIndependentLayoutExpressions"]="false";
+                                try{await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));}
+                                finally{config["Report:EnableIndependentLayoutExpressions"]="true";}
+
                                 Assert.Equal(new[]{"104","1283.36","0.1"},(await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,
                                     visualSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null)).Result.Values.Select(v=>v.Value));
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,
@@ -3922,6 +3947,7 @@ public class CustomQueryMetadataTests
                                 Assert.All(new[]{visualTables,visualPrint,visualPivot,visualExpressions},saved=>
                                     Assert.Equal(visualJson,JsonSerializer.Serialize(saved.Document.VisualLayout)));
                                 var unaffected=await layoutRuntime.Preview(wideSaved.Guid,null);
+                                Assert.Null(unaffected.VisualLayout);Assert.Null(unaffected.VisualPivots);
                                 Assert.Equal(new[]{"104","1283.36","0.1"},unaffected.Expressions!.Single(e=>e.Scope=="dataset").Values.Select(v=>v.Value));
                                 // Legacy deletion must succeed and retain orphaned draft blocks.
                                 var orphanedPivot=await layoutStore.SavePivots(wideSaved.Guid,visualExpressions.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null);
@@ -3929,6 +3955,7 @@ public class CustomQueryMetadataTests
                                 Assert.Equal(visualJson,JsonSerializer.Serialize((await layoutStore.Open(wideSaved.Guid,null))!.Document.VisualLayout));
                                 config["Report:EnableIndependentVisualLayout"]="true";
                                 await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,orphaned.RevisionGuid,visualDraft,null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutRuntime.Preview(wideSaved.Guid,null));
                                 var recoveredPivot=await layoutStore.SavePivots(wideSaved.Guid,orphaned.RevisionGuid,new[]{exprPivot},null);
                                 var recoveredSources=await layoutStore.SaveExpressions(wideSaved.Guid,recoveredPivot.RevisionGuid,new[]{exprProgram,rowProgram},null);
                                 var recoveredVisual=await layoutStore.SaveVisualLayout(wideSaved.Guid,recoveredSources.RevisionGuid,visualDraft,null);
