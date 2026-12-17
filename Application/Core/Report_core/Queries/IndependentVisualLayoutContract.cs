@@ -1,4 +1,5 @@
 using Application.Common.Exceptions;
+using System.Text.Json.Serialization;
 
 namespace Application.Core.Report_core.Queries;
 
@@ -6,7 +7,9 @@ namespace Application.Core.Report_core.Queries;
 // SQL, executable expressions, external resources or user-supplied schema.
 public sealed record IndependentVisualLayout(int ContractVersion,IReadOnlyList<IndependentVisualBlock> Blocks);
 public sealed record IndependentVisualBlock(Guid BlockGuid,string Kind,Guid? DatasetGuid=null,
-    string? Text=null,string? TextStyle=null,string? Alignment=null,int? HeightMm=null);
+    string? Text=null,string? TextStyle=null,string? Alignment=null,int? HeightMm=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] Guid? MeasureGuid=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? ChartMode=null);
 
 public static class IndependentVisualLayoutContract
 {
@@ -28,6 +31,7 @@ public static class IndependentVisualLayoutContract
         foreach(var b in visual.Blocks)
         {
             if(b==null||b.BlockGuid==Guid.Empty||!ids.Add(b.BlockGuid))throw Denied();
+            if(b.Kind!="pivotChart"&&(b.MeasureGuid!=null||b.ChartMode!=null))throw Denied();
             string? text=null;
             switch(b.Kind)
             {
@@ -40,6 +44,12 @@ public static class IndependentVisualLayoutContract
                     text=b.Text.Trim().Replace("\r\n","\n").Replace('\r','\n');
                     if(text.Length==0||(textLength+=text.Length)>MaxTotalTextLength)throw Denied();
                     break;
+                case "pivotChart":
+                    if(!b.MeasureGuid.HasValue||b.MeasureGuid==Guid.Empty||b.ChartMode is not ("grouped" or "stacked"))throw Denied();
+                    goto case "table";
+                case "pivot":
+                case "rowExpressions":
+                case "datasetExpressions":
                 case "table":
                     if(!b.DatasetGuid.HasValue||!datasets.Contains(b.DatasetGuid.Value)||!verified.Contains(b.DatasetGuid.Value)||
                         b.Text!=null||b.TextStyle!=null||b.Alignment!=null||b.HeightMm!=null)throw Denied();
@@ -58,4 +68,29 @@ public static class IndependentVisualLayoutContract
         }
         return new(Version,blocks.AsReadOnly());
     }
+
+    // Only explicit visual saves require a complete reference set. Legacy editors
+    // may remove Pivot/program definitions; retain the orphaned draft block so its
+    // author can repair/remove it without breaking the existing editing paths.
+    internal static void RequireSources(IndependentLayoutDocument document)
+    {
+        foreach(var b in document.VisualLayout?.Blocks??Array.Empty<IndependentVisualBlock>())
+        {
+            if(b.Kind is "pivot" or "pivotChart")
+            {
+                var pivot=document.Pivots?.SingleOrDefault(p=>p.DatasetGuid==b.DatasetGuid)??throw Denied();
+                if(b.Kind=="pivotChart")
+                {
+                    var measure=pivot.Measures.SingleOrDefault(m=>m.MeasureGuid==b.MeasureGuid)??throw Denied();
+                    if(b.ChartMode=="stacked"&&measure.Operation is not ("countRows" or "count" or "sum"))throw Denied();
+                }
+            }
+            else if(b.Kind is "rowExpressions" or "datasetExpressions")
+            {
+                var scope=b.Kind=="rowExpressions"?"row":"dataset";
+                if(document.Expressions?.Any(p=>p.DatasetGuid==b.DatasetGuid&&p.Scope==scope)!=true)throw Denied();
+            }
+        }
+    }
+
 }

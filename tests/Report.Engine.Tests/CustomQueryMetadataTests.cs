@@ -3879,6 +3879,10 @@ public class CustomQueryMetadataTests
                                 new(Guid.NewGuid(),"table",exprSchema.DatasetGuid),
                                 new(Guid.NewGuid(),"spacer",HeightMm:12),
                                 new(Guid.NewGuid(),"table",wideJoin.DatasetGuid),
+                                new(Guid.NewGuid(),"pivot",exprSchema.DatasetGuid),
+                                new(Guid.NewGuid(),"rowExpressions",exprSchema.DatasetGuid),
+                                new(Guid.NewGuid(),"datasetExpressions",exprSchema.DatasetGuid),
+                                new(Guid.NewGuid(),"pivotChart",exprSchema.DatasetGuid,MeasureGuid:exprPivot.Measures[0].MeasureGuid,ChartMode:"stacked"),
                                 new(Guid.NewGuid(),"signature",Text:"امضا",TextStyle:"body",Alignment:"end")});
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,editedPivot.RevisionGuid,visualDraft,null));
                             config["Report:EnableIndependentVisualLayout"]="true";
@@ -3888,6 +3892,14 @@ public class CustomQueryMetadataTests
                                 var visualJson=JsonSerializer.Serialize(visualDraft);
                                 Assert.Equal(visualJson,JsonSerializer.Serialize(visualSaved.Document.VisualLayout));
                                 Assert.Equal(visualJson,JsonSerializer.Serialize((await layoutStore.Open(wideSaved.Guid,null))!.Document.VisualLayout));
+                                Assert.Equal(104,(await layoutRuntime.PreviewSavedPivot(wideSaved.Guid,visualSaved.RevisionGuid,exprSchema.DatasetGuid,null)).Result.SourceRows);
+                                Assert.Equal(new[]{"104","1283.36","0.1"},(await layoutRuntime.PreviewSavedExpressions(wideSaved.Guid,
+                                    visualSaved.RevisionGuid,exprSchema.DatasetGuid,"dataset",null)).Result.Values.Select(v=>v.Value));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,
+                                    visualDraft with{Blocks=new[]{new IndependentVisualBlock(Guid.NewGuid(),"pivot",wideJoin.DatasetGuid)}},null));
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,visualSaved.RevisionGuid,
+                                    visualDraft with{Blocks=new[]{new IndependentVisualBlock(Guid.NewGuid(),"pivotChart",exprSchema.DatasetGuid,MeasureGuid:Guid.NewGuid(),ChartMode:"grouped")}},null));
+
                                 Assert.Equal(2,visualSaved.Document.Expressions!.Count);
                                 Assert.Single(visualSaved.Document.Pivots!);
                                 Assert.Equal(exprPrint,visualSaved.Document.PrintSettings);
@@ -3911,8 +3923,16 @@ public class CustomQueryMetadataTests
                                     Assert.Equal(visualJson,JsonSerializer.Serialize(saved.Document.VisualLayout)));
                                 var unaffected=await layoutRuntime.Preview(wideSaved.Guid,null);
                                 Assert.Equal(new[]{"104","1283.36","0.1"},unaffected.Expressions!.Single(e=>e.Scope=="dataset").Values.Select(v=>v.Value));
+                                // Legacy deletion must succeed and retain orphaned draft blocks.
+                                var orphanedPivot=await layoutStore.SavePivots(wideSaved.Guid,visualExpressions.RevisionGuid,Array.Empty<ReportAdvancedPivotDefinition>(),null);
+                                var orphaned=await layoutStore.SaveExpressions(wideSaved.Guid,orphanedPivot.RevisionGuid,Array.Empty<LayoutExpressionProgram>(),null);
+                                Assert.Equal(visualJson,JsonSerializer.Serialize((await layoutStore.Open(wideSaved.Guid,null))!.Document.VisualLayout));
                                 config["Report:EnableIndependentVisualLayout"]="true";
-                                editedPivot=await layoutStore.SaveVisualLayout(wideSaved.Guid,visualExpressions.RevisionGuid,null,null);
+                                await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveVisualLayout(wideSaved.Guid,orphaned.RevisionGuid,visualDraft,null));
+                                var recoveredPivot=await layoutStore.SavePivots(wideSaved.Guid,orphaned.RevisionGuid,new[]{exprPivot},null);
+                                var recoveredSources=await layoutStore.SaveExpressions(wideSaved.Guid,recoveredPivot.RevisionGuid,new[]{exprProgram,rowProgram},null);
+                                var recoveredVisual=await layoutStore.SaveVisualLayout(wideSaved.Guid,recoveredSources.RevisionGuid,visualDraft,null);
+                                editedPivot=await layoutStore.SaveVisualLayout(wideSaved.Guid,recoveredVisual.RevisionGuid,null,null);
                                 Assert.Null(editedPivot.Document.VisualLayout);
                                 Assert.Equal(2,editedPivot.Document.Expressions!.Count);
                                 Assert.Single(editedPivot.Document.Pivots!);

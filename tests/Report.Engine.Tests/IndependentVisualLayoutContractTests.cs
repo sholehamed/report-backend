@@ -38,6 +38,32 @@ public sealed class IndependentVisualLayoutContractTests
     }
 
     [Fact]
+    public void ValidatesSavedReferencesAndOnlyAllowsAdditiveStackedCharts()
+    {
+        var report=Report();var dataset=report.Schemas[0].DatasetGuid;var measure=Guid.NewGuid();
+        var chart=new IndependentVisualBlock(Guid.NewGuid(),"pivotChart",dataset,MeasureGuid:measure,ChartMode:"stacked");
+        var pivot=new IndependentVisualBlock(Guid.NewGuid(),"pivot",dataset);
+        var formula=new IndependentVisualBlock(Guid.NewGuid(),"rowExpressions",dataset);
+        var visual=IndependentVisualLayoutContract.Freeze(report,new(1,new[]{chart,pivot,formula}));
+        var field=TableLayoutField.From(report.Schemas[0].Columns[0]);
+        ReportAdvancedPivotDefinition Definition(string operation)=>new(2,dataset,new[]{field},new[]{field},
+            new[]{new ReportPivotMeasure(measure,"مقدار",operation,field)});
+        var expression=new LayoutExpressionProgram(1,dataset,"row",Array.Empty<LayoutExpressionBinding>(),
+            new[]{new LayoutExpressionDefinition(Guid.NewGuid(),"ثابت","number",new("literal",LiteralType:"number",Literal:"1"))});
+        var doc=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>()){
+            VisualLayout=visual,Pivots=new[]{Definition("sum")},Expressions=new[]{expression}};
+        IndependentVisualLayoutContract.RequireSources(doc);
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.RequireSources(doc with{Pivots=null}));
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.RequireSources(doc with{Expressions=null}));
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.RequireSources(doc with{Pivots=new[]{Definition("avg")}}));
+        var grouped=visual with{Blocks=new[]{chart with{ChartMode="grouped"},pivot,formula}};
+        IndependentVisualLayoutContract.RequireSources(doc with{VisualLayout=grouped,Pivots=new[]{Definition("avg")}});
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.Freeze(report,new(1,new[]{chart with{MeasureGuid=null}})));
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.Freeze(report,new(1,new[]{chart with{ChartMode="custom"}})));
+        Assert.Throws<ServiceExeption>(()=>IndependentVisualLayoutContract.Freeze(report,new(1,new[]{pivot with{ChartMode="grouped"}})));
+    }
+
+    [Fact]
     public void RejectsUnknownSourceKindShapeIdentityAndResourceLimit()
     {
         var report=Report();

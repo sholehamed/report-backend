@@ -193,6 +193,7 @@ public sealed class IndependentReportLayoutStore(IApplicationDbContext db,Indepe
                 proposed=proposed with{PrintSettings=current?.PrintSettings,Pivots=current?.Pivots,Expressions=current?.Expressions,VisualLayout=current?.VisualLayout};
             }
             var frozen=IndependentReportLayoutContract.Freeze(report,proposed);
+            if(visualOnly)IndependentVisualLayoutContract.RequireSources(frozen);
             var canonical=Encode(frozen);
             if((long)inputBytes+Encoding.UTF8.GetByteCount(canonical)>MaxBytes)throw Denied();
             if(printOnly&&frozen.PrintSettings?.Font is { } finalFont)
