@@ -299,7 +299,7 @@ public class IndependentReportPdfDocumentTests
             config["Report:EnableIndependentLayoutExpressions"]="true";
             var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
             var producer=ChunkProducer(storage,config);
-            var id=Guid.NewGuid();var omittedId=Guid.NewGuid();
+            var id=Guid.NewGuid();var omittedId=Guid.NewGuid();var secondId=Guid.NewGuid();
             var fields=new[]{Field(1,"گروه"),Field(2,"ستون")};
             var measure=Guid.NewGuid();
             var pivot=new ReportAdvancedPivotDefinition(2,id,new[]{TableLayoutField.From(fields[0])},new[]{TableLayoutField.From(fields[1])},
@@ -319,6 +319,7 @@ public class IndependentReportPdfDocumentTests
                 new(Guid.NewGuid(),"pivot",id),
                 new(Guid.NewGuid(),"datasetExpressions",id),
                 new(Guid.NewGuid(),"pageBreak"),
+                new(Guid.NewGuid(),"table",secondId),
                 new(Guid.NewGuid(),"signature",Text:"VISUAL-END",TextStyle:"body",Alignment:"end")});
             var doc=new IndependentLayoutDocument(1,Array.Empty<IndependentTableDesign>()){
                 VisualLayout=draft,Pivots=new[]{pivot},Expressions=new[]{rowProgram,summaryProgram}};
@@ -332,11 +333,15 @@ public class IndependentReportPdfDocumentTests
                 return 104;
             });
             await using var summarySpool=await storage.Capture(1,async(sink,ct)=>{await sink(new[]{"104"},ct);return 1;});
+            var secondFields=new[]{Field(1,"اندازه")};
+            await using var second=await storage.Capture(1,async(sink,ct)=>{
+                await sink(new[]{"SECOND-1"},ct);await sink(new[]{"SECOND-2"},ct);return 2;
+            });
             await using var omitted=await storage.Capture(2,async(sink,ct)=>{await sink(new[]{"UNREFERENCED","DATA"},ct);return 1;});
             await using var snapshot=new Infrastructure.Services.IndependentSpooledReport(report,
                 new Infrastructure.Services.IndependentSpooledDataset[]{
                     new(new(id,"TABLE",fields),main),new(rowInfo,rowSpool),new(summaryInfo,summarySpool),
-                    new(new(omittedId,"UNREFERENCED",fields),omitted)});
+                    new(new(omittedId,"UNREFERENCED",fields),omitted),new(new(secondId,"SECOND",secondFields),second)});
             var docs=new List<IndependentPdfDocument>();
             var count=await producer.Produce(snapshot,(part,_)=>{docs.Add(part);return ValueTask.CompletedTask;});
             Assert.Equal((long)docs.Count,count);
@@ -352,11 +357,14 @@ public class IndependentReportPdfDocumentTests
             var datasets=docs.SelectMany(part=>part.Datasets).ToArray();
             Assert.DoesNotContain(datasets,d=>d.Label=="UNREFERENCED");
             Assert.Equal(104,datasets.Where(d=>d.Label=="TABLE").Sum(d=>d.Rows.Count));
+            Assert.Equal(new[]{"SECOND-1","SECOND-2"},datasets.Where(d=>d.Label=="SECOND").SelectMany(d=>d.Rows).Select(row=>Assert.Single(row)));
+            Assert.All(datasets.Where(d=>d.Label=="SECOND"),d=>Assert.Single(d.Columns));
             Assert.Equal(104,datasets.Where(d=>d.Label==rowInfo.Label).Sum(d=>d.Rows.Count));
             Assert.Equal(1,datasets.Where(d=>d.Label==summaryInfo.Label).Sum(d=>d.Rows.Count));
             Assert.Contains(datasets,d=>d.Footer?.Summaries.Any(x=>x.Cells.Any(c=>c.Text=="104"))==true);
-            Assert.Equal("VISUAL-END",Assert.Single(docs[^1].Flow!).Text);
-            Assert.Empty(docs[^1].Datasets);
+            Assert.Equal("VISUAL-END",blocks[^1].Text);
+            Assert.Equal("signature",blocks[^1].Kind);
+            Assert.All(docs[^1].Datasets,d=>Assert.Equal("SECOND",d.Label));
             using(var writer=new StringWriter())
             {
                 foreach(var part in docs)IndependentReportPrintHtml.Write(part,writer);
@@ -366,6 +374,10 @@ public class IndependentReportPdfDocumentTests
                 Assert.DoesNotContain("UNREFERENCED",html);
                 Assert.True(html.IndexOf("VISUAL-START",StringComparison.Ordinal)<html.IndexOf("<svg",StringComparison.Ordinal));
                 Assert.True(html.IndexOf("<svg",StringComparison.Ordinal)<html.IndexOf("VISUAL-END",StringComparison.Ordinal));
+                Assert.Contains("SECOND-1",html);Assert.Contains("SECOND-2",html);
+                Assert.True(html.IndexOf("TABLE",StringComparison.Ordinal)<html.IndexOf("SECOND-1",StringComparison.Ordinal));
+                Assert.True(html.IndexOf("SECOND-1",StringComparison.Ordinal)<html.IndexOf("SECOND-2",StringComparison.Ordinal));
+                Assert.True(html.IndexOf("SECOND-2",StringComparison.Ordinal)<html.IndexOf("VISUAL-END",StringComparison.Ordinal));
             }
             config["Report:EnableIndependentPivotPreview"]="false";
             await Assert.ThrowsAsync<ServiceExeption>(()=>producer.Produce(snapshot,(_,_)=>ValueTask.CompletedTask));

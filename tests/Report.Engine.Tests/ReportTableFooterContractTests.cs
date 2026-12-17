@@ -37,6 +37,30 @@ public class ReportTableFooterContractTests
         Assert.Equal(new[]{"19","2","3","9.5","9","10","9.5","2"},Evaluate(x,f,s));
     }
 
+    // Reference PDF p6: project statistics with complete sample counts and
+    // out-of-spec counts. The numbers are entirely synthetic.
+    [Fact]
+    public void ReferenceProjectSummaryUsesWeightedTotalsAndBlankZeroDenominator()
+    {
+        var x=Setup(Field(1,231,0),Field(2),Field(3));var t=x.Table;
+        var project=t.Columns[0].ColumnGuid;var total=t.Columns[1].ColumnGuid;var failed=t.Columns[2].ColumnGuid;
+        var f=new ReportTableFooter(1,t.TableGuid,t.DatasetGuid,"dataset",null,new[]{
+            new TableFooterRow(new TableFooterCell[]{
+                new(Guid.NewGuid(),project,1,"label","جمع کل"),
+                new(Guid.NewGuid(),total,1,"aggregate",Operation:"sum",ValueColumnGuid:total),
+                new(Guid.NewGuid(),failed,1,"aggregate",Operation:"sum",ValueColumnGuid:failed)}),
+            new TableFooterRow(new TableFooterCell[]{
+                new(Guid.NewGuid(),project,2,"label","درصد خارج از مشخصات"),
+                new(Guid.NewGuid(),failed,1,"aggregate",Operation:"percent",ValueColumnGuid:failed,DenominatorColumnGuid:total)})
+        });
+        var snapshot=Snapshot(t,new[]{"A","10","5"},new[]{"B","90","5"}) with{Scope="dataset",Complete=true};
+        // 10 / 100 = 10%, not the average of the two per-project percentages.
+        Assert.Equal(new[]{"جمع کل","100","10","درصد خارج از مشخصات","10"},Evaluate(x,f,snapshot));
+        Assert.Throws<ServiceExeption>(()=>Evaluate(x,f,snapshot with{Complete=false}));
+        var zero=Snapshot(t,new[]{"A","0","0"}) with{Scope="dataset",Complete=true};
+        Assert.Equal(new string?[]{"جمع کل","0","0","درصد خارج از مشخصات",null},Evaluate(x,f,zero));
+    }
+
     [Fact]
     public void EmptyAndAllNullScopesNeverInventNumericTotals()
     {
