@@ -26,6 +26,15 @@ public class IndependentReportNswagTests
             {
                 schema=allOf[0];continue;
             }
+            // NSwag/NJsonSchema wraps nullable complex properties in oneOf/anyOf.
+            // Resolve the unique non-null schema rather than skipping nested contract validation.
+            if(schema.TryGetProperty("oneOf",out var alternatives)||schema.TryGetProperty("anyOf",out alternatives))
+            {
+                var nonNull=alternatives.EnumerateArray().Where(a=>
+                    !a.TryGetProperty("type",out var type)||type.ValueKind!=JsonValueKind.String||type.GetString()!="null").ToArray();
+                Assert.Single(nonNull);
+                schema=nonNull[0];continue;
+            }
             return schema;
         }
         throw new InvalidOperationException("Unexpected OpenAPI reference cycle");
@@ -36,7 +45,8 @@ public class IndependentReportNswagTests
 
     private static void Properties(JsonElement schema,params string[] names)
     {
-        var actual=schema.GetProperty("properties").EnumerateObject().Select(p=>p.Name).ToArray();
+        Assert.True(schema.TryGetProperty("properties",out var properties),"Expected object properties: "+schema.GetRawText());
+        var actual=properties.EnumerateObject().Select(p=>p.Name).ToArray();
         Assert.Equal(names.OrderBy(n=>n,StringComparer.Ordinal),actual.OrderBy(n=>n,StringComparer.Ordinal));
     }
 
