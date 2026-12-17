@@ -3,6 +3,10 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'Infrastructure/ReportHostConfiguration.cs'
+      - 'Infrastructure/DependencyInjection.cs'
+      - 'web/appsettings*.json'
+      - 'web/appsettings/*.json'
       - 'scripts/publish-offline-pdf.ps1'
       - 'scripts/package-offline-pdf-tools.ps1'
       - '.github/workflows/rpt-36e-offline-pdf-package.yml'

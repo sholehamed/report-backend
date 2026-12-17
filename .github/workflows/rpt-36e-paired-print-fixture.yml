@@ -3,6 +3,11 @@ on:
   pull_request:
     branches: [main]
     paths:
+      - 'Infrastructure/DependencyInjection.cs'
+      - 'Infrastructure/ReportHostConfiguration.cs'
+      - 'tests/Report.Engine.Tests/ReportHostConfigurationTests.cs'
+      - 'web/appsettings*.json'
+      - 'web/appsettings/*.json'
       - 'tests/Report.Engine.Tests/CustomQueryMetadataTests.cs'
       - 'tests/Report.Engine.Tests/IndependentExportBrowserFixture.cs'
       - 'Infrastructure/Data/CustomQueryMetadataVerifier.cs'
