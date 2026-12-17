@@ -96,6 +96,7 @@ public class IndependentReportNswagTests
             ("Expressions/SavedPreview",new[]{"reportGuid","expectedRevisionGuid","datasetGuid","scope","inputs"},new[]{"reportGuid","revisionGuid","result"}),
             ("Layout/Open",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Save",new[]{"reportGuid","expectedRevisionGuid","document","inputs"},new[]{"reportGuid","revisionGuid","document"}),
+            ("Layout/Visual/Save",new[]{"reportGuid","expectedRevisionGuid","visualLayout","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Layout/Preview",new[]{"reportGuid","inputs"},new[]{"reportGuid","revisionGuid","preview","tables","expressions"}),
             ("Print/Save",new[]{"reportGuid","expectedRevisionGuid","settings","inputs"},new[]{"reportGuid","revisionGuid","document"}),
             ("Print/Fonts",new[]{"reportGuid","inputs"},new[]{"fonts"}),

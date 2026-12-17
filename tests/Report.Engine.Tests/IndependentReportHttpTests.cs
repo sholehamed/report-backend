@@ -109,6 +109,16 @@ public class IndependentReportHttpTests
     }
 
     [Fact]
+    public async Task VisualLayoutRequiresExplicitResetAndRevision()
+    {
+        var ctx=Context("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"visualLayout\":null}");
+        var result=await IndependentReportHttp.Run<IndependentVisualLayoutSaveCommand,int>(ctx,(r,ct)=>{
+            Assert.Null(r.ExpectedRevisionGuid);Assert.Null(r.VisualLayout);return Task.FromResult(1);
+        },default);
+        Check(ctx,result,200);
+    }
+
+    [Fact]
     public async Task LayoutSaveAcceptsExplicitNullRevisionForInitialCreate()
     {
         var ctx=Context("{\"reportGuid\":\"00000000-0000-0000-0000-000000000001\",\"expectedRevisionGuid\":null,\"document\":{\"contractVersion\":1,\"tables\":[]}}");

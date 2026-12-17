@@ -11,6 +11,8 @@ public sealed record IndependentLayoutDocument(int ContractVersion,IReadOnlyList
     public IReadOnlyList<ReportAdvancedPivotDefinition>? Pivots {get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<LayoutExpressionProgram>? Expressions {get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IndependentVisualLayout? VisualLayout {get;init;}
 }
 
 public static class IndependentReportLayoutContract
@@ -80,6 +82,7 @@ public static class IndependentReportLayoutContract
         return new(Version,result.AsReadOnly()){PrintSettings=document.PrintSettings==null?null:
             IndependentPrintSettingsContract.Resolve(document.PrintSettings).Settings,
             Pivots=pivots.Count==0?null:pivots.AsReadOnly(),
-            Expressions=expressions.Count==0?null:expressions.AsReadOnly()};
+            Expressions=expressions.Count==0?null:expressions.AsReadOnly(),
+            VisualLayout=document.VisualLayout==null?null:IndependentVisualLayoutContract.Freeze(report,document.VisualLayout)};
     }
 }

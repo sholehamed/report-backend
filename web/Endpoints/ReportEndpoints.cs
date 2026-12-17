@@ -115,6 +115,7 @@ public class Report : EndpointGroupBase
         MapIndependent<IndependentSavedExpressionPreviewQuery,IndependentSavedExpressionPreview>(group,"Expressions/SavedPreview",IndependentSavedExpressionPreview);
         MapIndependent<IndependentLayoutOpenQuery,IndependentLayoutState>(group,"Layout/Open",IndependentLayoutOpen);
         MapIndependent<IndependentLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Save",IndependentLayoutSave);
+        MapIndependent<IndependentVisualLayoutSaveCommand,IndependentLayoutState>(group,"Layout/Visual/Save",IndependentVisualLayoutSave);
         MapIndependent<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(group,"Layout/Preview",IndependentLayoutPreview);
         MapIndependent<IndependentPrintSettingsSaveCommand,IndependentLayoutState>(group,"Print/Save",IndependentPrintSettingsSave);
         MapIndependent<IndependentPrintFontListQuery,IndependentPrintFontCatalog>(group,"Print/Fonts",IndependentPrintFontList);
@@ -255,6 +256,8 @@ public class Report : EndpointGroupBase
         =>IndependentReportHttp.Run<IndependentLayoutOpenQuery,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutSave(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
+    public Task<IResult> IndependentVisualLayoutSave(ISender sender,HttpContext context,CancellationToken ct)
+        =>IndependentReportHttp.Run<IndependentVisualLayoutSaveCommand,IndependentLayoutState>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentLayoutPreview(ISender sender,HttpContext context,CancellationToken ct)
         =>IndependentReportHttp.Run<IndependentLayoutPreviewQuery,IndependentLayoutPreview>(context,(request,token)=>sender.Send(request,token),ct);
     public Task<IResult> IndependentPrintSettingsSave(ISender sender,HttpContext context,CancellationToken ct)
