@@ -57,7 +57,7 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
         }
         void RequireVisual()
         {
-            if(request.Format!="pdf"||layout?.Document.VisualLayout==null||
+            if(layout?.Document.VisualLayout==null||
                 !configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))return;
             IndependentVisualLayoutContract.RequireSources(layout.Document);
             var blocks=layout.Document.VisualLayout.Blocks;

@@ -18,10 +18,12 @@ public sealed class IndependentStreamingCsvArchive(IndependentExternalGroupEvalu
 
     public async Task Render(IndependentSpooledReport snapshot,Stream destination,CancellationToken ct=default)
     {
+        IndependentVisualTabularProjection? visual=null;
         void RequireEnabled()
         {
             if(!configuration.GetValue<bool>("ReportExport:Jobs:StreamingCsv:Enabled"))
                 throw IndependentExportRowSpoolStorage.Denied();
+            visual?.Check();
         }
         RequireEnabled();ct.ThrowIfCancellationRequested();
         var max=configuration.GetValue("ReportExport:Jobs:StreamingCsv:MaxUncompressedBytes",4_000_000_000L);
@@ -68,6 +70,9 @@ public sealed class IndependentStreamingCsvArchive(IndependentExternalGroupEvalu
             plans.Add(new(data,table,header,ordinals,labels));
         }
 
+        visual=new(snapshot,configuration);
+        await visual.Prepare(ct);
+        var ordered=visual.Ordered().ToArray();
         long bytes=0;
         using(var archive=new ZipArchive(destination,ZipArchiveMode.Create,true))
         {
@@ -87,11 +92,22 @@ public sealed class IndependentStreamingCsvArchive(IndependentExternalGroupEvalu
             }
 
             var index=new List<string?[]>();
-            for(var i=0;i<plans.Count;i++)
+            for(var i=0;i<ordered.Length;i++)
             {
-                var p=plans[i];
+                var entry=ordered[i];
+                var prefix=(entry.Block==null?"dataset-":"block-")+(i+1).ToString("D3",CultureInfo.InvariantCulture);
+                if(entry.Data==null)
+                {
+                    var matrix=visual.Materialize(entry.Block!,ct);
+                    await Write(prefix+".csv",async write=>{
+                        foreach(var row in matrix.Rows)await write(row,ct);
+                    });
+                    index.Add(new[]{snapshot.Report.Name,matrix.Label,prefix+".csv",null,
+                        Number(matrix.Rows.Count-matrix.HeaderRows),"0","",Number(matrix.HeaderRows)});
+                    continue;
+                }
+                var p=plans.Single(plan=>plan.Data==entry.Data);
                 var width=p.Ordinals.Length;
-                var prefix="dataset-"+(i+1).ToString("D3",CultureInfo.InvariantCulture);
                 var count=p.Data.Rows.Rows;
                 var preview=Math.Min(100L,count);
                 await Write(prefix+".csv",async write=>{

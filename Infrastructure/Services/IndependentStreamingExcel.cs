@@ -120,11 +120,13 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
 
     public async Task Render(IndependentSpooledReport snapshot,Stream destination,CancellationToken ct=default)
     {
+        IndependentVisualTabularProjection? visual=null;
         void Check()
         {
             ct.ThrowIfCancellationRequested();
             if(!configuration.GetValue<bool>("ReportExport:Jobs:StreamingExcel:Enabled"))
                 throw IndependentExportRowSpoolStorage.Denied();
+            visual?.Check();
         }
         Check();
         var maxRows=configuration.GetValue("ReportExport:Jobs:StreamingExcel:MaxRowsPerSheet",1048576);
@@ -171,6 +173,9 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
                 header.Layout.Columns.Select(c=>Math.Clamp((c.Width-5)/7d,4,172)).ToArray();
             plans.Add(new(data,table,header,ordinals,labels,widths));
         }
+        visual=new(snapshot,configuration);
+        await visual.Prepare(ct);
+        var ordered=visual.Ordered().ToArray();
         var budget=new Budget(maxBytes);
         var sheets=new List<SheetInfo>{new(1,"فهرست",0)};
         var index=new List<IndexRow>();
@@ -194,9 +199,63 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
             void TextRow(Sheet sheet,IReadOnlyList<string?> values,int style=1)
                 =>sheet.Row(cell=>{for(var c=0;c<values.Count;c++)cell(c+1,values[c],style,false);});
 
-            for(var i=0;i<plans.Count;i++)
+            for(var i=0;i<ordered.Length;i++)
             {
-                var p=plans[i];var data=p.Data;var total=data.Rows.Rows;var preview=Math.Min(100L,total);
+                var entry=ordered[i];
+                if(entry.Data==null)
+                {
+                    var matrix=visual.Materialize(entry.Block!,ct);
+                    var width=matrix.Rows[0].Length;
+                    var widths=Enumerable.Range(0,width).Select(c=>c==0?52d:c==1?35d:20d).ToArray();
+                    var step=maxRows-matrix.HeaderRows;
+                    var count=matrix.Rows.Count-matrix.HeaderRows;
+                    for(var offset=0;offset<Math.Max(1,count);offset+=step)
+                    {
+                        var name="بلوک "+(i+1).ToString("D2",Inv)+"-"+N(offset/step+1);
+                        using var blockSheet=Open(name,width,widths,matrix.HeaderRows,matrix.HeaderRows);
+                        for(var r=0;r<matrix.HeaderRows;r++)
+                        {
+                            var header=r;
+                            var values=matrix.Rows[r];
+                            if(matrix.Measures>0)
+                            {
+                                blockSheet.Row(cell=>{
+                                    if(header==0)
+                                    {
+                                        cell(1,values[0],4,false);cell(2,values[1],4,false);
+                                        blockSheet.Merge(1,1,2,1);blockSheet.Merge(1,2,2,1);
+                                        for(var c=2;c<width;c+=matrix.Measures)
+                                        {
+                                            cell(c+1,values[c],4,false);
+                                            blockSheet.Merge(1,c+1,1,matrix.Measures);
+                                        }
+                                    }
+                                    else for(var c=2;c<width;c++)cell(c+1,values[c],4,false);
+                                });
+                            }
+                            else
+                            {
+                                TextRow(blockSheet,values,4);
+                                if(header==0&&matrix.Kind=="داده نمودار"&&width>1)
+                                    blockSheet.Merge(1,1,1,width);
+                            }
+                        }
+                        var rows=matrix.Rows.Skip(matrix.HeaderRows+offset).Take(step).ToArray();
+                        foreach(var row in rows)
+                        {
+                            Check();
+                            var isTotal=matrix.Measures>0&&(row[0] is "جمع کل" or "جمع میانی سطر");
+                            blockSheet.Row(cell=>{
+                                for(var c=0;c<width;c++)
+                                    cell(c+1,row[c],isTotal?5:c>=matrix.NumericFrom?3:1,c>=matrix.NumericFrom);
+                            });
+                        }
+                        blockSheet.Complete();
+                        index.Add(new(matrix.Label,name,matrix.Kind,rows.Length,0,""));
+                    }
+                    continue;
+                }
+                var p=plans.Single(plan=>plan.Data==entry.Data);var data=p.Data;var total=data.Rows.Rows;var preview=Math.Min(100L,total);
                 var scope=p.Table?.Footer?.Scope;
                 var scopeLabel=IndependentReportCsvArchive.ScopeLabel(scope);
                 var headerRows=p.Header?.HeaderRows??1;
@@ -208,7 +267,7 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
                     var current=sheet;sheet=null;
                     try{current.Complete();}
                     finally{current.Dispose();}
-                    index.Add(new(data.Dataset.Label,sheetName,"داده",inSheet,preview,scopeLabel));
+                    index.Add(new(data.Dataset.Label,sheetName,entry.Block==null?"داده":IndependentVisualTabularProjection.Kind(entry.Block.Kind),inSheet,preview,scopeLabel));
                 }
                 void OpenData()
                 {

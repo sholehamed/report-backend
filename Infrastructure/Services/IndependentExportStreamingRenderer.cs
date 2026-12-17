@@ -32,7 +32,7 @@ public sealed class IndependentExportStreamingRenderer(IndependentReportSpoolCap
         {
             await using(var snapshot=await capture.CapturePinned(request,ct))
             {
-                if(request.Format=="pdf"&&snapshot.Report.Layout?.VisualLayout!=null)expectedVisualFlag=initialVisualFlag;
+                if(snapshot.Report.Layout?.VisualLayout!=null)expectedVisualFlag=initialVisualFlag;
                 Check();
                 output=BoundedRenderFile.Create(configuration,Check);
                 switch(request.Format)
