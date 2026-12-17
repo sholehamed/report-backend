@@ -4958,6 +4958,8 @@ public class CustomQueryMetadataTests
                         // The signed caller and authoritative membership are fixture-only.
                         // Keep the new gate enabled only for the small browser handshake.
                         IndependentExportBrowserFixture.SetPivotDownloadGate(config,pivotExportBrowser);
+                        // Only the isolated, signed browser acceptance opts in to visual output.
+                        if(pivotExportBrowser)config["Report:EnableIndependentVisualLayout"]="true";
                         // Publish only semantic identities and known disposable test values.
                         await HoldBrowser(new{baseUrl=app.Urls.Single(),catalogGuid=catalog.GUID,
                             designGuid=cascadeDesign.Guid,profileGuid=boundProfile.Guid,queryGuid=areaLookupQuery.QueryGuid,
@@ -4985,7 +4987,11 @@ public class CustomQueryMetadataTests
                             config["Report:EnableIndependentPrintPdfPreview"]="false";
                             config["ReportExport:Pdf:Enabled"]="false";
                         }
-                        if(pivotExportBrowser)config["Report:EnableIndependentLayoutExpressions"]="false";
+                        if(pivotExportBrowser)
+                        {
+                            config["Report:EnableIndependentLayoutExpressions"]="false";
+                            config["Report:EnableIndependentVisualLayout"]="false";
+                        }
                         if(pivotBrowser)config["Report:EnableIndependentPivotPreview"]="false";
                         if(layoutBrowser)
                         {

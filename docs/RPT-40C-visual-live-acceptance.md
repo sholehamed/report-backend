@@ -1,0 +1,3 @@
+# RPT-40C — Paired visual output acceptance
+
+Opt in to the existing visual layout feature only during the signed, disposable Angular/SQL browser handshake after the backend regression assertions. Reset the flag during teardown. Production defaults, APIs and export engines remain unchanged. The paired frontend targets this exact fixture revision, saves an ordered flow with text, Pivot/chart, table, row and dataset formulas, page marker and signature, verifies actual rendered DOM and all three authenticated downloads; existing CAS/security and Quick regression paths remain. Native PDF content is separately validated by RPT-40A backend Chromium/Poppler tests. CI is required before merge.
