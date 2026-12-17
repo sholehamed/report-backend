@@ -22,7 +22,11 @@ public sealed record IndependentReportPreview(Guid Guid,string Name,IReadOnlyLis
 
 public sealed record IndependentRenderedTable(CompiledTableLayout Header,ReportTableFooter? Footer,TableGrouping? Grouping,
     IReadOnlyList<TableFooterValue> Cells,IReadOnlyList<TableGroupSubtotal> Groups);
-public sealed record IndependentRenderedExpressionColumn(Guid CellGuid,string Label,string ValueType);
+public sealed record IndependentRenderedExpressionColumn(Guid CellGuid,string Label,string ValueType)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LayoutConditionalFormat? ConditionalFormat{get;init;}
+}
 public sealed record IndependentRenderedExpression(Guid DatasetGuid,string Scope,bool Complete,int RowsRead,bool HasMore,
     IReadOnlyList<IndependentRenderedExpressionColumn> Columns,IReadOnlyList<IReadOnlyList<LayoutExpressionValue>> Rows,
     IReadOnlyList<LayoutExpressionValue> Values);
@@ -307,7 +311,7 @@ public sealed class IndependentReportPreviewService(IndependentReportDesignStore
                         for(var i=0;i<Math.Min(rows.Count,100);i++)computed.Add(Evaluate(i));
                     else values=Evaluate(null);
                     var expressionColumns=Array.AsReadOnly(plan.Program.Definitions.Select(d=>
-                        new IndependentRenderedExpressionColumn(d.CellGuid,d.Label,d.ValueType)).ToArray());
+                        new IndependentRenderedExpressionColumn(d.CellGuid,d.Label,d.ValueType){ConditionalFormat=d.ConditionalFormat}).ToArray());
                     renderedExpressions.Add(new(dataset.DatasetGuid,plan.Program.Scope,complete||!hasMore,
                         rows.Count,hasMore,expressionColumns,computed.AsReadOnly(),values));
                 }

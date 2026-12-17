@@ -26,6 +26,15 @@ public class IndependentReportNswagTests
             {
                 schema=allOf[0];continue;
             }
+            // NSwag/NJsonSchema wraps nullable complex properties in oneOf/anyOf.
+            // Resolve the unique non-null schema rather than skipping nested contract validation.
+            if(schema.TryGetProperty("oneOf",out var alternatives)||schema.TryGetProperty("anyOf",out alternatives))
+            {
+                var nonNull=alternatives.EnumerateArray().Where(a=>
+                    !a.TryGetProperty("type",out var type)||type.ValueKind!=JsonValueKind.String||type.GetString()!="null").ToArray();
+                Assert.Single(nonNull);
+                schema=nonNull[0];continue;
+            }
             return schema;
         }
         throw new InvalidOperationException("Unexpected OpenAPI reference cycle");
@@ -36,7 +45,8 @@ public class IndependentReportNswagTests
 
     private static void Properties(JsonElement schema,params string[] names)
     {
-        var actual=schema.GetProperty("properties").EnumerateObject().Select(p=>p.Name).ToArray();
+        Assert.True(schema.TryGetProperty("properties",out var properties),"Expected object properties: "+schema.GetRawText());
+        var actual=properties.EnumerateObject().Select(p=>p.Name).ToArray();
         Assert.Equal(names.OrderBy(n=>n,StringComparer.Ordinal),actual.OrderBy(n=>n,StringComparer.Ordinal));
     }
 
@@ -110,7 +120,10 @@ public class IndependentReportNswagTests
                 var rendered=Resolve(document,expressions.GetProperty("items"));
                 Properties(rendered,"datasetGuid","scope","complete","rowsRead","hasMore","columns","rows","values");
                 var columns=Resolve(document,rendered.GetProperty("properties").GetProperty("columns"));
-                Properties(Resolve(document,columns.GetProperty("items")),"cellGuid","label","valueType");
+                var column=Resolve(document,columns.GetProperty("items"));
+                Properties(column,"cellGuid","label","valueType","conditionalFormat");
+                var format=Resolve(document,column.GetProperty("properties").GetProperty("conditionalFormat"));
+                Properties(format,"conditionCellGuid","tone","wholeRow");
             }
             foreach(var status in new[]{"400","413","415","500"})
                 Properties(Schema(document,responses.GetProperty(status)),"message");

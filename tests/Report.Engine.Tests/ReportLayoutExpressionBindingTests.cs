@@ -41,6 +41,36 @@ public sealed class ReportLayoutExpressionBindingTests
         =>plan.Evaluate(report.Guid,schema,rows,complete,row,bound??Empty).Select(v=>v.Value).ToArray();
 
     [Fact]
+    public void ConditionalFormatsUseOnlyBooleanCellsFromTheSameProgramAndPreserveValues()
+    {
+        var (report,schema,_,_)=Setup();
+        var field=Field(schema,2);
+        var condition=Cell("boolean",Op("gt",Ref(field.SymbolGuid),Num("5")));
+        var value=Cell("number",Ref(field.SymbolGuid)) with
+        {ConditionalFormat=new(condition.CellGuid,"warning")};
+        var program=Program(schema,"row",new[]{field},value,condition);
+        var plan=ReportLayoutExpressionBindingContract.Compile(report,program);
+        Assert.Equal(value.ConditionalFormat,plan.Program.Definitions.Single(d=>d.CellGuid==value.CellGuid).ConditionalFormat);
+        var rows=Rows(new string?[]{"A","6","1",null,null},new string?[]{"B","3","1",null,null},
+            new string?[]{"C",null,"1",null,null});
+        foreach(var pair in new[]{(0,"true"),(1,"false"),(2,(string?)null)})
+        {
+            var result=plan.Evaluate(report.Guid,schema,rows,true,pair.Item1,Empty);
+            Assert.Equal(pair.Item2,result.Single(v=>v.CellGuid==condition.CellGuid).Value);
+            Assert.Equal(rows[pair.Item1][1],result.Single(v=>v.CellGuid==value.CellGuid).Value);
+        }
+        void Invalid(LayoutConditionalFormat format)=>Assert.Throws<ServiceExeption>(()=>
+            ReportLayoutExpressionBindingContract.Compile(report,program with
+            {Definitions=new[]{value with{ConditionalFormat=format},condition}}));
+        Invalid(new(Guid.NewGuid(),"warning"));
+        Invalid(new(value.CellGuid,"warning"));
+        Invalid(new(condition.CellGuid,"url(https://example.com)"));
+        Assert.Throws<ServiceExeption>(()=>ReportLayoutExpressionBindingContract.Compile(report,program with
+        {Definitions=new[]{value with{ConditionalFormat=new(condition.CellGuid,"warning",true)},
+            condition with{ConditionalFormat=new(condition.CellGuid,"negative",true)}}}));
+    }
+
+    [Fact]
     public void DerivesFieldTypesAndLabelsAndReadsActualBoundParameter()
     {
         var (report,schema,target,p)=Setup();

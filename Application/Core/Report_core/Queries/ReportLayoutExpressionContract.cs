@@ -11,7 +11,13 @@ namespace Application.Core.Report_core.Queries;
 public sealed record LayoutExpressionSymbol(Guid SymbolGuid,string SourceKind,string ValueType);
 public sealed record LayoutExpression(string Kind,Guid? ReferenceGuid=null,string? LiteralType=null,string? Literal=null,
     LayoutExpression? Left=null,LayoutExpression? Right=null,LayoutExpression? Else=null);
-public sealed record LayoutExpressionDefinition(Guid CellGuid,string Label,string ValueType,LayoutExpression Expression);
+// A semantic style, not client-supplied CSS. Conditions refer only to verified boolean result cells.
+public sealed record LayoutConditionalFormat(Guid ConditionCellGuid,string Tone,bool WholeRow=false);
+public sealed record LayoutExpressionDefinition(Guid CellGuid,string Label,string ValueType,LayoutExpression Expression)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LayoutConditionalFormat? ConditionalFormat{get;init;}
+}
 public sealed record LayoutExpressionValue(Guid CellGuid,string ValueType,string? Value);
 
 public static class ReportLayoutExpressionContract
@@ -87,6 +93,14 @@ public static class ReportLayoutExpressionContract
             if(definition==null||definition.CellGuid==Guid.Empty||!ValidType(definition.ValueType)||
                 string.IsNullOrWhiteSpace(definition.Label)||definition.Label.Length>256||definition.Label.Any(char.IsControl)||
                 !types.TryAdd(definition.CellGuid,definition.ValueType)||!byId.TryAdd(definition.CellGuid,definition))throw Denied();
+        }
+        var rowRules=0;
+        foreach(var definition in definitions)
+        {
+            if(definition.ConditionalFormat is not { } format)continue;
+            if(format.Tone is not ("positive" or "warning" or "negative" or "emphasis")||
+                !byId.TryGetValue(format.ConditionCellGuid,out var condition)||condition.ValueType!="boolean"||
+                (format.WholeRow&&++rowRules>1))throw Denied();
         }
         var state=new Dictionary<Guid,int>();
         var ordered=new List<LayoutExpressionDefinition>();

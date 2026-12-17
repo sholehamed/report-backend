@@ -3746,7 +3746,17 @@ public class CustomQueryMetadataTests
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.SaveExpressions(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,exprProgram},null));
                             await Assert.ThrowsAsync<ServiceExeption>(()=>layoutStore.Save(wideSaved.Guid,original.RevisionGuid,
                                 original.Document with{Expressions=new[]{exprProgram}},null));
-                            var apiSaved=await expressionApi.Handle(new IndependentExpressionSaveCommand(wideSaved.Guid,original.RevisionGuid,new[]{exprProgram,rowProgram}),default);
+                            var formatCondition=ExprCell("boolean",new("gt",Left:ExprRef(exprRow),Right:ExprRef(exprParam)));
+                            var formattedProgram=rowProgram with{Definitions=rowProgram.Definitions.Append(formatCondition).ToArray()};
+                            formattedProgram=formattedProgram with{Definitions=formattedProgram.Definitions.Select((d,i)=>i==0?
+                                d with{ConditionalFormat=new(formatCondition.CellGuid,"warning")}:d).ToArray()};
+                            var formattedSave=await expressionApi.Handle(new IndependentExpressionSaveCommand(wideSaved.Guid,original.RevisionGuid,
+                                new[]{exprProgram,formattedProgram}),default);
+                            var formattedPreview=await layoutRuntime.Preview(wideSaved.Guid,null);
+                            var formattedRows=formattedPreview.Expressions!.Single(p=>p.Scope=="row");
+                            Assert.Equal(formattedProgram.Definitions[0].ConditionalFormat,formattedRows.Columns.Single(c=>c.CellGuid==formattedProgram.Definitions[0].CellGuid).ConditionalFormat);
+                            Assert.All(formattedRows.Rows,r=>Assert.Equal("true",r.Single(c=>c.CellGuid==formatCondition.CellGuid).Value));
+                            var apiSaved=await expressionApi.Handle(new IndependentExpressionSaveCommand(wideSaved.Guid,formattedSave.RevisionGuid,new[]{exprProgram,rowProgram}),default);
                             var exprSaved=(await layoutStore.Open(wideSaved.Guid,null))!;
                             Assert.Equal(exprSaved.RevisionGuid,apiSaved.RevisionGuid);
                             Assert.NotEqual(original.RevisionGuid,exprSaved.RevisionGuid);
