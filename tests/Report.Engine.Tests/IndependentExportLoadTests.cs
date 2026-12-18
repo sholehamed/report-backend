@@ -16,6 +16,12 @@ using Xunit.Abstractions;
 
 namespace Report.Engine.Tests;
 
+// This remains a four-worker concurrent load test, but unrelated databases
+// and fixtures no longer contend for the shared SQL Server during its budget.
+[CollectionDefinition("Independent export load",DisableParallelization=true)]
+public sealed class IndependentExportLoadCollection { }
+
+[Collection("Independent export load")]
 public sealed class IndependentExportLoadTests(ITestOutputHelper output)
 {
     private const int ArtifactBytes=16*1024*1024;

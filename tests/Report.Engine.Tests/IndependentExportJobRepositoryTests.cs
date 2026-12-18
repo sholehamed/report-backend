@@ -81,10 +81,10 @@ public class IndependentExportJobRepositoryTests
             }
             var options=new DbContextOptionsBuilder<ApplicationDbContext>().UseSqlServer(builder.ConnectionString).Options;
             var clock=new Clock();
-            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action,IndependentExportQueuePolicy? policy=null)
+            async Task<T> Run<T>(Func<IndependentExportJobRepository,Task<T>> action,IndependentExportQueuePolicy? policy=null,IndependentExportOwner? restriction=null)
             {
                 await using var db=new ApplicationDbContext(options,null!);
-                return await action(new(db,clock,policy));
+                return await action(new(db,clock,policy,restriction));
             }
             var request=Request();
             var results=await Task.WhenAll(Enumerable.Range(0,6).Select(_=>Run(r=>r.Enqueue(request))));
@@ -125,6 +125,27 @@ public class IndependentExportJobRepositoryTests
             var done=await Run(r=>r.Complete(active.Id,active.Revision,active.Lease!.Value,new(20,new string('d',64))));
             Assert.Equal(IndependentExportJobStatus.Succeeded,done!.Status);
             Assert.Equal(done.Artifact,(await Run(r=>r.Find(other,next.Id)))!.Artifact);
+
+            // The local worker can only process its configured owner even when
+            // the same real metadata catalog already has other users' jobs.
+            var foreign=await Run(r=>r.Enqueue(Request(other)));
+            var localJob=await Run(r=>r.Enqueue(Request(request.Owner)),restriction:request.Owner);
+            await Assert.ThrowsAsync<ServiceExeption>(()=>Run(r=>r.Enqueue(Request(other)),restriction:request.Owner));
+            Assert.Null(await Run(r=>r.Find(other,foreign.Id),restriction:request.Owner));
+            var localClaim=await Run(r=>r.Claim(Duration,2),restriction:request.Owner);
+            Assert.Equal(localJob.Id,localClaim!.Id);
+            Assert.Equal(IndependentExportJobStatus.Cancelled,
+                (await Run(r=>r.Cancel(request.Owner,localJob.Id,localClaim.Revision),restriction:request.Owner))!.Status);
+            Assert.Null(await Run(r=>r.Claim(Duration,2),restriction:request.Owner));
+            var foreignClaim=await Run(r=>r.Claim(Duration,2));
+            Assert.Equal(foreign.Id,foreignClaim!.Id);
+            clock.Value=clock.Value+Duration+TimeSpan.FromSeconds(1);
+            Assert.Null(await Run(r=>r.RecoverOne(2),restriction:request.Owner));
+            Assert.Null(await Run(r=>r.Fail(foreign.Id,foreignClaim.Revision,foreignClaim.Lease!.Value),restriction:request.Owner));
+            Assert.Equal(IndependentExportJobStatus.Running,(await Run(r=>r.Find(other,foreign.Id)))!.Status);
+            var discovery=await Run(r=>r.DiscoverMaintenance(clock.Value,clock.Value,null,100),restriction:request.Owner);
+            Assert.All(discovery,x=>Assert.Equal(request.Owner,x.Owner));
+            await Run(r=>r.Cancel(other,foreign.Id,foreignClaim.Revision));
 
             // Distinct requests compete for a real transactional capacity budget.
             var policy=new IndependentExportQueuePolicy(3,2,2,1);
