@@ -119,7 +119,7 @@ public sealed class CustomQueryCompositionService(IApplicationDbContext db,Custo
             !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
             request==null||request.Left==null||request.Right==null||
             request.Left.InstanceGuid==request.Right.InstanceGuid||
-            (request.Left.Kind!="query"&&request.Right.Kind!="query")||
+            request.Left.Kind is not ("query" or "table")||request.Right.Kind is not ("query" or "table")||
             request.JoinKind is not ("inner" or "left")||request.Keys==null||request.Keys.Count is <1 or >8||
             request.Projection==null||request.Projection.Count is <1 or >64)throw Denied();
     }
