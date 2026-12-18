@@ -283,6 +283,29 @@ public class BaselineHttpSqlTests
                     Assert.Equal("دارای نتیجه",records[11].GetProperty(OutputColumnDocument.Alias(caseColumn.Guid)).GetString());
                     Assert.Equal("بدون نتیجه",records[12].GetProperty(OutputColumnDocument.Alias(caseColumn.Guid)).GetString());
                 }
+                // Pivot is computed over the complete authorized joined/view result, not page 1.
+                var pivotRequest=new LegacyPivotRequest(new[]{idColumn.Guid},new[]{caseColumn.Guid},new[]{
+                    new LegacyPivotMeasure(Guid.NewGuid(),"تعداد","countRows"),new LegacyPivotMeasure(Guid.NewGuid(),"مجموع","sum",rankColumn.Guid)});
+                using(var pivotResponse=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,pivot=pivotRequest}))
+                {
+                    pivotResponse.EnsureSuccessStatusCode();
+                    var actual=(await pivotResponse.Content.ReadFromJsonAsync<ReportPreviewDto>())!;
+                    Assert.Empty(actual.Data);
+                    Assert.Equal(2,actual.TotalCount);
+                    Assert.NotNull(actual.Pivot);
+                    Assert.Equal(2,actual.Pivot!.SourceRows);
+                    Assert.Equal(new[]{"2","10"},actual.Pivot.GrandTotals);
+                    Assert.Equal(2,actual.Pivot.Rows.Count);
+                    Assert.Equal(2,actual.Pivot.Columns.Count);
+                }
+                using(var forgedPivot=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{
+                    pageNumber=1,pageSize=1,pivot=pivotRequest with{RowOutputGuids=new[]{joinedKey.GUID}}}))
+                    Assert.Equal(HttpStatusCode.BadRequest,forgedPivot.StatusCode);
+                using(var normal=await ReadJoined())
+                {
+                    Assert.False(normal.RootElement.TryGetProperty("pivot",out _));
+                    Assert.Equal(2,normal.RootElement.GetProperty("data").GetArrayLength());
+                }
                 var countColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRank.GUID,"formula","تعداد نتایج معتبر",null,
                     Formula:new ReportFormula("countWhere",null,new(){new(joinedRank.GUID,"gt",new(){"5"},new(){new("toInteger",new())})}));
                 using var countSaved=await http.PutAsJsonAsync(designerUrl,new SaveDesignerOutputCommand(joinedReport.GUID,savedOutput.Revision,new(){countColumn}));
