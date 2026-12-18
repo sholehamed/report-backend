@@ -7,11 +7,12 @@ public sealed record FormulaCondition(Guid FieldGuid,string Operator,List<string
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? Transformations=null);
 public sealed record ReportFormula(string Kind,Guid? OtherFieldGuid,List<FormulaCondition>? Conditions,
     [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? PrimaryTransformations=null,
-    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? OtherTransformations=null);
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] List<FieldTransformation>? OtherTransformations=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Separator=null);
 
 public static class ReportFormulaSql
 {
-    private static readonly HashSet<string> Binary=new(){"add","subtract","multiply","divide","ratio","percentRatio"};
+    private static readonly HashSet<string> Binary=new(){"add","subtract","multiply","divide","ratio","percentRatio","concat"};
     private static readonly HashSet<string> Conditional=new(){"countWhere","sumWhere","percentWhere"};
     public static IEnumerable<Guid> Dependencies(OutputColumnDefinition c)
     {
@@ -33,6 +34,8 @@ public static class ReportFormulaSql
         var f=c.Formula??throw new ServiceExeption("محاسبه پیشرفته تعریف نشده است.");
         if(c.CaseDefinition!=null||f.Kind==null||!Binary.Contains(f.Kind)&&!Conditional.Contains(f.Kind))
             throw new ServiceExeption("نوع محاسبه پیشرفته معتبر نیست.");
+        if(f.Kind=="concat"?f.Separator is {Length:>256}||f.Separator?.Contains('\0')==true:f.Separator!=null)
+            throw new ServiceExeption("جداکننده ترکیب متن معتبر نیست.");
         if(Binary.Contains(f.Kind))
         {
             if(f.OtherFieldGuid==null||f.OtherFieldGuid==Guid.Empty||f.Conditions?.Count>0)
@@ -51,6 +54,24 @@ public static class ReportFormulaSql
         {
             if(ReportFilterSql.Type(b.SqlType)!="number")throw new ServiceExeption("فیلد محاسبه باید عددی باشد.");
             return "CAST("+b.Sql+" AS decimal(28,6))";
+        }
+        if(f.Kind=="concat")
+        {
+            var other=ReportExpressionSql.Apply(bind(f.OtherFieldGuid!.Value),f.OtherTransformations,args);
+            if(ReportFilterSql.Type(primary.SqlType)!="text"||ReportFilterSql.Type(other.SqlType)!="text")
+                throw new ServiceExeption("هر دو فیلد ترکیب متن باید متنی باشند.");
+            if(args.Count>=1800)throw new ServiceExeption("تعداد پارامترهای گزارش بیش از حد مجاز است.");
+            var name="reportConcat"+args.Count;
+            if(args.Any(p=>string.Equals(p.Name.TrimStart('@'),name,StringComparison.OrdinalIgnoreCase)))
+                throw new ServiceExeption("نام پارامتر عبارت تکراری است.");
+            args.Add(new(name,f.Separator??" "));
+            // Preserve Unicode and avoid truncation. NULL propagation matches the
+            // row expression engine; the separator is data, never SQL syntax.
+            var concatenated="CASE WHEN "+primary.Sql+" IS NULL OR "+other.Sql+
+                " IS NULL THEN NULL ELSE CONCAT(CONVERT(nvarchar(max),"+primary.Sql+"), @"+name+
+                ", CONVERT(nvarchar(max),"+other.Sql+")) END";
+            return new(alias,string.IsNullOrWhiteSpace(definition.Label)?defaultLabel:definition.Label.Trim(),
+                "("+concatenated+")",false,false,true,false,231,true);
         }
         string expression;bool aggregate;
         if(Binary.Contains(f.Kind))

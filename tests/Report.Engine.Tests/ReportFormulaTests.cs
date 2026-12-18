@@ -22,6 +22,43 @@ public class ReportFormulaTests
         Assert.True(expr.Aggregate);Assert.True(expr.IsNumeric);Assert.Contains("COUNT_BIG(CASE WHEN",expr.Expression);Assert.Single(args);
     }
     [Fact]
+    public void TextConcatenationRequiresBothGrantsAndBindsSeparator()
+    {
+        var a=Guid.NewGuid();var b=Guid.NewGuid();
+        var separator="'; --";
+        var c=Def(a,new("concat",b,null,Separator:separator));
+        Assert.Empty(ReportOutputVisibility.Select(new[]{c},new[]{a}));
+        Assert.Single(ReportOutputVisibility.Select(new[]{c},new[]{a,b}));
+        var args=new List<DapperParam>();
+        var expr=ReportFormulaSql.Build(c,"x","x",id=>new(id==a?"[p].[Name]":"[p].[LastName]",231),args);
+        Assert.False(expr.Aggregate);Assert.False(expr.IsNumeric);Assert.True(expr.Groupable);
+        Assert.Equal(231,expr.ResultType);Assert.DoesNotContain(separator,expr.Expression);
+        Assert.Equal(separator,Assert.Single(args).Value);
+        Assert.Throws<ServiceExeption>(()=>ReportFormulaSql.Build(c,"x","x",_=>new("[p].[Id]",56),new()));
+        Assert.Throws<ServiceExeption>(()=>ReportFormulaSql.Validate(c with{Formula=new("concat",b,null,Separator:new string('x',257))}));
+        Assert.Throws<ServiceExeption>(()=>ReportFormulaSql.Validate(c with{Formula=new("add",b,null,Separator:" ")}));
+    }
+
+    [Fact]
+    public async Task TextConcatenationExecutesAsUnicodeAndGroupsWithCount()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs)){Assert.False(Environment.GetEnvironmentVariable("CI")=="true");return;}
+        await using var con=new SqlConnection(cs);await con.OpenAsync();
+        await con.ExecuteAsync("CREATE TABLE #Names(Id int,Name nvarchar(200),LastName nvarchar(200)); INSERT #Names VALUES(1,N'علی',N'احمدی'),(2,N'علی',N'احمدی'),(3,NULL,N'احمدی');");
+        var a=Guid.NewGuid();var b=Guid.NewGuid();
+        var args=new List<DapperParam>();
+        var name=ReportFormulaSql.Build(Def(a,new("concat",b,null)),"FullName","نام کامل",id=>new(id==a?"[p].[Name]":"[p].[LastName]",231),args);
+        var count=ReportOutputSql.Build("p","Id","Total","تعداد",56,new("countRows",null,null),args);
+        var parts=ReportOutputSql.Compose(new[]{name,count});
+        var parameters=new DynamicParameters();foreach(var arg in args)parameters.Add(arg.Name,arg.Value);
+        var rows=(await con.QueryAsync("SELECT "+parts.Select+" FROM #Names p "+parts.GroupBy,parameters))
+            .Select(r=>(IDictionary<string,object>)r).ToArray();
+        Assert.Contains(rows,r=>(string?)r["FullName"]=="علی احمدی"&&(long)r["Total"]==2);
+        Assert.Contains(rows,r=>r["FullName"]==null&&(long)r["Total"]==1);
+    }
+
+    [Fact]
     public async Task ConditionalMetricsAndRatiosExecuteInSqlServer()
     {
         var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
