@@ -273,10 +273,10 @@ public class CustomQueryMetadataTests
                 await Assert.ThrowsAsync<SqlException>(()=>readOnly.ExecuteAsync("UPDATE dbo.LabRows SET Score=0"));
             }
             await source.ExecuteAsync("GRANT UPDATE ON OBJECT::dbo.LabRows TO "+principal);
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            Assert.True((await service.Verify(first.QueryGuid,first.RevisionGuid,values)).MetadataVerified);
             await source.ExecuteAsync("REVOKE UPDATE ON OBJECT::dbo.LabRows FROM "+principal);
             await source.ExecuteAsync("GRANT UPDATE ON OBJECT::dbo.LabRows (Score) TO "+principal);
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            Assert.True((await service.Verify(first.QueryGuid,first.RevisionGuid,values)).MetadataVerified);
             await source.ExecuteAsync("REVOKE UPDATE ON OBJECT::dbo.LabRows (Score) FROM "+principal);
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));

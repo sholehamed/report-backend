@@ -54,7 +54,8 @@ public sealed class CatalogConnectionAdministration(IApplicationDbContext db,Cat
     private CatalogConnectionSettings Settings(SqlDatabase catalog,CatalogQueryConnection? stored)=>
         new(catalog.GUID,catalog.EnName,stored!=null?"stored":
             !string.IsNullOrWhiteSpace(CatalogQueryConnectionResolver.Legacy(configuration,catalog.GUID))?"configuration":"none",
-            stored?.Server,stored?.Port,stored?.Username,stored?.TrustServerCertificate??false,stored?.Version);
+            stored?.Server,stored?.Port,stored?.Username,stored?.TrustServerCertificate??false,stored?.Version,
+            stored==null?null:CatalogQueryConnectionResolver.DataSource(stored));
 
     public async Task<CatalogConnectionSettings> Read(Guid catalog,CancellationToken ct)
     {
@@ -69,16 +70,21 @@ public sealed class CatalogConnectionAdministration(IApplicationDbContext db,Cat
         if(input==null||input.ExpectedVersion!=previous?.Version)
             throw new ServiceExeption("تنظیمات اتصال تغییر کرده است؛ ابتدا صفحه را بازخوانی کنید.");
         var row=new CatalogQueryConnection{
-            CatalogGuid=catalog.GUID,DatabaseName=catalog.EnName,Server=input.Server??"",Port=input.Port,
+            CatalogGuid=catalog.GUID,DatabaseName=catalog.EnName,
+            Server=resolver.InputAddress(input.Server,input.Port),Port=1433, // legacy NOT NULL column; address is authoritative
             Username=input.Username??"",TrustServerCertificate=input.TrustServerCertificate,
             UpdatedBy=user,UpdatedUtc=DateTime.UtcNow,Version=Guid.NewGuid()
         };
+        // Old clients may resubmit the unchanged v1 host/port without a password.
+        if(previous!=null&&previous.ProtectedPassword.StartsWith("v1:",StringComparison.Ordinal)&&
+            input.Port==previous.Port&&string.Equals(input.Server?.Trim(),previous.Server,StringComparison.OrdinalIgnoreCase))
+            row.Server=CatalogQueryConnectionResolver.DataSource(previous);
         resolver.Validate(row);
         var password=input.Password;
         if(string.IsNullOrEmpty(password))
         {
-            if(previous==null||previous.DatabaseName!=row.DatabaseName||previous.Server!=row.Server||
-                previous.Port!=row.Port||previous.Username!=row.Username||
+            if(previous==null||previous.DatabaseName!=row.DatabaseName||CatalogQueryConnectionResolver.DataSource(previous)!=row.Server||
+                previous.Username!=row.Username||
                 previous.TrustServerCertificate!=row.TrustServerCertificate)
                 throw new ServiceExeption("برای اتصال جدید یا تغییر مشخصات اتصال، رمز جدید را وارد کنید.");
             password=resolver.Unprotect(previous);
@@ -93,12 +99,11 @@ public sealed class CatalogConnectionAdministration(IApplicationDbContext db,Cat
         budget.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            await using var connection=await CustomQueryMetadataVerifier.OpenRestrictedConnection(
-                resolver.Build(row,password),row.DatabaseName,budget.Token,explainPermissions:true);
+            await using var connection=await CustomQueryMetadataVerifier.OpenCatalogConnection(
+                resolver.Build(row,password),row.DatabaseName,budget.Token);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
-        catch(ServiceExeption ex) when(ex.Message==CustomQueryMetadataVerifier.ExcessiveSqlPermissions){throw;}
-        catch(Exception){throw new ServiceExeption("تست اتصال ناموفق بود؛ آدرس، گواهی، رمز و دسترسی خواندن SQL را بررسی کنید.");}
+        catch(Exception){throw new ServiceExeption("تست اتصال ناموفق بود؛ آدرس، گواهی، رمز و دسترسی به دیتابیس SQL را بررسی کنید.");}
     }
 
     public async Task<CatalogConnectionTestResult> Test(Guid catalog,CatalogConnectionInput input,CancellationToken ct)
@@ -117,8 +122,8 @@ public sealed class CatalogConnectionAdministration(IApplicationDbContext db,Cat
         var previous=await resolver.Stored(catalog,ct,true);
         var candidate=Prepare(entity,previous,input,user);
         candidate.Row.ProtectedPassword=resolver.Protect(candidate.Row,candidate.Password);
-        // Never persist an unverified or elevated login. Existing report
-        // permissions and object/column checks remain separate at execution.
+        // Authenticate against the selected database before persisting the credential.
+        // Report authorization remains separate from the SQL login role.
         await Probe(candidate.Row,candidate.Password,ct);
         RequireAdmin();
         if(previous==null)db.CatalogQueryConnection.Add(candidate.Row);

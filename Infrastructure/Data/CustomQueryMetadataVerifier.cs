@@ -253,15 +253,13 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                 var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
                 var permissions=(await connection.QueryAsync<string>(Command(
                     "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName},ct))).ToArray();
-                if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION")||
-                    permissions.Any(p=>p is not ("SELECT" or "VIEW DEFINITION")))throw Denied();
+                if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION"))throw Denied();
                 var projection=LookupViewProjection.Parse(view.Definition,registered.Schema,registered.EnName);
                 // Base projection execution must never bypass a column-level denial on the view.
-                // Require the actual projected columns, in order, and read-only permissions on every one.
+                // Require the actual projected columns, in order, and SELECT on every one.
                 var viewColumns=(await connection.QueryAsync<LookupViewColumnPermission>(Command("""
                     SELECT c.name AS ColumnName,
-                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','SELECT',c.name,'COLUMN') AS CanSelect,
-                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','UPDATE',c.name,'COLUMN') AS CanUpdate
+                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','SELECT',c.name,'COLUMN') AS CanSelect
                     FROM sys.views v
                     JOIN sys.schemas s ON s.schema_id=v.schema_id
                     JOIN sys.columns c ON c.object_id=v.object_id
@@ -270,7 +268,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                     ORDER BY c.column_id;
                     """,new{objectName,schema=registered.Schema,name=registered.EnName},ct))).ToArray();
                 if(!viewColumns.Select(c=>c.ColumnName).SequenceEqual(projection.Columns,StringComparer.Ordinal)||
-                    viewColumns.Any(c=>c.CanSelect!=1||c.CanUpdate!=0))throw Denied();
+                    viewColumns.Any(c=>c.CanSelect!=1))throw Denied();
                 var resolved=await source.ResolveViewBase(projection.BaseSchema,projection.BaseName,ct)??throw Denied();
                 if(resolved.Registered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||resolved.Registered.GUID==registered.GUID||
                     resolved.Registered.Schema!=projection.BaseSchema||resolved.Registered.EnName!=projection.BaseName)throw Denied();
@@ -299,7 +297,6 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
     {
         public string ColumnName {get;set;}="";
         public int? CanSelect {get;set;}
-        public int? CanUpdate {get;set;}
     }
 
     private sealed class LookupViewMetadata
@@ -562,16 +559,13 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
     {
         var secret=connections!=null?await connections.Resolve(catalogGuid,catalogName,ct):
             !CatalogQueryConnectionResolver.Enabled(configuration)?CatalogQueryConnectionResolver.Legacy(configuration,catalogGuid):throw Denied();
-        return await OpenRestrictedConnection(secret,catalogName,ct);
+        return await OpenCatalogConnection(secret,catalogName,ct);
     }
 
-    // Shared by real report execution and the admin connection probe. No
-    // privilege check is skipped for a dynamically configured connection.
-    internal const string ExcessiveSqlPermissions="اتصال به SQL برقرار شد، اما حساب SQL دسترسی گسترده دارد. برای اجرای گزارش از حساب محدود با مجوز SELECT روی جدول‌های مجاز استفاده کنید.";
-
-    internal static async Task<SqlConnection> OpenRestrictedConnection(string? secret,string catalogName,CancellationToken ct,bool explainPermissions=false)
+    // SQL role is operator-selected (including sa). Only server-generated SELECTs
+    // are executed; field grants and organization/soft-delete scopes remain mandatory.
+    internal static async Task<SqlConnection> OpenCatalogConnection(string? secret,string catalogName,CancellationToken ct)
     {
-            ServiceExeption PermissionDenied()=>explainPermissions?new ServiceExeption(ExcessiveSqlPermissions):Denied();
             if(string.IsNullOrWhiteSpace(secret))throw Denied();
             var options=new SqlConnectionStringBuilder(secret);
             if(options.IntegratedSecurity||string.IsNullOrWhiteSpace(options.UserID)||string.IsNullOrEmpty(options.Password)||
@@ -586,18 +580,11 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
             await connection.OpenAsync(ct);
             CommandDefinition Cmd(string sql,object? parameters=null)=>new(sql,parameters,commandTimeout:Timeout,cancellationToken:ct);
 
-            // Effective permissions are a defense-in-depth check, not a substitute for provisioning a restricted login.
             var identity=await connection.QuerySingleAsync<SessionIdentity>(Cmd("""
-                SELECT DB_NAME() AS Catalog, ORIGINAL_LOGIN() AS LoginName, SUSER_SNAME() AS EffectiveLogin,
-                    USER_NAME() AS DatabaseUser, IS_SRVROLEMEMBER('sysadmin') AS SysAdmin;
+                SELECT DB_NAME() AS Catalog, ORIGINAL_LOGIN() AS LoginName, SUSER_SNAME() AS EffectiveLogin;
                 """));
-            if(identity.Catalog!=catalogName||identity.LoginName!=options.UserID||identity.EffectiveLogin!=options.UserID)throw Denied();
-            if(identity.DatabaseUser is null or "dbo" or "guest"||identity.SysAdmin!=0)throw PermissionDenied();
-
-            var serverPermissions=await connection.QueryAsync<string>(Cmd("SELECT permission_name FROM sys.fn_my_permissions(NULL,'SERVER')"));
-            if(serverPermissions.Any(p=>p is not ("CONNECT SQL" or "VIEW ANY DATABASE")))throw PermissionDenied();
-            var databasePermissions=await connection.QueryAsync<string>(Cmd("SELECT permission_name FROM sys.fn_my_permissions(NULL,'DATABASE')"));
-            if(databasePermissions.Any(p=>p is not ("CONNECT" or "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION" or "VIEW ANY COLUMN MASTER KEY DEFINITION")))throw PermissionDenied();
+            if(identity.Catalog!=catalogName||!string.Equals(identity.LoginName,options.UserID,StringComparison.OrdinalIgnoreCase)||
+                !string.Equals(identity.EffectiveLogin,identity.LoginName,StringComparison.Ordinal))throw Denied();
 
             return connection;
             }
@@ -613,21 +600,20 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
             var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
             var objectPermissions=(await connection.QueryAsync<string>(Cmd(
                 "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName}))).ToArray();
-            if(!objectPermissions.Contains("SELECT")||objectPermissions.Any(p=>p is not ("SELECT" or "VIEW DEFINITION")))throw Denied();
+            if(!objectPermissions.Contains("SELECT"))throw Denied();
 
             var rows=(await connection.QueryAsync<PhysicalColumn>(Cmd("""
                 SELECT s.name AS [Schema], t.name AS ObjectName, c.name AS ColumnName,
                     CONVERT(int,c.system_type_id) AS SystemTypeId, c.is_nullable AS IsNullable,
                     CAST(CASE WHEN c.is_computed=1 OR c.is_hidden=1 OR c.is_masked=1 OR c.encryption_type IS NOT NULL
-                        OR c.user_type_id<>c.system_type_id THEN 1 ELSE 0 END AS bit) AS Unsupported,
-                    HAS_PERMS_BY_NAME(@objectName,'OBJECT','UPDATE',c.name,'COLUMN') AS CanUpdate
+                        OR c.user_type_id<>c.system_type_id THEN 1 ELSE 0 END AS bit) AS Unsupported
                 FROM sys.tables t
                 JOIN sys.schemas s ON s.schema_id=t.schema_id
                 JOIN sys.columns c ON c.object_id=t.object_id
                 WHERE s.name=@schema AND t.name=@name AND t.is_external=0
                 ORDER BY c.column_id;
                 """,new{objectName,schema=registered.Schema,name=registered.EnName}))).ToArray();
-            if(rows.Length==0||rows.Any(r=>r.Schema!=registered.Schema||r.ObjectName!=registered.EnName||r.CanUpdate!=0))throw Denied();
+            if(rows.Length==0||rows.Any(r=>r.Schema!=registered.Schema||r.ObjectName!=registered.EnName))throw Denied();
             SourceColumn Column(PhysicalColumn r)=>new(){Schema=r.Schema,ObjectName=r.ObjectName,ObjectType="Table",
                 ColumnName=r.ColumnName,SystemTypeId=r.SystemTypeId,IsNullable=r.IsNullable};
             var all=new SqlSourceInfo("Table",registered.Schema,registered.EnName,rows.Select(Column).ToArray());
@@ -710,8 +696,6 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
         public string? Catalog {get;set;}
         public string? LoginName {get;set;}
         public string? EffectiveLogin {get;set;}
-        public string? DatabaseUser {get;set;}
-        public int? SysAdmin {get;set;}
     }
     private sealed class PhysicalColumn
     {
@@ -721,7 +705,6 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
         public int SystemTypeId {get;set;}
         public bool IsNullable {get;set;}
         public bool Unsupported {get;set;}
-        public int? CanUpdate {get;set;}
     }
     private sealed class Description
     {

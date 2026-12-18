@@ -43,9 +43,32 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
     {
         var host=input?.Trim()??"";
         if(host=="."||host.Equals("(local)",StringComparison.OrdinalIgnoreCase))host="localhost";
-        if(host.Length is <1 or >253 || host.Any(ch=>char.IsWhiteSpace(ch)) ||
-            Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4))throw Unavailable();
+        if(host.StartsWith('[')&&host.EndsWith(']'))host=host[1..^1];
+        if(host.Length is <1 or >253 || host.Any(char.IsWhiteSpace)||
+            Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))throw Unavailable();
         return host.ToLowerInvariant();
+    }
+
+    // Extract the host for the existing operator allowlist, without rewriting the
+    // address that SqlClient receives. Protocol/instance/port are authored by the admin.
+    private static string AddressHost(string source)
+    {
+        if(source.Length is <1 or >253||source.Any(char.IsControl)||source.Any(char.IsWhiteSpace)||source.Contains(';'))throw Unavailable();
+        var address=source;
+        foreach(var prefix in new[]{"tcp:","np:","lpc:"})
+            if(address.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)){address=address[prefix.Length..];break;}
+        if(address.StartsWith(@"\\"))
+        {
+            var pipe=address[2..].Split('\\');
+            if(!source.StartsWith("np:",StringComparison.OrdinalIgnoreCase)||pipe.Length<3||
+                !pipe[1].Equals("pipe",StringComparison.OrdinalIgnoreCase)||pipe.Skip(2).Any(x=>x.Length==0||x is "." or ".."||x.Contains(',')))throw Unavailable();
+            return CanonicalHost(pipe[0]);
+        }
+        var endpoint=address.Split(',');
+        if(endpoint.Length>2||endpoint.Length==2&&(!int.TryParse(endpoint[1],out var port)||port is <1 or >65535||!endpoint[1].All(char.IsAsciiDigit)))throw Unavailable();
+        var parts=endpoint[0].Split('\\');
+        if(parts.Length>2||parts.Length==2&&(parts[1].Length is <1 or >16||!parts[1].All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_')))throw Unavailable();
+        return CanonicalHost(parts[0]);
     }
 
     private static string? MetadataHost(IConfiguration configuration)
@@ -53,34 +76,42 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
         try
         {
             var value=configuration.GetConnectionString("ReportSqlServer");
-            if(string.IsNullOrWhiteSpace(value))return null;
-            var server=new SqlConnectionStringBuilder(value).DataSource;
-            if(server.StartsWith("tcp:",StringComparison.OrdinalIgnoreCase))server=server[4..];
-            return CanonicalHost(server.Split(',', (char)92)[0]);
+            return string.IsNullOrWhiteSpace(value)?null:AddressHost(new SqlConnectionStringBuilder(value).DataSource);
         }
         catch{return null;}
     }
 
     internal string ValidateHost(string? value)
     {
-        // Validate the host separately from the instance name. Retain the local alias:
-        // replacing '.' with 'tcp:localhost,1433' breaks default/named local instances.
         var server=value?.Trim()??"";
-        if(server.Length>253||server.Any(char.IsWhiteSpace))throw Unavailable();
-        var parts=server.Split('\\');
-        if(parts.Length>2||parts.Length==2&&(parts[1].Length is <1 or >16||
-            !parts[1].All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_')))throw Unavailable();
-        var host=CanonicalHost(parts[0]);
+        var host=AddressHost(server);
         var explicitHosts=configuration.GetSection(Prefix+"AllowedHosts").GetChildren().Select(c=>c.Value)
             .Where(s=>!string.IsNullOrWhiteSpace(s)).Select(CanonicalHost).ToArray();
-        // Empty allowlist means the existing SQL metadata host only. Other
-        // servers require a deliberate operator allowlist, not a per-catalog secret.
         if(explicitHosts.Length==0?host!=MetadataHost(configuration):!explicitHosts.Contains(host,StringComparer.OrdinalIgnoreCase))
             throw new ServiceExeption("سرور اتصال اختصاصی در فهرست مجاز نیست.");
-        return server.ToLowerInvariant();
+        return server;
     }
 
-    private static bool UsesInstanceAddress(string server)=>(server is "." or "(local)")||server.Contains('\\');
+    // Older v1 credentials are bound to separate host/port values and used a TCP
+    // prefix. Preserve those existing connections until saved in the new format.
+    internal static string DataSource(CatalogQueryConnection row)
+        =>row.ProtectedPassword.StartsWith("v1:",StringComparison.Ordinal)&&
+          !(row.Server is "." or "(local)")&&!row.Server.Contains('\\')
+            ?$"tcp:{row.Server},{row.Port}":row.Server;
+
+    internal string InputAddress(string? source,int? port)
+    {
+        var address=source?.Trim()??"";
+        if(port.HasValue)
+        {
+            if(port.Value is <1 or >65535)throw Unavailable();
+            // Compatibility for clients that explicitly send a separate port.
+            // Never prepend a protocol or a default port to a new address.
+            if(!address.Contains(',')&&!address.Contains('\\')&&address is not ("." or "(local)"))
+                address+=","+port.Value;
+        }
+        return ValidateHost(address);
+    }
 
     internal void Validate(CatalogQueryConnection row)
     {
@@ -88,10 +119,7 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
             row.Port is <1 or >65535||string.IsNullOrWhiteSpace(row.Username)||row.Username.Length>128||
             row.Username.Any(char.IsControl)||row.TrustServerCertificate&&!TrustAllowed)
             throw Unavailable();
-        row.Server=ValidateHost(row.Server);
-        // The persisted schema requires a port. For instance addresses 1433 is
-        // only a compatibility placeholder; SqlClient resolves the instance.
-        if(UsesInstanceAddress(row.Server)&&row.Port!=1433)throw Unavailable();
+        _=ValidateHost(DataSource(row));
     }
 
     internal string Build(CatalogQueryConnection row,string password)
@@ -99,7 +127,7 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
         Validate(row);
         if(string.IsNullOrEmpty(password)||password.Length>256)throw Unavailable();
         return new SqlConnectionStringBuilder{
-            DataSource=UsesInstanceAddress(row.Server)?row.Server:$"tcp:{row.Server},{row.Port}",InitialCatalog=row.DatabaseName,
+            DataSource=DataSource(row),InitialCatalog=row.DatabaseName,
             UserID=row.Username,Password=password,Encrypt=SqlConnectionEncryptOption.Mandatory,TrustServerCertificate=row.TrustServerCertificate,
             PersistSecurityInfo=false,ApplicationIntent=ApplicationIntent.ReadOnly,Pooling=false
         }.ConnectionString;
@@ -117,8 +145,9 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
         throw new ServiceExeption("کلید رمزنگاری اتصال کاتالوگ تنظیم نشده یا معتبر نیست.");
     }
 
-    private static byte[] Binding(CatalogQueryConnection row)=>JsonSerializer.SerializeToUtf8Bytes(
-        new object[]{row.CatalogGuid,row.DatabaseName,row.Server,row.Port,row.Username,row.TrustServerCertificate});
+    private static byte[] Binding(CatalogQueryConnection row,bool legacy)=>JsonSerializer.SerializeToUtf8Bytes(legacy
+        ?new object[]{row.CatalogGuid,row.DatabaseName,row.Server,row.Port,row.Username,row.TrustServerCertificate}
+        :new object[]{"v2",row.CatalogGuid,row.DatabaseName,row.Server,row.Port,row.Username,row.TrustServerCertificate});
 
     internal string Protect(CatalogQueryConnection row,string password)
     {
@@ -128,8 +157,8 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
             var nonce=RandomNumberGenerator.GetBytes(12);
             var tag=new byte[16];var cipher=new byte[plain.Length];
             using var aes=new AesGcm(key,tag.Length);
-            aes.Encrypt(nonce,plain,cipher,tag,Binding(row));
-            return "v1:"+Convert.ToBase64String(nonce.Concat(tag).Concat(cipher).ToArray());
+            aes.Encrypt(nonce,plain,cipher,tag,Binding(row,false));
+            return "v2:"+Convert.ToBase64String(nonce.Concat(tag).Concat(cipher).ToArray());
         }
         finally{CryptographicOperations.ZeroMemory(key);CryptographicOperations.ZeroMemory(plain);}
     }
@@ -139,13 +168,14 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
         var key=Key();byte[]? plain=null;
         try
         {
-            if(!row.ProtectedPassword.StartsWith("v1:",StringComparison.Ordinal)||row.ProtectedPassword.Length>2048)
+            var legacy=row.ProtectedPassword.StartsWith("v1:",StringComparison.Ordinal);
+            if(!legacy&&!row.ProtectedPassword.StartsWith("v2:",StringComparison.Ordinal)||row.ProtectedPassword.Length>2048)
                 throw Unavailable();
             var bytes=Convert.FromBase64String(row.ProtectedPassword[3..]);
             if(bytes.Length<=28)throw Unavailable();
             plain=new byte[bytes.Length-28];
             using var aes=new AesGcm(key,16);
-            aes.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),plain,Binding(row));
+            aes.Decrypt(bytes.AsSpan(0,12),bytes.AsSpan(28),bytes.AsSpan(12,16),plain,Binding(row,legacy));
             return Encoding.UTF8.GetString(plain);
         }
         catch(FormatException){throw Unavailable();}

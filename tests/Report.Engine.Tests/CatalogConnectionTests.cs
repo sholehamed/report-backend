@@ -43,43 +43,70 @@ public sealed class CatalogConnectionTests
     }
 
     [Theory]
-    [InlineData(".",1433,".")]
-    [InlineData("(LOCAL)",1433,"(local)")]
-    [InlineData(@".\SQLEXPRESS",1433,@".\sqlexpress")]
-    [InlineData(@"sql.example\REPORTS",1433,@"sql.example\reports")]
-    [InlineData("localhost",1433,"tcp:localhost,1433")]
-    [InlineData("sql.example",1444,"tcp:sql.example,1444")]
-    public void DataSourcePreservesInstanceAddressAndExistingTcpConnections(string server,int port,string expected)
+    [InlineData(".")]
+    [InlineData("(LOCAL)")]
+    [InlineData(@".\SQLEXPRESS")]
+    [InlineData(@"sql.example\REPORTS")]
+    [InlineData("localhost")]
+    [InlineData("sql.example,1444")]
+    [InlineData("tcp:SQL.example,1444")]
+    [InlineData("np:localhost")]
+    [InlineData(@"np:\\sql.example\pipe\sql\query")]
+    public void DataSourcePreservesExactlyTheEnteredAddress(string server)
     {
         var cfg=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
             ["Report:CatalogConnections:AllowedHosts:0"]=".",
             ["Report:CatalogConnections:AllowedHosts:1"]="sql.example"
         }).Build();
         var resolver=new CatalogQueryConnectionResolver(null!,cfg,new Env());
-        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server=server,Port=port,Username="reader"};
+        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server=resolver.InputAddress(server,null),Port=1433,Username="sa"};
         var cs=new SqlConnectionStringBuilder(resolver.Build(row,"private-password"));
-        Assert.Equal(expected,cs.DataSource);
+        Assert.Equal(server,cs.DataSource);
         Assert.Equal("Sample",cs.InitialCatalog);
+        Assert.Equal("sa",cs.UserID);
         Assert.Equal(ApplicationIntent.ReadOnly,cs.ApplicationIntent);
         Assert.False(cs.TrustServerCertificate);
     }
 
     [Theory]
-    [InlineData(@"other.example\REPORTS",1433)]
-    [InlineData(@".\instance\other",1433)]
-    [InlineData(@".\",1433)]
-    [InlineData(@".\instance,1444",1433)]
-    [InlineData("tcp:localhost",1433)]
-    [InlineData(".",1444)]
-    public void InstanceSyntaxCannotBypassHostAndPortValidation(string server,int port)
+    [InlineData(@"other.example\REPORTS")]
+    [InlineData(@".\instance\other")]
+    [InlineData(@".\")]
+    [InlineData("tcp:localhost,99999")]
+    [InlineData("localhost;Database=master")]
+    [InlineData(@"np:\\other.example\pipe\sql\query")]
+    public void AddressSyntaxCannotBypassHostValidation(string server)
     {
         var cfg=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
             ["ConnectionStrings:ReportSqlServer"]="Server=.\\SQLEXPRESS;Database=metadata;Integrated Security=true"
         }).Build();
         var resolver=new CatalogQueryConnectionResolver(null!,cfg,new Env());
         Assert.Equal(".",resolver.ValidateHost("."));
-        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server=server,Port=port,Username="reader"};
-        Assert.Throws<ServiceExeption>(()=>resolver.Build(row,"private-password"));
+        Assert.Throws<ServiceExeption>(()=>resolver.InputAddress(server,null));
+    }
+
+    [Fact]
+    public void LegacyPasswordAndTcpAddressRemainReadableAndNewFormatIsAuthenticated()
+    {
+        var key=RandomNumberGenerator.GetBytes(32);
+        var cfg=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["Report:CatalogConnections:AllowedHosts:0"]="localhost",
+            ["Report:CatalogConnections:EncryptionKey"]=Convert.ToBase64String(key)
+        }).Build();
+        var resolver=new CatalogQueryConnectionResolver(null!,cfg,new Env());
+        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server="localhost",Port=1444,Username="reader"};
+        var nonce=RandomNumberGenerator.GetBytes(12);var tag=new byte[16];var plain=System.Text.Encoding.UTF8.GetBytes("example-password");var cipher=new byte[plain.Length];
+        using(var aes=new AesGcm(key,tag.Length))aes.Encrypt(nonce,plain,cipher,tag,JsonSerializer.SerializeToUtf8Bytes(
+            new object[]{row.CatalogGuid,row.DatabaseName,row.Server,row.Port,row.Username,row.TrustServerCertificate}));
+        row.ProtectedPassword="v1:"+Convert.ToBase64String(nonce.Concat(tag).Concat(cipher).ToArray());
+        Assert.Equal("example-password",resolver.Unprotect(row));
+        Assert.Equal("tcp:localhost,1444",new SqlConnectionStringBuilder(resolver.Build(row,resolver.Unprotect(row))).DataSource);
+        Assert.Equal("localhost,1444",resolver.InputAddress("localhost",1444));
+        row.Server="localhost";row.ProtectedPassword=resolver.Protect(row,"example-password");
+        Assert.StartsWith("v2:",row.ProtectedPassword);
+        Assert.Equal("localhost",new SqlConnectionStringBuilder(resolver.Build(row,resolver.Unprotect(row))).DataSource);
+        row.ProtectedPassword="v1:"+row.ProtectedPassword[3..];
+        Assert.Throws<ServiceExeption>(()=>resolver.Unprotect(row));
     }
 
     [Fact]
@@ -151,20 +178,12 @@ public sealed class CatalogConnectionTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,input with{Server="not-an-approved-host.invalid"},default));
             Assert.True((await administration.Test(catalog.GUID,input,default)).Success);
             Assert.False(await db.CatalogQueryConnection.AnyAsync());
-            if(!admin.IntegratedSecurity&&!string.IsNullOrEmpty(admin.UserID)&&!string.IsNullOrEmpty(admin.Password))
-            {
-                var elevated=input with{Username=admin.UserID,Password=admin.Password};
-                var error=await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,elevated,default));
-                Assert.Equal(CustomQueryMetadataVerifier.ExcessiveSqlPermissions,error.Message);
-                await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Save(catalog.GUID,elevated,default));
-                Assert.False(await db.CatalogQueryConnection.AnyAsync());
-            }
             var saved=await administration.Save(catalog.GUID,input,default);
             Assert.Equal("stored",saved.Mode);
             Assert.NotNull(saved.Version);
             Assert.DoesNotContain(password,JsonSerializer.Serialize(saved));
             var stored=await db.CatalogQueryConnection.AsNoTracking().SingleAsync();
-            Assert.StartsWith("v1:",stored.ProtectedPassword);
+            Assert.StartsWith("v2:",stored.ProtectedPassword);
             Assert.DoesNotContain(password,stored.ProtectedPassword);
             Assert.Equal(user,stored.UpdatedBy);
             Assert.Equal(login,new SqlConnectionStringBuilder((await resolver.Resolve(catalog.GUID,database,default))!).UserID);
@@ -182,12 +201,23 @@ public sealed class CatalogConnectionTests
             var preview=await verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default);
             Assert.Equal("7",Assert.Single(preview.Rows)[0]);
 
-            // Broad database rights are still rejected by both test and execution.
+            // The SQL principal may have broader permissions; application scope remains mandatory.
             await Execute(source,$"ALTER ROLE db_datareader ADD MEMBER [{login}];");
-            var broadRights=await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,retained,default));
-            Assert.Equal(CustomQueryMetadataVerifier.ExcessiveSqlPermissions,broadRights.Message);
-            await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default));
+            Assert.True((await administration.Test(catalog.GUID,retained,default)).Success);
+            Assert.Equal("7",Assert.Single((await verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default)).Rows)[0]);
             await Execute(source,$"ALTER ROLE db_datareader DROP MEMBER [{login}];");
+            if(!admin.IntegratedSecurity&&!string.IsNullOrEmpty(admin.UserID)&&!string.IsNullOrEmpty(admin.Password))
+            {
+                var elevated=input with{Server=admin.DataSource,Port=null,Username=admin.UserID,Password=admin.Password,ExpectedVersion=saved.Version};
+                Assert.True((await administration.Test(catalog.GUID,elevated,default)).Success);
+                var elevatedSaved=await administration.Save(catalog.GUID,elevated,default);
+                Assert.Equal(admin.DataSource,elevatedSaved.DataSource);
+                Assert.Equal(admin.UserID,new SqlConnectionStringBuilder((await resolver.Resolve(catalog.GUID,database,default))!).UserID);
+                Assert.Equal("7",Assert.Single((await verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default)).Rows)[0]);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(draft,database,table,Array.Empty<Field>(),org,new Dictionary<string,string?>(),default));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(draft with{Sql="SELECT Id FROM dbo.Lab46Rows; DELETE FROM dbo.Lab46Rows"},database,table,fields,org,new Dictionary<string,string?>(),default));
+                Assert.Equal("7",Assert.Single((await verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default)).Rows)[0]);
+            }
 
             // Tampering and wrong keys fail closed; never use the legacy secret.
             cfg["Report:CatalogConnections:EncryptionKey"]=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
