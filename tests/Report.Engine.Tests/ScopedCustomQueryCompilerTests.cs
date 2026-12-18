@@ -53,6 +53,45 @@ public class ScopedCustomQueryCompilerTests
         Assert.Equal("تعداد",plan.Outputs[1].Label);
     }
 
+    [Fact]
+    public void CompilesTrafficLogQueryWithSsmsParenthesizedWhere()
+    {
+        var registered=new Table{SqlDatabaseGUID=Guid.NewGuid(),Schema="dbo",EnName="RFD_tblTrafficLog",Name="Traffic log",KeyName="TrafficLogID",
+            EnableOrgLocationFilter=false,EnableSoftDeleteFilter=false};
+        var names=new[]{"TrafficLogID","CardID","RecordTime","ReceiveTime","InOut","ControllerID","PersonelID","PersonStatus"};
+        var physical=new SqlSourceInfo("Table","dbo",registered.EnName,names.Select(n=>new SourceColumn{ColumnName=n,SystemTypeId=n is "RecordTime" or "ReceiveTime"?61:56}).ToArray());
+        var granted=names.Select(n=>new Field{TableGUID=registered.GUID,EnName=n,Name=n,FieldType=n is "RecordTime" or "ReceiveTime"?"datetime":"int"}).ToArray();
+        var draft=new CustomQueryDraft(1,registered.SqlDatabaseGUID,"گزارش",
+            "SELECT TrafficLogID, CardID, RecordTime, ReceiveTime, InOut, ControllerID, PersonelID, PersonStatus FROM dbo.RFD_tblTrafficLog WHERE (PersonelID = @personelId)",
+            new[]{P("@personelId")});
+        var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,granted,Guid.NewGuid(),new Dictionary<string,string?>{{"@personelId","7"}});
+        Assert.Equal(names,plan.Outputs.Select(o=>o.Name));
+        Assert.Contains("WHERE ([q].[PersonelID] = @queryParam0)",plan.Sql);
+        Assert.Equal("@queryParam0 bigint",plan.ParameterDeclarations);
+        Assert.Equal(7L,plan.Parameters.Get<long>("queryParam0"));
+    }
+
+    [Theory]
+    [InlineData("(Id = @p) AND (Score >= @p)")]
+    [InlineData("((Id = @p) AND ((Score >= @p)))")]
+    [InlineData("(Id = @p AND Score >= @p)")]
+    public void ParenthesizedAndGroupsCompileLikeTheirFlatForm(string where)
+    {
+        var f=new Fixture();var values=new Dictionary<string,string?>{{"@p","7"}};
+        var flat=f.Compile(f.Draft("SELECT Id FROM dbo.LabRows WHERE Id = @p AND Score >= @p",P("@p")),values);
+        var grouped=f.Compile(f.Draft("SELECT Id FROM dbo.LabRows WHERE "+where,P("@p")),values);
+        Assert.Equal(flat.Sql,grouped.Sql);Assert.Equal(flat.ParameterDeclarations,grouped.ParameterDeclarations);
+        Assert.Equal(7L,grouped.Parameters.Get<long>("queryParam0"));
+        Assert.Equal(f.Org,grouped.Parameters.Get<Guid>("CurrentOrgLocationGUID"));
+    }
+
+    [Fact]
+    public void RejectsExcessivePredicateNesting()
+    {
+        var f=new Fixture();var draft=f.Draft("SELECT Id FROM dbo.LabRows WHERE "+new string('(',33)+"Id = @p"+new string(')',33),P("@p"));
+        Assert.Throws<ServiceExeption>(()=>f.Compile(draft,new Dictionary<string,string?>{{"@p","7"}}));
+    }
+
     [Theory]
     [InlineData("SELECT Secret FROM dbo.LabRows")]
     [InlineData("SELECT Id FROM dbo.LabRows WHERE Secret = @p")]
@@ -63,6 +102,14 @@ public class ScopedCustomQueryCompilerTests
     [InlineData("SELECT Id FROM dbo.LabRows WITH (NOLOCK)")]
     [InlineData("SELECT Id FROM dbo.LabRows WHERE Id = 1")]
     [InlineData("SELECT Id FROM dbo.LabRows WHERE Id = @p OR Score = @p")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = @p OR Score = @p)")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = @p) OR (Score = @p)")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE NOT (Id = @p)")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE ((Secret = @p))")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = 1)")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = @p); DELETE FROM dbo.LabRows")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = @p")]
+    [InlineData("SELECT Id FROM dbo.LabRows WHERE (Id = @p))")]
     [InlineData("SELECT Id FROM dbo.Other")]
     [InlineData("SELECT Id FROM dbo.LabRows UNION ALL SELECT Id FROM dbo.LabRows")]
     [InlineData("SELECT Id FROM dbo.LabRows; DELETE FROM dbo.LabRows")]
@@ -139,7 +186,7 @@ public class ScopedCustomQueryCompilerTests
             await connection.ExecuteAsync("CREATE TABLE dbo."+quoted+"(Id int, Category nvarchar(50), Score int NULL, Secret int, OrgLocationGUID uniqueidentifier, IsDeleted bit)");
             await connection.ExecuteAsync("INSERT dbo."+quoted+" VALUES (1,N'A',5,10,@org,0),(2,N'A',9,20,@org,0),(3,N'A',NULL,30,@org,0),(4,N'A',99,40,@other,0),(5,N'A',99,50,@org,1),(6,N'B',1,60,@org,0)",
                 new{org=f.Org,other=Guid.NewGuid()});
-            var draft=f.Draft("SELECT Category, COUNT(Score) AS Total FROM dbo."+quoted+" WHERE Score >= @min GROUP BY Category",P("@min"));
+            var draft=f.Draft("SELECT Category, COUNT(Score) AS Total FROM dbo."+quoted+" WHERE ((Score >= @min)) GROUP BY Category",P("@min"));
             var plan=ScopedCustomQueryCompiler.Compile(draft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>{{"@min","5"}});
             var row=Assert.Single(await connection.QueryAsync(plan.Sql,plan.Parameters));
             var values=(IDictionary<string,object>)row;
