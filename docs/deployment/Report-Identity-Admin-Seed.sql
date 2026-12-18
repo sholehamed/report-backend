@@ -4,8 +4,10 @@
    Run in the IDENTITY database, not report metadata or source databases.
    Review the live Swagger manifest first (see adjacent guide).
    Default @Apply=0 is READ ONLY. @Apply=1 needs an exclusive maintenance window.
-   Does not create users/memberships, elevate to root, alter existing rows,
-   switch off security, assign field access or activate unregistered jobs endpoints.
+   Optionally provisions a signed UserRole for an existing user, with legitimate
+   Identity signing material provided locally by the authorized operator.
+   Does not create users, elevate to root, alter existing rows, switch off security,
+   assign field access or activate unregistered jobs endpoints.
 */
 SET NOCOUNT ON;
 SET XACT_ABORT ON;
@@ -13,6 +15,14 @@ SET XACT_ABORT ON;
 DECLARE @Apply bit = 0;
 DECLARE @ExpectedDatabase sysname = N''; -- exact Identity database name
 DECLARE @AuditUserGUID uniqueidentifier = NULL; -- existing administrator who performs this change
+DECLARE @UserGUID uniqueidentifier = NULL; -- existing user to receive Report Admin; NULL = role-only seed
+DECLARE @MembershipOrgGUID uniqueidentifier = NULL; -- normally NULL: use RoleOrgGUID; mandatory for global role assignment
+DECLARE @MembershipExpiresAt datetime2(0) = NULL; -- NULL = one year from Identity/SQL local time
+-- HEMO UserRole.GetSign uses SHA256(UTF8(lowercase GUIDs + local-culture DateTime.ToString()
+-- + Gkey + Identity signing suffix)). Do NOT commit/print the real suffix. Provide it only
+-- in the authorized private SQL session; existing valid membership does not need re-signing.
+DECLARE @UserRoleSignSuffix nvarchar(512) = TRY_CONVERT(nvarchar(512),SESSION_CONTEXT(N'ReportUserRoleSignSuffix'));
+DECLARE @IdentitySigningCulture nvarchar(32) = N'en-US'; -- match deployed Identity culture; verified against an existing signed row
 DECLARE @ReportSubsystemGUID uniqueidentifier = NULL; -- existing Report subsystem; never Identity GUID
 DECLARE @CreateSubsystem bit = 0; -- set only to provision a new dedicated Report subsystem
 DECLARE @ReportHost nvarchar(256) = N''; -- host reachable FROM GATEWAY, no scheme or path
@@ -243,6 +253,10 @@ BEGIN
   IF OBJECT_ID(N'dbo.SubSystem',N'U') IS NOT NULL SELECT GUID,Name,Host,Port,Active FROM dbo.SubSystem;
   IF OBJECT_ID(N'dbo.Role',N'U') IS NOT NULL SELECT GUID,Name,Gkey,OrgLocationGUID FROM dbo.[Role] WHERE IsDelete=0;
   IF OBJECT_ID(N'dbo.OrgLocation',N'U') IS NOT NULL SELECT GUID,Name FROM dbo.OrgLocation WHERE IsDelete=0;
+  SELECT @UserGUID AS RequestedUserGUID,COALESCE(@MembershipOrgGUID,@RoleOrgGUID) AS RequestedMembershipOrgGUID,
+         @MembershipExpiresAt AS RequestedExpiry;
+  IF @UserGUID IS NOT NULL AND OBJECT_ID(N'dbo.[User]',N'U') IS NOT NULL
+    SELECT GUID,IsDelete,Blocked FROM dbo.[User] WHERE GUID=@UserGUID;
   RETURN;
 END;
 
@@ -250,6 +264,15 @@ IF NULLIF(@ExpectedDatabase,N'') IS NULL OR DB_NAME()<>@ExpectedDatabase THROW 5
 IF ISNULL(@ConfirmLiveSwagger,0)<>1 THROW 51001,'Validate the 176 live Report API routes against the manifest first.',1;
 IF @AuditUserGUID IS NULL OR @ReportSubsystemGUID IS NULL THROW 51002,'Set actual audit user and Report subsystem GUIDs.',1;
 IF @RoleOrgGUID IS NULL AND ISNULL(@AllowGlobalRole,0)<>1 THROW 51003,'Set organization or explicitly approve a global role.',1;
+IF @UserGUID IS NOT NULL
+BEGIN
+ SET @MembershipOrgGUID=COALESCE(@MembershipOrgGUID,@RoleOrgGUID);
+ IF @MembershipOrgGUID IS NULL OR (@RoleOrgGUID IS NOT NULL AND @MembershipOrgGUID<>@RoleOrgGUID)
+   THROW 51026,'Membership needs a real organization matching the scoped role.',1;
+ IF OBJECT_ID(N'dbo.UserRole',N'U') IS NULL OR EXISTS(
+   SELECT 1 FROM sys.identity_columns WHERE object_id=OBJECT_ID(N'dbo.UserRole') AND name=N'Gkey')
+   THROW 51027,'Unexpected UserRole schema; review the deployed Identity before assigning membership.',1;
+END;
 IF @ReportSubsystemGUID='41e8f63b-ac36-44bb-9bae-2d3355b1b743' THROW 51004,'Do not register Report APIs under the Identity subsystem.',1;
 IF EXISTS(SELECT 1 FROM (VALUES(N'Role'),(N'RoleAccess'),(N'Menu'),(N'MenuApi'),(N'Api'),(N'SubSystem'),(N'User'),(N'OrgLocation')) v(n)
  WHERE OBJECT_ID(N'dbo.'+QUOTENAME(v.n),N'U') IS NULL) THROW 51005,'Identity does not match HEMO-ASD dbo schema; no changes made.',1;
@@ -259,7 +282,10 @@ IF EXISTS(SELECT 1 FROM sys.identity_columns WHERE object_id IN(OBJECT_ID(N'dbo.
 DECLARE @Now datetime2=SYSUTCDATETIME(), @IP nvarchar(256)=N'SQL-SEED', @RootRole uniqueidentifier,
  @RolePath nvarchar(128), @RoleLevel int, @RoleGUID uniqueidentifier, @RoleGkey int,
  @RoleMarker nvarchar(256)=N'REPORT-ADMIN:'+COALESCE(CONVERT(nvarchar(36),@RoleOrgGUID),N'GLOBAL'),
- @LockResult int, @MaxRole int, @MaxMenu int, @MaxAccess int, @LockCount bigint;
+ @LockResult int, @MaxRole int, @MaxMenu int, @MaxAccess int, @LockCount bigint,
+ @MaxMembership bigint, @MembershipGUID uniqueidentifier, @MembershipGkey bigint,
+ @MembershipSign nvarchar(64), @MembershipSignInput nvarchar(max), @ActualMembershipExpiry datetime2(7),
+ @MembershipCreated bit=0;
 BEGIN TRY
  BEGIN TRAN;
  EXEC @LockResult=sys.sp_getapplock @Resource=N'REPORT-IDENTITY-ADMIN-SEED',@LockMode=N'Exclusive',@LockOwner=N'Transaction',@LockTimeout=10000;
@@ -271,6 +297,16 @@ BEGIN TRY
  SELECT @LockCount=COUNT_BIG(*) FROM dbo.Api WITH(TABLOCKX,HOLDLOCK);
  SELECT @LockCount=COUNT_BIG(*) FROM dbo.MenuApi WITH(TABLOCKX,HOLDLOCK);
  SELECT @LockCount=COUNT_BIG(*) FROM dbo.SubSystem WITH(TABLOCKX,HOLDLOCK);
+ -- Existing Identity has a process-local UserRole Gkey cache. The operator must stop
+ -- Identity writers before Apply=1 and restart all Identity instances afterwards.
+ IF @UserGUID IS NOT NULL
+ BEGIN
+  SELECT @MaxMembership=ISNULL(MAX(Gkey),0) FROM dbo.UserRole WITH(TABLOCKX,HOLDLOCK);
+  IF NOT EXISTS(SELECT 1 FROM dbo.[User] WHERE GUID=@UserGUID AND IsDelete=0 AND Blocked=0)
+   THROW 51028,'Target user is missing, deleted or blocked; no account was changed.',1;
+  IF NOT EXISTS(SELECT 1 FROM dbo.OrgLocation WHERE GUID=@MembershipOrgGUID AND IsDelete=0)
+   THROW 51029,'Target membership organization is missing or deleted.',1;
+ END;
 
  IF NOT EXISTS(SELECT 1 FROM dbo.[User] WHERE GUID=@AuditUserGUID AND IsDelete=0) THROW 51008,'Audit user is missing or deleted.',1;
  IF @RoleOrgGUID IS NOT NULL AND NOT EXISTS(SELECT 1 FROM dbo.OrgLocation WHERE GUID=@RoleOrgGUID AND IsDelete=0) THROW 51009,'Organization not found.',1;
@@ -405,7 +441,80 @@ BEGIN TRY
  SELECT NEWID(),@Now,N'REPORT-ADMIN-GRANT',@AuditUserGUID,@IP,@Now,@AuditUserGUID,@IP,0,
   MenuGUID,@RoleGUID,ApiGUID,NULL,NULL,N'/'+CONVERT(nvarchar(12),@MaxAccess+rn)+N'/',1,@MaxAccess+rn FROM Missing;
 
+ -- Assign this Report Admin role to precisely the selected existing user and organization.
+ -- Never revive a deleted or expired assignment without explicit Identity workflow review.
+ IF @UserGUID IS NOT NULL
+ BEGIN
+  IF (SELECT COUNT(*) FROM dbo.UserRole
+      WHERE UserGUID=@UserGUID AND RoleGUID=@RoleGUID AND OrgLocationGUID=@MembershipOrgGUID AND IsDelete=0)>1
+    THROW 51030,'Duplicate active UserRole rows need manual review.',1;
+  SELECT @MembershipGUID=GUID,@MembershipGkey=Gkey,@ActualMembershipExpiry=ExpireDate
+   FROM dbo.UserRole WHERE UserGUID=@UserGUID AND RoleGUID=@RoleGUID AND OrgLocationGUID=@MembershipOrgGUID AND IsDelete=0;
+  IF @MembershipGUID IS NOT NULL
+  BEGIN
+   IF @ActualMembershipExpiry<=SYSDATETIME()
+    THROW 51031,'Existing membership expired; renew it through the authorized Identity workflow.',1;
+   -- Existing valid membership is left intact even if the script is re-run.
+  END
+  ELSE
+  BEGIN
+   IF EXISTS(SELECT 1 FROM dbo.UserRole
+     WHERE UserGUID=@UserGUID AND RoleGUID=@RoleGUID AND OrgLocationGUID=@MembershipOrgGUID AND IsDelete=1)
+    THROW 51032,'Previously revoked membership exists; review/restore explicitly using Identity.',1;
+   IF NULLIF(@UserRoleSignSuffix,N'') IS NULL OR NULLIF(@IdentitySigningCulture,N'') IS NULL
+    THROW 51033,'New membership requires the real Identity UserRole signing suffix via private session and its culture.',1;
+   -- Fail closed unless the deployed Identity signature and culture can reproduce at
+   -- least one existing active signed membership. SQL FORMAT uses .NET culture; SQL Server
+   -- 2019+ UTF-8 collation is required to match the Identity UTF8 hashing contract.
+   IF NOT EXISTS(
+    SELECT 1 FROM (
+      SELECT TOP (64) GUID,UserGUID,RoleGUID,OrgLocationGUID,ExpireDate,Gkey,Sign
+      FROM dbo.UserRole WHERE IsDelete=0 AND Sign IS NOT NULL AND ExpireDate>SYSDATETIME()
+      ORDER BY Gkey DESC
+    ) u
+    CROSS APPLY (VALUES(
+      LOWER(CONVERT(nvarchar(36),u.GUID))+LOWER(CONVERT(nvarchar(36),u.UserGUID))+
+      LOWER(CONVERT(nvarchar(36),u.RoleGUID))+LOWER(CONVERT(nvarchar(36),u.OrgLocationGUID))+
+      FORMAT(u.ExpireDate,'G',@IdentitySigningCulture)+CONVERT(nvarchar(30),u.Gkey)+@UserRoleSignSuffix
+    )) p(SignInput)
+    WHERE u.Sign COLLATE Latin1_General_100_BIN2 =
+      LOWER(CONVERT(varchar(64),HASHBYTES('SHA2_256',
+         CONVERT(varchar(max),CONVERT(nvarchar(max),p.SignInput) COLLATE Latin1_General_100_BIN2_UTF8)),2))
+         COLLATE Latin1_General_100_BIN2
+   ) THROW 51034,'Cannot verify the deployed UserRole signing contract/culture; no changes committed.',1;
+   IF @MaxMembership>=9223372036854775805 THROW 51035,'UserRole Gkey range exhausted.',1;
+   SET @MembershipGUID=NEWID();
+   -- HEMO OnAdd uses a process-local allocator with two increments when initialized.
+   SET @MembershipGkey=@MaxMembership+2;
+   SET @ActualMembershipExpiry=COALESCE(@MembershipExpiresAt,CONVERT(datetime2(0),DATEADD(year,1,SYSDATETIME())));
+   IF @ActualMembershipExpiry<=SYSDATETIME() THROW 51036,'Membership expiry must be in the future.',1;
+   SET @MembershipSignInput=LOWER(CONVERT(nvarchar(36),@MembershipGUID))+LOWER(CONVERT(nvarchar(36),@UserGUID))+
+    LOWER(CONVERT(nvarchar(36),@RoleGUID))+LOWER(CONVERT(nvarchar(36),@MembershipOrgGUID))+
+    FORMAT(@ActualMembershipExpiry,'G',@IdentitySigningCulture)+CONVERT(nvarchar(30),@MembershipGkey)+@UserRoleSignSuffix;
+   SET @MembershipSign=LOWER(CONVERT(varchar(64),HASHBYTES('SHA2_256',
+     CONVERT(varchar(max),@MembershipSignInput COLLATE Latin1_General_100_BIN2_UTF8)),2));
+   IF @MembershipSign IS NULL OR LEN(@MembershipSign)<>64 THROW 51037,'Could not produce the verified Identity membership signature.',1;
+
+   INSERT dbo.UserRole(GUID,Created,ConvertID,CreatedBy,CreatedByIP,LastModified,LastModifiedBy,LastModifiedByIP,
+     IsDelete,UserGUID,RoleGUID,OrgLocationGUID,ExpireDate,Gkey,Sign)
+    VALUES(@MembershipGUID,@Now,N'REPORT-ADMIN-MEMBERSHIP',@AuditUserGUID,@IP,@Now,@AuditUserGUID,@IP,0,
+       @UserGUID,@RoleGUID,@MembershipOrgGUID,@ActualMembershipExpiry,@MembershipGkey,@MembershipSign);
+   -- Re-evaluate the exact persisted values (date type/precision may vary across Identity schemas).
+   IF NOT EXISTS(SELECT 1 FROM dbo.UserRole u WHERE u.GUID=@MembershipGUID AND u.IsDelete=0 AND
+    u.Sign COLLATE Latin1_General_100_BIN2=LOWER(CONVERT(varchar(64),HASHBYTES('SHA2_256',
+    CONVERT(varchar(max),CONVERT(nvarchar(max),LOWER(CONVERT(nvarchar(36),u.GUID))+
+      LOWER(CONVERT(nvarchar(36),u.UserGUID))+LOWER(CONVERT(nvarchar(36),u.RoleGUID))+
+      LOWER(CONVERT(nvarchar(36),u.OrgLocationGUID))+FORMAT(u.ExpireDate,'G',@IdentitySigningCulture)+
+      CONVERT(nvarchar(30),u.Gkey)+@UserRoleSignSuffix) COLLATE Latin1_General_100_BIN2_UTF8)),2))
+      COLLATE Latin1_General_100_BIN2)
+    THROW 51038,'Persisted membership signature does not match; rolled back.',1;
+   SET @MembershipSignInput=NULL; SET @MembershipSign=NULL; SET @MembershipCreated=1;
+  END;
+ END;
+
  COMMIT;
+ SELECT @UserGUID AS AssignedUserGUID,@MembershipGUID AS UserRoleGUID,@MembershipGkey AS UserRoleGkey,
+  @MembershipOrgGUID AS MembershipOrganizationGUID,@ActualMembershipExpiry AS MembershipExpiresAt,@MembershipCreated AS MembershipCreated;
  SELECT @RoleGUID AS ReportAdminRoleGUID,@RoleGkey AS RoleGkey,@RoleOrgGUID AS OrganizationGUID,
        @ReportSubsystemGUID AS ReportSubsystemGUID,(SELECT COUNT(*) FROM @ApiSpec) AS ReportApiCount,
        (SELECT COUNT(*) FROM @MenuSpec) AS MenuCountIncludingRoot,(SELECT COUNT(*) FROM @Links) AS ExpectedExplicitGrantCount;
