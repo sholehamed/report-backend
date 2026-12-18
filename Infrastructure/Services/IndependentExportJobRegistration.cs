@@ -36,7 +36,7 @@ public static class IndependentExportJobRegistration
     // retrying execution strategy, or request-bound dependencies), verified
     // Identity adapters and the shared font/browser services.
     public static IServiceCollection AddIndependentExportJobRuntime(this IServiceCollection services,
-        DbContextOptions<ApplicationDbContext> standaloneOptions)
+        DbContextOptions<ApplicationDbContext> standaloneOptions,IndependentExportOwner? restrictedOwner=null)
     {
         ArgumentNullException.ThrowIfNull(standaloneOptions);
         var core=standaloneOptions.FindExtension<CoreOptionsExtension>();
@@ -47,7 +47,7 @@ public static class IndependentExportJobRegistration
         services.AddScoped(_=>new IndependentExportJobMetadataContext(standaloneOptions));
         services.AddScoped(sp=>new IndependentExportJobRepository(
             sp.GetRequiredService<IndependentExportJobMetadataContext>().Db,
-            sp.GetRequiredService<TimeProvider>(),sp.GetRequiredService<IndependentExportQueuePolicy>()));
+            sp.GetRequiredService<TimeProvider>(),sp.GetRequiredService<IndependentExportQueuePolicy>(),restrictedOwner));
         services.AddScoped(sp=>new IndependentExportJobScopeFactory(standaloneOptions,
             sp.GetRequiredService<IIndependentExportIdentityAuthority>(),sp.GetRequiredService<IHostEnvironment>(),
             sp.GetRequiredService<IConfiguration>(),sp.GetRequiredService<IIndependentPrintFontRegistry>(),

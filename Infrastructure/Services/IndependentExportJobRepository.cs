@@ -10,13 +10,17 @@ namespace Infrastructure.Services;
 
 // Internal metadata repository. Use a fresh, dedicated context per operation scope.
 // Callers must establish current authorization independently. Not an HTTP service.
-public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeProvider clock,IndependentExportQueuePolicy? policy=null)
+public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeProvider clock,IndependentExportQueuePolicy? policy=null,IndependentExportOwner? restrictedOwner=null)
 {
     private static ServiceExeption Denied()=>new("درخواست خروجی گزارش معتبر نیست یا در دسترس نیست.");
     private readonly IndependentExportQueuePolicy capacity=(policy??new IndependentExportQueuePolicy()).Validate();
-    private IQueryable<IndependentExportJobRow> Rows=>db.IndependentExportJob.AsNoTracking();
-    private IQueryable<IndependentExportJobRow> Active=>Rows.Where(x=>x.Status=="Queued"||x.Status=="Running");
-    private IQueryable<IndependentExportJobRow> Running=>Rows.Where(x=>x.Status=="Running");
+    private IQueryable<IndependentExportJobRow> AllRows=>db.IndependentExportJob.AsNoTracking();
+    // A localhost worker may only claim, recover, mutate and clean its exact
+    // operator-selected owner. Capacity is still counted across the database.
+    private IQueryable<IndependentExportJobRow> Rows=>restrictedOwner==null?AllRows:
+        AllRows.Where(x=>x.UserGuid==restrictedOwner.User&&x.RoleGuid==restrictedOwner.Role&&x.OrganizationGuid==restrictedOwner.Organization);
+    private IQueryable<IndependentExportJobRow> Active=>AllRows.Where(x=>x.Status=="Queued"||x.Status=="Running");
+    private IQueryable<IndependentExportJobRow> Running=>AllRows.Where(x=>x.Status=="Running");
 
     private IQueryable<IndependentExportJobRow> Owned(IndependentExportOwner owner)
         =>Rows.Where(x=>x.UserGuid==owner.User&&x.RoleGuid==owner.Role&&x.OrganizationGuid==owner.Organization);
@@ -46,6 +50,7 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
     public async Task<IndependentExportJob> Enqueue(IndependentExportJobRequest request,CancellationToken ct=default)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if(restrictedOwner!=null&&request.Owner!=restrictedOwner)throw Denied();
         // Retry only known aborted transactions, never an unknown commit outcome.
         for(var attempt=0;;attempt++)
         {
@@ -220,7 +225,7 @@ public sealed class IndependentExportJobRepository(ApplicationDbContext db,TimeP
     {
         if(current.Id!=next.Id||!ReferenceEquals(current.Request,next.Request)||next.Revision!=current.Revision+1)throw Denied();
         var row=IndependentExportJobRowMapper.ToRow(next);
-        var changed=await db.IndependentExportJob.Where(x=>x.GUID==current.Id&&x.Revision==current.Revision)
+        var changed=await Rows.Where(x=>x.GUID==current.Id&&x.Revision==current.Revision)
             .ExecuteUpdateAsync(set=>set
                 .SetProperty(x=>x.Status,row.Status).SetProperty(x=>x.Revision,row.Revision)
                 .SetProperty(x=>x.Attempts,row.Attempts).SetProperty(x=>x.Lease,row.Lease)

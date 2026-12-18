@@ -1,7 +1,10 @@
+using Application.Core.Report_core.Queries;
 using Application.Common.Exceptions;
 using Application.Common.Utility.Security;
 using Application.Repository;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Builder;
+using Infrastructure.Services;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.FileProviders;
 using Microsoft.Extensions.Hosting;
@@ -61,6 +64,71 @@ public class LocalDevelopmentIdentityTests
         Assert.Throws<InvalidOperationException>(()=>LocalDevelopmentIdentityHost.Configure(config,new Env(),"http://127.0.0.1:1006","http://0.0.0.0:1007"));
         config["Report:LocalIdentity:RoleGuid"]=Guid.Empty.ToString();
         Assert.Throws<InvalidOperationException>(()=>Host(config,new Env()));
+    }
+
+    [Fact]
+    public void ActualHostFeaturesAreEnabledWithoutIdentityOrPermissionBypasses()
+    {
+        var config=Config(false);
+        config["Report:EnableDemoRole"]="false";
+        config["Report:EnableDemoOrganization"]="false";
+        config["Report:EnableIndependentVisualLayout"]="false";
+        config["ReportExport:Pdf:Enabled"]="false";
+        ReportFeatures.EnableAll(config);
+        foreach(var key in new[]{"Report:CatalogConnections:Enabled","Report:EnableCustomQueryPreview",
+            "Report:EnableIndependentVisualLayout","Report:EnableIndependentStreaming",
+            "ReportExport:Pdf:Enabled","ReportExport:Pivot:Http:Enabled",
+            "ReportExport:Jobs:Worker:Enabled","ReportExport:Jobs:StreamingPdf:AssemblyEnabled",
+            "ReportExport:Fonts:Sanitizer:RequireIsolationLauncher"})
+            Assert.True(config.GetValue<bool>(key),key);
+        Assert.False(config.GetValue<bool>(LocalDevelopmentIdentity.EnabledKey));
+        Assert.False(config.GetValue<bool>("Report:EnableDemoRole"));
+        Assert.False(config.GetValue<bool>("Report:EnableDemoOrganization"));
+        Assert.Empty(config.GetSection("Report:CustomQueryAuthorRoles").GetChildren());
+        Assert.Empty(config.GetSection("Report:CatalogConnections:AdminRoles").GetChildren());
+        Assert.Null(config["Report:CatalogConnections:EncryptionKey"]);
+    }
+
+    [Fact]
+    public void CompanyHostWithoutVerifiedAdaptersDoesNotRegisterAnExportWorker()
+    {
+        var builder=WebApplication.CreateBuilder(new WebApplicationOptions{EnvironmentName="Production"});
+        ReportFeatures.EnableAll(builder.Configuration);
+        ReportExportHost.Configure(builder,null);
+        Assert.DoesNotContain(builder.Services,x=>x.ServiceType==typeof(IIndependentExportIdentityAuthority));
+        Assert.DoesNotContain(builder.Services,x=>x.ServiceType==typeof(IIndependentExportAuthenticatedCaller));
+        Assert.DoesNotContain(builder.Services,x=>x.ServiceType==typeof(IndependentExportJobAdmission));
+        Assert.DoesNotContain(builder.Services,x=>x.ImplementationType==typeof(IndependentExportJobHostedService));
+    }
+
+    [Fact]
+    public async Task LocalExportAuthorityAndCallerNeverImpersonateAnotherOwner()
+    {
+        var config=Config();var env=new Env();var host=Host(config,env)!;
+        var accessor=new HttpContextAccessor();
+        var identity=new LocalExportIdentity(host,accessor,config,env);
+        var owner=new IndependentExportOwner(User,Role,Org);
+        Assert.Equal(owner,await identity.ResolveCurrent(owner,IndependentExportAccessOperation.Execute));
+        Assert.Null(await identity.ResolveCurrent(owner with{Organization=Guid.NewGuid()},IndependentExportAccessOperation.Execute));
+        Assert.Null(await identity.Resolve());
+        var forged=Request("/Report/IndependentExportJobs");
+        forged.User=new ClaimsPrincipal(new ClaimsIdentity(new[]{new Claim("Id",User.ToString())},"fake"));
+        accessor.HttpContext=forged;
+        Assert.Null(await identity.Resolve());
+        var login=Request("/Report/LocalIdentity/Login","POST",body:JsonSerializer.Serialize(new{username="local-admin",password=Password}));
+        await host.InvokeAsync(login,Block);
+        using var loginBody=await Json(login);
+        var call=Request("/Report/IndependentExportJobs",token:loginBody.RootElement.GetProperty("key").GetString());
+        await host.InvokeAsync(call,async ctx=>{
+            accessor.HttpContext=ctx;
+            Assert.Equal(owner,await identity.Resolve());
+        });
+        accessor.HttpContext=null;
+        config["Report:LocalIdentity:RoleGuid"]=Guid.NewGuid().ToString();
+        Assert.Null(await identity.ResolveCurrent(owner,IndependentExportAccessOperation.Execute));
+        config["Report:LocalIdentity:RoleGuid"]=Role.ToString();
+        env.EnvironmentName="Production";
+        Assert.Null(await identity.ResolveCurrent(owner,IndependentExportAccessOperation.Execute));
     }
 
     [Fact]

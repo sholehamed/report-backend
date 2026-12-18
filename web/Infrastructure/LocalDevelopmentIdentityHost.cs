@@ -16,6 +16,7 @@ public sealed class LocalDevelopmentIdentityHost
     private const string SessionPath = "/Report/LocalIdentity/Session";
     private const string LogoutPath = "/Report/LocalIdentity/Logout";
     private readonly LocalDevelopmentIdentity identity;
+    internal LocalDevelopmentIdentity Actor=>identity;
     private readonly byte[] passwordHash;
     private readonly Guid membership = Guid.NewGuid();
     private readonly object sync = new();
@@ -52,21 +53,14 @@ public sealed class LocalDevelopmentIdentityHost
         config["ValidIssuer"]="report-local-development";
         config["ValidAudience"]="report-local-development";
         config["IssuerSigningKey"]=Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-        // Preview/design features are available in this explicit local mode, but
-        // honor any existing explicit off switch and never grant data fields.
-        foreach(var feature in new[]{
-            "EnableCustomQueryDrafts","EnableCustomQueryMetadata","EnableCustomQueryPreview",
-            "EnableQueryReportDesigns","EnableComposedQueryPreview","EnableComposedReportDesigns",
-            "EnableReportParameterProfiles","EnableParameterTableLookups","EnableParameterViewLookups",
-            "EnableParameterFkSuggestions","EnableParameterCascades","EnableParameterQueryLookups","EnableParameterQueryInputBindings",
-            "EnableIndependentDatasetDesigns","EnableIndependentDatasetLookups","EnableIndependentTableLayouts",
-            "EnableTableFooterDatasetTotals","EnableIndependentPivotPreview","EnableIndependentLayoutExpressions","EnableIndependentVisualLayout"})
-            if(config["Report:"+feature]==null) config["Report:"+feature]="true";
         // An explicitly configured allowlist wins. Existing field grants and
         // organization predicates still apply to every query and saved report.
         if(!config.GetSection("Report:CustomQueryAuthorRoles").GetChildren().Any() &&
             config["Report:CustomQueryAuthorRoles"]==null)
             config["Report:CustomQueryAuthorRoles:0"]=actor.RoleGuid.ToString();
+        foreach(var list in new[]{"ReportExport:Fonts:AuthorRoles","ReportExport:Fonts:ReportUseRoles"})
+            if(!config.GetSection(list).GetChildren().Any()&&config[list]==null)
+                config[list+":0"]=actor.RoleGuid.ToString();
         return new LocalDevelopmentIdentityHost(actor,password);
     }
 

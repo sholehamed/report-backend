@@ -1,4 +1,6 @@
-﻿
+﻿using Web.Endpoints;
+using web.Infrastructure;
+
 using Infrastructure.Data;
 using web.Extensions;
 
@@ -11,6 +13,7 @@ if(args.Length>0&&args[0]==Web.Infrastructure.PdfRuntimePreflight.Command)
 }
 
 var builder = WebApplication.CreateBuilder(args);
+ReportFeatures.EnableAll(builder.Configuration);
 var localIdentity = web.Infrastructure.LocalDevelopmentIdentityHost.Configure(builder.Configuration,builder.Environment,
     Environment.GetEnvironmentVariable("Report_URL"),Environment.GetEnvironmentVariable("Report_GRPCUrl"));
 builder.Services.AddCors(options =>
@@ -28,6 +31,7 @@ builder.Services.AddCors(options =>
 builder.AddApplicationServices();
 builder.AddInfrastructureServices();
 builder.AddWebServices();
+ReportExportHost.Configure(builder,localIdentity);
 
 builder.Services.AddAuthentication()
    ;
@@ -71,6 +75,8 @@ app.MapAllGrpcServices();
 
 
 app.MapEndpoints();
+app.MapIndependentExportJobs();
+app.MapIndependentPivotExports();
 
 app.Run();
 
