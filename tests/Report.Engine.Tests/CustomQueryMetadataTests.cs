@@ -213,7 +213,16 @@ public class CustomQueryMetadataTests
             config[key]=new SqlConnectionStringBuilder(reader.ConnectionString){InitialCatalog="master"}.ConnectionString;
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
             config[key]=admin.ConnectionString;
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            // A SQL-authenticated administrator is supported; preview authorization is still separate.
+            if(admin.IntegratedSecurity)
+                await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            else
+            {
+                var adminVerified=await service.Verify(first.QueryGuid,first.RevisionGuid,values);
+                Assert.True(adminVerified.MetadataVerified);
+                Assert.False(adminVerified.ExecutionAllowed);
+                Assert.Equal(3,adminVerified.Columns.Count);
+            }
             config[key]=reader.ConnectionString;
 
             var designs=new QueryReportDesignService(db,service,config);
