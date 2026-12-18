@@ -7,11 +7,16 @@ using Application.Core.Permission_core;
 namespace Application.Core.Report_core.Queries;
 
 public sealed record DesignerPosition(double X,double Y,double? Width=null,double? Height=null);
-public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null,Dictionary<Guid,RelatedSelection>? RelatedSelections=null);
+public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null,Dictionary<Guid,RelatedSelection>? RelatedSelections=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LegacyPivotRequest? Pivot=null);
 public sealed record RelatedSelectionSummary(int? Limit,int ConditionCount);
-public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings,Dictionary<Guid,RelatedSelectionSummary>? RelatedSummary=null);
+public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings,Dictionary<Guid,RelatedSelectionSummary>? RelatedSummary=null)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public LegacyPivotRequest? SavedPivot{get;init;}
+}
 public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
-public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode):IRequest<DesignerSettingsDto>;
+public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode,LegacyPivotUpdate? PivotUpdate=null):IRequest<DesignerSettingsDto>;
 
 public static class DesignerSettingsDocument
 {
@@ -37,7 +42,7 @@ public static class DesignerSettingsDocument
     }
 }
 
-public sealed class DesignerSettingsService(IApplicationDbContext db,ReportFieldPolicy policy,OutputColumnsService outputs)
+public sealed class DesignerSettingsService(IApplicationDbContext db,ReportFieldPolicy policy,OutputColumnsService outputs,ISender sender)
 {
     private static DesignerSettingsDto Dto(Report report,IReadOnlySet<Guid> ids)
     {
@@ -68,7 +73,25 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
         var ids=joins.Select(j=>j.GUID).ToHashSet();ids.Add(Guid.Empty);
         var output=await outputs.Read(cmd.ReportGuid,ct);
         if(output.HiddenColumnCount>0)throw new ServiceExeption("ویرایش تنظیمات با نقش جاری مجاز نیست.");
-        var current=Dto(report,ids).Settings with{RelatedSelections=DesignerSettingsDocument.Read(report.DesignerSettingsJson).RelatedSelections};
+        var stored=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
+        var current=Dto(report,ids).Settings with{RelatedSelections=stored.RelatedSelections,Pivot=stored.Pivot};
+        if(cmd.PivotUpdate is {} change)
+        {
+            if(cmd.Positions!=null||cmd.JoinGuid.HasValue||cmd.JoinMode!=null||
+                (change.Remove?(change.Definition!=null||(change.Filters?.Count??0)>0):change.Definition==null))
+                throw new ServiceExeption("درخواست ذخیره جدول متقاطع معتبر نیست.");
+            if(change.Remove)current=current with{Pivot=null};
+            else
+            {
+                var compiled=await sender.Send(new ReportGetQueryQuery(cmd.ReportGuid,change.Filters),ct);
+                var definition=change.Definition??throw new ServiceExeption("طرح جدول متقاطع معتبر نیست.");
+                _=LegacyReportPivot.SelectColumns(compiled.Columns,definition);
+                current=current with{Pivot=definition with{Measures=definition.Measures.Select(m=>m with{Label=m.Label.Trim()}).ToArray()}};
+            }
+            report.DesignerSettingsJson=DesignerSettingsDocument.Write(current);
+            try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است؛ بازخوانی کنید.");}
+            return Dto(report,ids) with{SavedPivot=current.Pivot};
+        }
         if(cmd.Positions==null&&!cmd.JoinGuid.HasValue)throw new ServiceExeption("تغییری ارسال نشده است.");
         if(cmd.Positions!=null)
         {

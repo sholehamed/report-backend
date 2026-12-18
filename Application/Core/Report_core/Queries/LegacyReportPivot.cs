@@ -12,6 +12,8 @@ public sealed record LegacyPivotMeasure(Guid MeasureGuid,string Label,string Ope
 public sealed record LegacyPivotRequest(IReadOnlyList<Guid> RowOutputGuids,IReadOnlyList<Guid> ColumnOutputGuids,
     IReadOnlyList<LegacyPivotMeasure> Measures,bool RowSubtotals=false,bool ColumnSubtotals=false);
 
+public sealed record LegacyPivotUpdate(bool Remove,LegacyPivotRequest? Definition=null,IReadOnlyList<RuntimeValue>? Filters=null);
+
 public static class LegacyReportPivot
 {
     private static ServiceExeption Denied()=>new("ساخت جدول متقاطع گزارش امکان‌پذیر نیست؛ ستون‌ها، نوع مقادیر و حجم داده را بررسی کنید.");
@@ -51,6 +53,13 @@ public static class LegacyReportPivot
         return result.AsReadOnly();
     }
 
+    // A stale or inaccessible saved definition never prevents normal report execution.
+    public static LegacyPivotRequest? Visible(IReadOnlyList<TableConfig> columns,LegacyPivotRequest? saved)
+    {
+        if(saved==null)return null;
+        try{_=SelectColumns(columns,saved);return saved;}
+        catch(ServiceExeption){return null;}
+    }
     public static string BuildSql(string compiledSql,IReadOnlyList<TableConfig> columns)
     {
         if(columns.Count==0||string.IsNullOrWhiteSpace(compiledSql))throw Denied();

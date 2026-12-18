@@ -306,12 +306,82 @@ public class BaselineHttpSqlTests
                     Assert.False(normal.RootElement.TryGetProperty("pivot",out _));
                     Assert.Equal(2,normal.RootElement.GetProperty("data").GetArrayLength());
                 }
+                // Persist only the validated definition and export the saved version using current filters.
+                string pivotRevision;
+                using(var normal=await ReadJoined())
+                    pivotRevision=normal.RootElement.GetProperty("pivotRevision").GetString()!;
+                var savePivotCommand=new SaveDesignerSettingsCommand(joinedReport.GUID,pivotRevision,null,null,null,new LegacyPivotUpdate(false,pivotRequest));
+                using var pivotSavedResponse=await http.PutAsJsonAsync(settingsUrl,savePivotCommand);
+                pivotSavedResponse.EnsureSuccessStatusCode();
+                var persistedPivot=(await pivotSavedResponse.Content.ReadFromJsonAsync<DesignerSettingsDto>())!;
+                Assert.NotNull(persistedPivot.SavedPivot);
+                Assert.NotEqual(pivotRevision,persistedPivot.Revision);
+                using var stalePivotSave=await http.PutAsJsonAsync(settingsUrl,savePivotCommand);
+                Assert.Equal(HttpStatusCode.BadRequest,stalePivotSave.StatusCode);
+                using(var normal=await ReadJoined())
+                {
+                    Assert.Equal(persistedPivot.Revision,normal.RootElement.GetProperty("pivotRevision").GetString());
+                    Assert.Equal(idColumn.Guid,normal.RootElement.GetProperty("savedPivot").GetProperty("rowOutputGuids")[0].GetGuid());
+                    Assert.Equal(2,normal.RootElement.GetProperty("data").GetArrayLength());
+                }
+                var savedPivotRevision=persistedPivot.Revision;
+                using(var storedPreview=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,savedPivotRevision}))
+                {
+                    storedPreview.EnsureSuccessStatusCode();
+                    var actual=(await storedPreview.Content.ReadFromJsonAsync<ReportPreviewDto>())!;
+                    Assert.Equal(new[]{"2","10"},actual.Pivot!.GrandTotals);
+                    Assert.Equal(savedPivotRevision,actual.PivotRevision);
+                }
+                using(var mixed=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,pivot=pivotRequest,savedPivotRevision}))
+                    Assert.Equal(HttpStatusCode.BadRequest,mixed.StatusCode);
+                using(var storedCsv=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/csv",new{savedPivotRevision}))
+                {
+                    storedCsv.EnsureSuccessStatusCode();
+                    var csvPivotText=await storedCsv.Content.ReadAsStringAsync();
+                    Assert.Contains("جمع کل",csvPivotText);
+                    Assert.Contains("10",csvPivotText);
+                }
+                using(var storedExcel=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/xlsx",new{savedPivotRevision}))
+                {
+                    storedExcel.EnsureSuccessStatusCode();
+                    using var matrixZip=new ZipArchive(await storedExcel.Content.ReadAsStreamAsync());
+                    Assert.NotNull(matrixZip.GetEntry("xl/worksheets/sheet1.xml"));
+                }
+                using(var storedPdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision}))
+                {
+                    storedPdf.EnsureSuccessStatusCode();
+                    var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
+                    Assert.Equal(3,matrixPdf.Rows.Count);
+                    Assert.Contains("10",matrixPdf.Rows.Last());
+                }
+                using(var forgedSave=await http.PutAsJsonAsync(settingsUrl,savePivotCommand with{
+                    Revision=savedPivotRevision,PivotUpdate=new LegacyPivotUpdate(false,pivotRequest with{RowOutputGuids=new[]{joinedKey.GUID}})}))
+                    Assert.Equal(HttpStatusCode.BadRequest,forgedSave.StatusCode);
+                using(var layoutChanged=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
+                    savedPivotRevision,new(){[join.GUID]=new(360,20,400,300)},null,null)))
+                    layoutChanged.EnsureSuccessStatusCode();
+                using(var staleExport=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/csv",new{savedPivotRevision}))
+                    Assert.Equal(HttpStatusCode.BadRequest,staleExport.StatusCode);
+                using(var normal=await ReadJoined())
+                {
+                    Assert.True(normal.RootElement.TryGetProperty("savedPivot",out _));
+                    savedPivotRevision=normal.RootElement.GetProperty("pivotRevision").GetString()!;
+                }
                 var countColumn=new OutputColumnDefinition(Guid.NewGuid(),joinedRank.GUID,"formula","تعداد نتایج معتبر",null,
                     Formula:new ReportFormula("countWhere",null,new(){new(joinedRank.GUID,"gt",new(){"5"},new(){new("toInteger",new())})}));
                 using var countSaved=await http.PutAsJsonAsync(designerUrl,new SaveDesignerOutputCommand(joinedReport.GUID,savedOutput.Revision,new(){countColumn}));
                 countSaved.EnsureSuccessStatusCode();
                 using(var joined=await ReadJoined())
+                {
                     Assert.Equal(1m,Assert.Single(joined.RootElement.GetProperty("data").EnumerateArray()).GetProperty(OutputColumnDocument.Alias(countColumn.Guid)).GetDecimal());
+                    Assert.False(joined.RootElement.TryGetProperty("savedPivot",out _));
+                    savedPivotRevision=joined.RootElement.GetProperty("pivotRevision").GetString()!;
+                }
+                using(var staleDefinition=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/csv",new{savedPivotRevision}))
+                    Assert.Equal(HttpStatusCode.BadRequest,staleDefinition.StatusCode);
+                using(var removed=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
+                    savedPivotRevision,null,null,null,new LegacyPivotUpdate(true))))
+                    removed.EnsureSuccessStatusCode();
                 using var originalAgain=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters});
                 originalAgain.EnsureSuccessStatusCode();
                 using(var originalBody=JsonDocument.Parse(await originalAgain.Content.ReadAsStringAsync()))
