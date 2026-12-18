@@ -116,16 +116,39 @@ pwsh -File .\Verify-ReportOpenApi.ps1 -BaseUrl http://127.0.0.1:1006
 1. در SSMS دیتابیس Identity را انتخاب و backup کنید. فایل
    Report-Identity-Admin-Seed.sql با Apply=0، پیش‌فرض فقط SELECT می‌زند و inventory
    منو/API/Role/SubSystem/OrgLocation را نشان می‌دهد.
-2. ExpectedDatabase، AuditUserGUID (ادمین انجام‌دهنده تغییر)،
+2. ExpectedDatabase، AuditUserGUID (ادمین انجام‌دهنده تغییر)، UserGUID (کاربر موجود هدف)،
    ReportSubsystemGUID (زیرسیستم اختصاصی گزارش؛ نه GUID Identity) و RoleOrgGUID
    (سازمان واقعی) را مشخص کنید. برای نقش عمداً سراسری AllowGlobalRole=1.
    اگر زیرسیستم وجود ندارد، یک GUID اختصاصی جدید انتخاب کنید و CreateSubsystem=1،
    ReportHost و ReportPort مطابق مسیر قابل دسترسی از Gateway را بدهید.
    در صورت وجود زیرسیستم، اسکریپت آن را تغییر نمی‌دهد.
+   اگر UserGUID مشخص شود، UserRole برای همان کاربر و سازمان هم ساخته می‌شود.
+   MembershipOrgGUID به‌صورت پیش‌فرض RoleOrgGUID است؛ برای نقش جهانی حتماً
+   سازمان عضویت مشخص شود. MembershipExpiresAt در صورت NULL یک سال بعد،
+   طبق زمان محلی SQL Server است (اگر زمان محلی Identity متفاوت است تاریخ صریح بدهید).
+   برای ایجاد **عضویت جدید**، پسوند واقعی امضای UserRole.GetSign در سورس/تنظیمات
+   Identity شرکت و فرهنگ واقعی Identity لازم است؛ کلید JWT جایگزین آن نیست.
+   مقدار را فقط در نشست خصوصی و مجاز SSMS (ترجیحاً با binding پارامتر از ابزار امن)
+   تنظیم کنید، هرگز در Git/چت یا script ذخیره‌شده قرار ندهید:
+   ```sql
+   EXEC sys.sp_set_session_context
+       @key=N'ReportUserRoleSignSuffix',
+       @value=N'<actual Identity UserRole signing suffix>';
+   ```
+   در فایل SQL، IdentitySigningCulture را با فرهنگ واقعی Identity یکی کنید
+   (پیش‌فرض en-US). اسکریپت با SQL Server 2019+ یک عضویت فعال موجود را دوباره
+   hash می‌کند تا سازگاری فرمول/پسوند/فرهنگ تأیید شود؛ اگر مطابقت پیدا نشود،
+   کل transaction rollback می‌شود. در پایان نشست مقدار session context را پاک کنید:
+   ```sql
+   EXEC sys.sp_set_session_context @key=N'ReportUserRoleSignSuffix',@value=NULL;
+   ```
 3. پس از تأیید manifest و schema، ConfirmLiveSwagger=1 و Apply=1؛ در maintenance
    window اجرا شود (جدول‌های IAM قفل انحصاری می‌گیرند تا MAX+1 با writerهای دیگر
-   تداخل نکند). عملیات یک transaction است و در خطا rollback. اجرای مجدد فقط
-   لینک‌های فقدان‌یافته را اضافه می‌کند؛ دسترسی soft-deleted را احیا نمی‌کند.
+   تداخل نکند). قبل از Apply در صورت انتساب کاربر، تمام writerهای Identity را
+   متوقف کنید و تمام instanceها را پس از پایان restart کنید: HEMO حافظه process-local
+   برای Gkey عضویت دارد. عملیات یک transaction است و در خطا rollback.
+   اجرای مجدد فقط لینک‌های فقدان‌یافته را اضافه می‌کند؛ عضویت فعال موجود را
+   تغییر نمی‌دهد و دسترسی soft-deleted/عضویت لغوشده یا منقضی را احیا نمی‌کند.
 4. نتیجه: نقش ادمین گزارش‌ساز با Gkey غیررزرو، 23 منو/route (8 صفحه visible
    زیر root و فرم‌های hidden)، 176 API واقعی، MenuApi و RoleAccess صریح
    (نه مجوز کل منو). APIهای جدید private/intranet-only و logging payload خاموش
@@ -133,9 +156,12 @@ pwsh -File .\Verify-ReportOpenApi.ps1 -BaseUrl http://127.0.0.1:1006
    GET /Identity/Role/FindAll را برای صفحه مجوز فیلدها اضافه می‌کند؛ اگر Identity
    policy دیگری دارد آن را جداگانه بازبینی و در صورت لزوم 0 کنید. هیچ دسترسی
    به مدیریت سایر نقش‌ها/کاربران یا endpointهای HEMO اضافه نمی‌شود.
-5. GUID خروجی ReportAdminRoleGUID را یادداشت کنید. کاربر واقعی را **در خود Identity**
-   به نقش و سازمان انتساب دهید؛ UserRole دارای Sign، ExpireDate و Gkey عضویت است
-   و این SQL عمداً آن را نمی‌سازد. پس از Seed از مسیر معمول Identity تنظیمات
+5. GUID خروجی ReportAdminRoleGUID را یادداشت کنید. اگر UserGUID وارد شده باشد،
+   خروجی UserRoleGUID، UserRoleGkey، MembershipOrganizationGUID، MembershipExpiresAt
+   و MembershipCreated نیز دارد؛ کاربر جداگانه نیاز به انتساب نقش ندارد.
+   اگر UserGUID خالی است، فقط نقش provision می‌شود. در صورت عدم تطابق امضا
+   با Identity شرکت، ابتدا قرارداد واقعی را بررسی کنید؛ رکورد بدون Sign یا
+   با Sign جعلی نسازید. پس از Seed از مسیر معمول Identity تنظیمات
    Gateway را refresh/publish کنید (در HEMO-ASD UpateApiList وجود دارد؛ روش شرکت
    را تأیید کنید، زیرا عملیات sync ممکن است سایر subsystemهای active را هم
    تغییر دهد). سپس logout/login، انتخاب نقش و مسیر /Report را بررسی کنید.
