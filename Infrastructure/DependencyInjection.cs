@@ -61,6 +61,8 @@ public static class DependencyInjection
             new SqlConnection(SqlConnectionString()));
 
 
+        builder.Services.AddScoped<CatalogQueryConnectionResolver>();
+        builder.Services.AddScoped<Application.Core.SqlDatabase_core.ICatalogConnectionAdministration,CatalogConnectionAdministration>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryMetadataVerifier,CustomQueryMetadataVerifier>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.CustomQueryMetadataService>();
         builder.Services.AddScoped<Application.Core.Report_core.Queries.ICustomQueryCompositionVerifier,CustomQueryMetadataVerifier>();

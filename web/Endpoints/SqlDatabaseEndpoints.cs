@@ -1,5 +1,6 @@
 
 using Application.Common.Models;
+using Application.Core.SqlDatabase_core;
 using Application.Core.SqlDatabase_core.Commands.CreateSqlDatabase;
 using Application.Core.SqlDatabase_core.Commands.UpdateSqlDatabase;
 using Application.Core.SqlDatabase_core.Commands.DeleteSqlDatabase;
@@ -21,8 +22,35 @@ public class SqlDatabase : EndpointGroupBase
             .MapPut(UpdateSqlDatabase)
             .MapGet(GetSqlDatabaseById, "{Guid}")
             .MapDelete(DeleteSqlDatabase, "{Guid}")
+            .MapGet(CustomConnectionAccess,"CustomConnection/Access")
+            .MapGet(CustomConnectionRead,"CustomConnection/{catalogGuid}")
+            .MapPut(CustomConnectionSave,"CustomConnection/{catalogGuid}")
+            .MapPost(CustomConnectionTest,"CustomConnection/{catalogGuid}/Test")
               ;
     }
+    // No password/ciphertext is serialized in any response. Request commands
+    // use ISensitiveRequest so the generic MediatR behaviours never log them.
+    public async Task<Ok<CatalogConnectionAccess>> CustomConnectionAccess(ISender sender,HttpContext context,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new CatalogConnectionAccessQuery(),ct));
+    }
+    public async Task<Ok<CatalogConnectionSettings>> CustomConnectionRead(ISender sender,HttpContext context,Guid catalogGuid,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new CatalogConnectionReadQuery(catalogGuid),ct));
+    }
+    public async Task<Ok<CatalogConnectionSettings>> CustomConnectionSave(ISender sender,HttpContext context,Guid catalogGuid,CatalogConnectionInput input,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new CatalogConnectionSaveCommand(catalogGuid,input),ct));
+    }
+    public async Task<Ok<CatalogConnectionTestResult>> CustomConnectionTest(ISender sender,HttpContext context,Guid catalogGuid,CatalogConnectionInput input,CancellationToken ct)
+    {
+        context.Response.Headers.CacheControl="no-store";
+        return TypedResults.Ok(await sender.Send(new CatalogConnectionTestCommand(catalogGuid,input),ct));
+    }
+
 [OpenApiOperation( "","   لیست انتخابی دیتابیس ها")]
     public async Task<Ok<List<SqlDatabaseCmbDTO>>> SqlDatabaseCmb(ISender sender)
     {

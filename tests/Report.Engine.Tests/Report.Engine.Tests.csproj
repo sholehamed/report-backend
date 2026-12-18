@@ -9,6 +9,7 @@
     <ProjectReference Include="../../web/web.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../docs/sql/RPT-46-catalog-query-connections.sql" Link="RPT-46-catalog-query-connections.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-45-upgrade-existing-report.sql" Link="RPT-45-upgrade-existing-report.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-04-permission.sql" Link="RPT-04-permission.sql" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../docs/sql/RPT-31B-custom-query-storage.sql" Link="RPT-31B-custom-query-storage.sql" CopyToOutputDirectory="PreserveNewest" />
