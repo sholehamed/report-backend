@@ -8,11 +8,11 @@ using Dapper;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record ExportRequest(List<RuntimeValue>? Filters);
-public sealed record ExportReportQuery(Guid ReportGuid,string Format,IReadOnlyList<RuntimeValue>? Filters):IRequest<ReportExportResult>;
+public sealed record ExportRequest(List<RuntimeValue>? Filters,string? SavedPivotRevision=null);
+public sealed record ExportReportQuery(Guid ReportGuid,string Format,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ReportExportResult>;
 public sealed record ReportExportResult(Stream Content,string ContentType,string FileName);
 public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IReadOnlyList<string[]> Rows);
-public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters):IRequest<ExportPdfData>;
+public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ExportPdfData>;
 
 public sealed class ReportExportService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository repository)
 {
@@ -56,9 +56,44 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         }
         return(title,columns,rows);
     }
-    public async Task<ReportExportResult> Export(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private async Task<IndependentSavedPivotPreview> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    {
+        if(revision.Length!=64||!revision.All(Uri.IsHexDigit))throw new ServiceExeption("نسخه جدول متقاطع معتبر نیست.");
+        var preview=await execution.Read(id,1,1,ct,filters,savedPivotRevision:revision);
+        if(preview.Pivot==null||preview.PivotRevision!=revision)throw new ServiceExeption("جدول متقاطع در دسترس نیست.");
+        return new(id,Guid.ParseExact(revision[..32],"N"),preview.Pivot);
+    }
+    private async Task<ReportExportResult> PivotFile(Guid id,string format,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    {
+        var saved=await SavedPivot(id,revision,filters,ct);
+        var bytes=format=="xlsx"?IndependentPivotExcel.Render(saved,ct):IndependentPivotCsv.Render(saved,ct);
+        await execution.RequirePivotRevision(id,revision,ct);
+        ct.ThrowIfCancellationRequested();
+        return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
+            "pivot-"+id.ToString("N")+"."+format);
+    }
+    private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    {
+        var saved=await SavedPivot(id,revision,filters,ct);
+        var matrix=new List<string?[]>();
+        IndependentPivotMatrix.Visit(saved,row=>matrix.Add(row),ct);
+        // Keep the existing ordinary PDF renderer and its size limits.
+        var headers=matrix[0].Zip(matrix[1],(a,b)=>string.IsNullOrEmpty(b)?a??"":(a??"")+" / "+b).ToArray();
+        if(matrix.Count-2>RowLimit("pdf",headers.Length))throw new ServiceExeption("حجم جدول متقاطع برای PDF بیش از حد مجاز است.");
+        var rows=matrix.Skip(2).Select(r=>r.Select(v=>v??"—").ToArray()).ToArray();
+        if(headers.Concat(rows.SelectMany(r=>r)).Any(v=>v.Length>1024)||
+            headers.Concat(rows.SelectMany(r=>r)).Sum(v=>(long)v.Length)>1_500_000)
+            throw new ServiceExeption("حجم متن جدول متقاطع برای PDF بیش از حد مجاز است.");
+        var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
+            ??throw new ServiceExeption("گزارش یافت نشد.");
+        await execution.RequirePivotRevision(id,revision,ct);
+        ct.ThrowIfCancellationRequested();
+        return new(title+" - جدول متقاطع",headers,rows);
+    }
+    public async Task<ReportExportResult> Export(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null)
     {
         if(format is not ("xlsx" or "csv"))throw new ServiceExeption("فرمت خروجی معتبر نیست.");
+        if(savedPivotRevision!=null)return await PivotFile(id,format,savedPivotRevision,filters,ct);
         var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
         var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
@@ -93,19 +128,20 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         }
         catch { await content.DisposeAsync(); throw; }
     }
-    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null)
     {
+        if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct);
         var data=await Read(id,"pdf",filters,ct);
         return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList());
     }
 }
 public sealed class ExportReportHandler(ReportExportService service):IRequestHandler<ExportReportQuery,ReportExportResult>
 {
-    public Task<ReportExportResult> Handle(ExportReportQuery request,CancellationToken ct)=>service.Export(request.ReportGuid,request.Format,request.Filters,ct);
+    public Task<ReportExportResult> Handle(ExportReportQuery request,CancellationToken ct)=>service.Export(request.ReportGuid,request.Format,request.Filters,ct,request.SavedPivotRevision);
 }
 public sealed class ExportPdfHandler(ReportExportService service):IRequestHandler<ExportPdfQuery,ExportPdfData>
 {
-    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct);
+    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct,request.SavedPivotRevision);
 }
 
 public static class ReportExportWriter

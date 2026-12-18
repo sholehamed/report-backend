@@ -281,13 +281,13 @@ public class Report : EndpointGroupBase
     public async Task<IResult> Export(ISender sender,Guid reportGuid,string format,ExportRequest request,HttpContext context,CancellationToken ct)
     {
         context.Response.Headers.CacheControl="no-store";
-        var file=await sender.Send(new ExportReportQuery(reportGuid,format,request.Filters),ct);
+        var file=await sender.Send(new ExportReportQuery(reportGuid,format,request.Filters,request.SavedPivotRevision),ct);
         return Results.File(file.Content,file.ContentType,file.FileName);
     }
     public async Task<Ok<Application.Core.Report_core.Queries.ExportPdfData>> ExportPdfData(ISender sender,Guid reportGuid,ExportRequest request,HttpContext context,CancellationToken ct)
     {
         context.Response.Headers.CacheControl="no-store";
-        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters),ct));
+        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters,request.SavedPivotRevision),ct));
     }
 
     public sealed record ChartFilterRequest(Guid? ChartGuid,List<RuntimeValue>? Filters);
@@ -336,7 +336,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<OutputColumnsDto>> SaveOutputColumns(ISender sender,SaveOutputColumnsCommand command,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<ReportPreviewDto>> Preview(ISender sender,Guid reportGuid,ReportGetResultQuery request,CancellationToken ct)
-        => TypedResults.Ok(SemanticLabels.Preview(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize,request.Filters,request.Pivot),ct)));
+        => TypedResults.Ok(SemanticLabels.Preview(await sender.Send(new ReportPreviewQuery(reportGuid,request.PageNumber,request.PageSize,request.Filters,request.Pivot,request.SavedPivotRevision),ct)));
 
     public async Task<Ok<OutputDesignDto>> GetOutputDesign(ISender sender,Guid reportGuid,CancellationToken ct)
         => TypedResults.Ok(await sender.Send(new GetOutputDesignQuery(reportGuid),ct));
