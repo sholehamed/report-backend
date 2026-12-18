@@ -85,11 +85,37 @@ public class ScopedCustomQueryCompilerTests
         Assert.Throws<ServiceExeption>(()=>f.Compile(draft with{Parameters=new[]{P("@p","text")}},new Dictionary<string,string?>{{"@p","1"}}));
         var system=f.Draft("SELECT Id FROM dbo.LabRows WHERE Score = @p",P("@p",source:"system"));
         Assert.Throws<ServiceExeption>(()=>f.Compile(system));
-        f.Table.EnableOrgLocationFilter=false;
+        f.Table.EnableOrgLocationFilter=true;f.Table.OrgLocationColumn="Missing";
         Assert.Throws<ServiceExeption>(()=>f.Compile(draft,new Dictionary<string,string?>{{"@p","1"}}));
-        f.Table.EnableOrgLocationFilter=null;
+        f.Table.EnableOrgLocationFilter=null;f.Table.OrgLocationColumn=null;
         Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,f.Physical with{ObjectType="View"},f.Grants,f.Org,new Dictionary<string,string?>{{"@p","1"}}));
         Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,f.Physical,f.Grants,Guid.Empty,new Dictionary<string,string?>{{"@p","1"}}));
+    }
+
+    [Theory]
+    [InlineData(false,false)]
+    [InlineData(true,false)]
+    [InlineData(false,true)]
+    [InlineData(true,true)]
+    public void ExplicitOptOutAllowsAbsentColumnsAndOnlyAppliesRemainingPolicies(bool orgOff,bool deleteOff)
+    {
+        var f=new Fixture();
+        f.Table.EnableOrgLocationFilter=orgOff?false:null;
+        f.Table.EnableSoftDeleteFilter=deleteOff?false:null;
+        var physical=f.Physical with{Columns=f.Physical.Columns.Where(c=>
+            !(orgOff&&c.ColumnName=="OrgLocationGUID")&&!(deleteOff&&c.ColumnName=="IsDeleted")).ToArray()};
+        var draft=f.Draft("SELECT Id FROM dbo.LabRows");
+        var plan=ScopedCustomQueryCompiler.Compile(draft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>());
+        Assert.Equal(!orgOff,plan.Sql.Contains("[q].[OrgLocationGUID] = @CurrentOrgLocationGUID"));
+        Assert.Equal(!deleteOff,plan.Sql.Contains("[q].[IsDeleted] = 0"));
+        Assert.Equal(!orgOff||!deleteOff,plan.Sql.Contains(" WHERE "));
+        Assert.Equal(!orgOff,plan.Parameters.ParameterNames.Contains("CurrentOrgLocationGUID"));
+        Assert.Equal(orgOff?"":"@CurrentOrgLocationGUID uniqueidentifier",plan.ParameterDeclarations);
+        var filtered=f.Draft("SELECT Id FROM dbo.LabRows WHERE Id = @p",P("@p"));
+        var withParameter=ScopedCustomQueryCompiler.Compile(filtered,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>{{"@p","7"}});
+        Assert.Contains(" WHERE ",withParameter.Sql);Assert.Contains("[q].[Id] = @queryParam0",withParameter.Sql);
+        if(orgOff){f.Table.EnableOrgLocationFilter=null;Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>()));f.Table.EnableOrgLocationFilter=false;}
+        if(deleteOff){f.Table.EnableSoftDeleteFilter=null;Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,f.Table,physical,f.Grants,f.Org,new Dictionary<string,string?>()));}
     }
 
     [Fact]

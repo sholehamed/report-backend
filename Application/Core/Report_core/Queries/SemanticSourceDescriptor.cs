@@ -63,7 +63,9 @@ public sealed class SemanticSourceDescriptorHandler(IApplicationDbContext db,Rep
             info=(await metadata.ReadAsync(new[]{reference},ct))[reference];
             var filters=SqlSourceMetadata.ResolveFilters(info,source);
             sourceEligible=info.Schema==source.Schema&&info.Name==source.EnName&&
-                filters.Organization?.LookupUnsupported==false&&filters.Deleted?.LookupUnsupported==false;
+                filters.HasRequiredFilters(source)&&
+                (filters.Organization==null||filters.Organization.LookupUnsupported==false)&&
+                (filters.Deleted==null||filters.Deleted.LookupUnsupported==false);
         }
         catch(ServiceExeption){throw new ServiceExeption("ساختار یا تنظیمات منبع اطلاعاتی معتبر نیست.");}
         catch(DbException){throw new ServiceExeption("ساختار یا تنظیمات منبع اطلاعاتی معتبر نیست.");}
