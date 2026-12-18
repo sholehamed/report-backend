@@ -35,6 +35,32 @@ public class ScopedCustomQueryCompilerTests
         =>new(name,"پارامتر",type,required,source);
 
     [Fact]
+    public void VerifiedProjectionUsesBaseTableAndIntersectsGrants()
+    {
+        var f=new Fixture();
+        var view=new Table{SqlDatabaseGUID=f.Table.SqlDatabaseGUID,Schema="dbo",EnName="LabView",Name="نما",KeyName="Id"};
+        var viewPhysical=new SqlSourceInfo("View","dbo","LabView",f.Physical.Columns.Where(c=>c.ColumnName!="Secret").ToArray());
+        var viewGrants=new[]{"Id","Category","Score"}.Select(n=>new Field{TableGUID=view.GUID,EnName=n,Name=n,FieldType="int"}).ToArray();
+        var draft=f.Draft("SELECT Category, COUNT(Score) AS Total FROM dbo.LabView WHERE Id >= @min GROUP BY Category",P("@min"));
+        var values=new Dictionary<string,string?>{{"@min","5"}};
+        ScopedQueryPlan Compile(IReadOnlyCollection<Field> baseGrants)=>ScopedCustomQueryCompiler.CompileProjectionView(
+            draft,view,viewPhysical,viewGrants,f.Table,f.Physical,baseGrants,f.Org,values);
+        var plan=Compile(f.Grants);
+        Assert.Contains("FROM [dbo].[LabRows] AS [q]",plan.Sql);
+        Assert.DoesNotContain("LabView",plan.Sql);
+        Assert.Contains("[q].[OrgLocationGUID] = @CurrentOrgLocationGUID",plan.Sql);
+        Assert.Contains("[q].[IsDeleted] = 0",plan.Sql);
+        Assert.Equal(f.Org,plan.Parameters.Get<Guid>("CurrentOrgLocationGUID"));
+        Assert.Equal(5L,plan.Parameters.Get<long>("queryParam0"));
+        // Unproven views stay prohibited on the normal compiler entry point.
+        Assert.Throws<ServiceExeption>(()=>ScopedCustomQueryCompiler.Compile(draft,view,viewPhysical,viewGrants,f.Org,values));
+        foreach(var name in new[]{"Category","Score","Id"})
+            Assert.Throws<ServiceExeption>(()=>Compile(f.Grants.Where(g=>g.EnName!=name).ToArray()));
+        view.EnableOrgLocationFilter=false;
+        Assert.Throws<ServiceExeption>(()=>Compile(f.Grants));
+    }
+
+    [Fact]
     public void RebuildsSqlAndBindsTypedValuesWithoutForwardingInput()
     {
         var f=new Fixture();

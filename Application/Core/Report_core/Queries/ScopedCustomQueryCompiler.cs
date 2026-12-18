@@ -15,11 +15,38 @@ public static class ScopedCustomQueryCompiler
     private static ServiceExeption Denied()=>new("ساختار یا دسترسی کوئری برای اجرای محدود معتبر نیست.");
     public static ScopedQueryPlan Compile(CustomQueryDraft draft,Table registered,SqlSourceInfo physical,
         IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,int? compositionSlot=null)
+        =>CompileCore(draft,registered,physical,allowed,organization,values,compositionSlot,null);
+
+    // Only the metadata verifier may supply a proven projection. SQL is still rebuilt from
+    // authorized columns, and the equivalent physical table is the actual execution source.
+    public static ScopedQueryPlan CompileProjectionView(CustomQueryDraft draft,Table registered,SqlSourceInfo view,
+        IReadOnlyCollection<Field> allowed,Table baseRegistered,SqlSourceInfo basePhysical,IReadOnlyCollection<Field> baseAllowed,
+        Guid organization,IReadOnlyDictionary<string,string?> values)
+    {
+        if(view.ObjectType!="View"||basePhysical.ObjectType!="Table"||baseRegistered.IsDelete||
+            baseRegistered.GUID==Guid.Empty||baseRegistered.GUID==registered.GUID||
+            baseRegistered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||
+            basePhysical.Schema!=baseRegistered.Schema||basePhysical.Name!=baseRegistered.EnName||
+            view.Columns.Count is <1 or >64||
+            view.Columns.Select(c=>c.ColumnName).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=view.Columns.Count||
+            view.Columns.Any(c=>!basePhysical.Columns.Any(b=>ReferenceEquals(b,c))))throw Denied();
+        var viewScope=SqlSourceMetadata.ResolveFilters(view,registered);
+        var baseScope=SqlSourceMetadata.ResolveFilters(basePhysical,baseRegistered);
+        if(!viewScope.HasRequiredFilters(registered)||!baseScope.HasRequiredFilters(baseRegistered)||
+            viewScope.Organization?.ColumnName!=baseScope.Organization?.ColumnName||
+            viewScope.Deleted?.ColumnName!=baseScope.Deleted?.ColumnName)throw Denied();
+        var intersection=allowed.Where(f=>baseAllowed.Count(b=>!b.IsDelete&&b.TableGUID==baseRegistered.GUID&&b.EnName==f.EnName)==1).ToArray();
+        return CompileCore(draft,registered,view,intersection,organization,values,null,basePhysical);
+    }
+
+    private static ScopedQueryPlan CompileCore(CustomQueryDraft draft,Table registered,SqlSourceInfo physical,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,int? compositionSlot,
+        SqlSourceInfo? projectionBase)
     {
         if(compositionSlot.HasValue&&compositionSlot.Value is not (0 or 1))throw Denied();
         if(draft==null||registered==null||physical==null||allowed==null||values==null||organization==Guid.Empty||
             registered.IsDelete||registered.GUID==Guid.Empty||registered.SqlDatabaseGUID!=draft.CatalogGuid||
-            physical.ObjectType!="Table"||physical.Schema!=registered.Schema||physical.Name!=registered.EnName)
+            physical.ObjectType!=(projectionBase==null?"Table":"View")||physical.Schema!=registered.Schema||physical.Name!=registered.EnName)
             throw Denied();
         var analysis=CustomQueryDraftAnalyzer.Analyze(draft);
         if(!analysis.StructurallyValid||analysis.OutputInspection?.Complete!=true)throw Denied();
@@ -132,7 +159,8 @@ public static class ScopedCustomQueryCompiler
         if(!cursor.End)throw Denied();
         if(hasCount||grouping.Count>0)
             if(!nonAggregated.IsSubsetOf(grouping.Select(c=>c.ColumnName)))throw Denied();
-        var sql="SELECT "+string.Join(", ",projected)+" FROM "+SqlSourceMetadata.Quote(physical.Schema)+"."+SqlSourceMetadata.Quote(physical.Name)+
+        var executionSource=projectionBase??physical;
+        var sql="SELECT "+string.Join(", ",projected)+" FROM "+SqlSourceMetadata.Quote(executionSource.Schema)+"."+SqlSourceMetadata.Quote(executionSource.Name)+
             " AS [q]";
         if(conditions.Count>0)sql+=" WHERE "+string.Join(" AND ",conditions.Select(c=>"("+c+")"));
         if(grouping.Count>0)sql+=" GROUP BY "+string.Join(", ",grouping.Select(Col));
