@@ -9,6 +9,16 @@ HemoAdminIamSeed.cs) تهیه شده‌اند. **اسکریپت روی دیتا�
 
 ## ۱. نصب در هر میزبان (Windows x64/IIS فرض شده)
 
+**گیت انتشار مهم:** پروژه موجود net9.0 و Angular 19 است. طبق سیاست رسمی
+مایکروسافت (https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)
+پشتیبانی .NET 9 در ۱۰ نوامبر ۲۰۲۶ پایان یافته و Angular نیز نسخه ۱۹ را دیگر
+پشتیبانی نمی‌کند (https://angular.dev/reference/releases). جدول زیر فقط نیازهای
+ساخت نسخه موجود را توضیح می‌دهد، نه توصیه نصب production با runtime خارج از
+پشتیبانی. برای انتشار واقعی باید ابتدا ارتقا به .NET 10 LTS و Angular نسخه
+پشتیبانی‌شده، همراه با تست CI جفت‌شده، انجام شود؛ سپس Hosting Bundle/SDK
+و build tools نسخه مقصد نصب شوند. نصب ابزار برای نسخه موجود مانع Identity
+را رفع نمی‌کند.
+
 | سیستم | پیش‌نیاز |
 |---|---|
 | سیستم Build دارای اینترنت | .NET 9 SDK، Node 22، PowerShell 7، Git، npm ci |
