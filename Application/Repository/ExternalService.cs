@@ -29,6 +29,9 @@ public class ExternalService(IHttpContextAccessor accessor, IHostEnvironment env
             return exportScope.Owner.Role;
         }
         var context = accessor.HttpContext;
+        if (LocalDevelopmentIdentity.Enabled(configuration))
+            return LocalDevelopmentIdentity.Resolve(context,environment,configuration)?.RoleGuid
+                ?? throw new ServiceExeption("هویت محلی معتبر نیست.");
         if (environment.IsDevelopment() && configuration.GetValue<bool>("Report:EnableDemoRole")
             && context?.Connection.RemoteIpAddress is { } ip && IPAddress.IsLoopback(ip)
             && long.TryParse(context.Request.Headers["UserRole"].ToString(),out var key))
@@ -48,6 +51,9 @@ public class ExternalService(IHttpContextAccessor accessor, IHostEnvironment env
             return Task.FromResult(exportScope.Owner.Organization);
         }
         var context = accessor.HttpContext;
+        if (LocalDevelopmentIdentity.Enabled(configuration))
+            return Task.FromResult(LocalDevelopmentIdentity.Resolve(context,environment,configuration)?.OrgLocationGuid
+                ?? throw new ServiceExeption("هویت محلی معتبر نیست."));
         // Only a validated authenticated principal can supply the production organization claim.
         if (context?.User.Identity?.IsAuthenticated == true)
         {

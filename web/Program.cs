@@ -11,6 +11,8 @@ if(args.Length>0&&args[0]==Web.Infrastructure.PdfRuntimePreflight.Command)
 }
 
 var builder = WebApplication.CreateBuilder(args);
+var localIdentity = web.Infrastructure.LocalDevelopmentIdentityHost.Configure(builder.Configuration,builder.Environment,
+    Environment.GetEnvironmentVariable("Report_URL"),Environment.GetEnvironmentVariable("Report_GRPCUrl"));
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowSpecificOrigins", builder =>
@@ -33,6 +35,11 @@ var app = builder.Build();
 app.UseRouting();
 app.UseCors("AllowSpecificOrigins");
 app.UseExceptionHandler(_ => { });
+if (localIdentity != null)
+{
+    app.UseAuthentication();
+    app.Use(next => context => localIdentity.InvokeAsync(context,next));
+}
 // Configure the HTTP request pipeline.
 
 
