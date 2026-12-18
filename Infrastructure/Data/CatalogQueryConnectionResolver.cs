@@ -42,7 +42,7 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
     private static string CanonicalHost(string? input)
     {
         var host=input?.Trim()??"";
-        if(host is "." or "(local)")host="localhost";
+        if(host=="."||host.Equals("(local)",StringComparison.OrdinalIgnoreCase))host="localhost";
         if(host.Length is <1 or >253 || host.Any(ch=>char.IsWhiteSpace(ch)) ||
             Uri.CheckHostName(host) is not (UriHostNameType.Dns or UriHostNameType.IPv4))throw Unavailable();
         return host.ToLowerInvariant();
@@ -63,15 +63,24 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
 
     internal string ValidateHost(string? value)
     {
-        var host=CanonicalHost(value);
+        // Validate the host separately from the instance name. Retain the local alias:
+        // replacing '.' with 'tcp:localhost,1433' breaks default/named local instances.
+        var server=value?.Trim()??"";
+        if(server.Length>253||server.Any(char.IsWhiteSpace))throw Unavailable();
+        var parts=server.Split('\\');
+        if(parts.Length>2||parts.Length==2&&(parts[1].Length is <1 or >16||
+            !parts[1].All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='_')))throw Unavailable();
+        var host=CanonicalHost(parts[0]);
         var explicitHosts=configuration.GetSection(Prefix+"AllowedHosts").GetChildren().Select(c=>c.Value)
             .Where(s=>!string.IsNullOrWhiteSpace(s)).Select(CanonicalHost).ToArray();
         // Empty allowlist means the existing SQL metadata host only. Other
         // servers require a deliberate operator allowlist, not a per-catalog secret.
         if(explicitHosts.Length==0?host!=MetadataHost(configuration):!explicitHosts.Contains(host,StringComparer.OrdinalIgnoreCase))
             throw new ServiceExeption("سرور اتصال اختصاصی در فهرست مجاز نیست.");
-        return host;
+        return server.ToLowerInvariant();
     }
+
+    private static bool UsesInstanceAddress(string server)=>(server is "." or "(local)")||server.Contains('\\');
 
     internal void Validate(CatalogQueryConnection row)
     {
@@ -80,6 +89,9 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
             row.Username.Any(char.IsControl)||row.TrustServerCertificate&&!TrustAllowed)
             throw Unavailable();
         row.Server=ValidateHost(row.Server);
+        // The persisted schema requires a port. For instance addresses 1433 is
+        // only a compatibility placeholder; SqlClient resolves the instance.
+        if(UsesInstanceAddress(row.Server)&&row.Port!=1433)throw Unavailable();
     }
 
     internal string Build(CatalogQueryConnection row,string password)
@@ -87,7 +99,7 @@ public sealed class CatalogQueryConnectionResolver(IApplicationDbContext db,ICon
         Validate(row);
         if(string.IsNullOrEmpty(password)||password.Length>256)throw Unavailable();
         return new SqlConnectionStringBuilder{
-            DataSource=$"tcp:{row.Server},{row.Port}",InitialCatalog=row.DatabaseName,
+            DataSource=UsesInstanceAddress(row.Server)?row.Server:$"tcp:{row.Server},{row.Port}",InitialCatalog=row.DatabaseName,
             UserID=row.Username,Password=password,Encrypt=SqlConnectionEncryptOption.Mandatory,TrustServerCertificate=row.TrustServerCertificate,
             PersistSecurityInfo=false,ApplicationIntent=ApplicationIntent.ReadOnly,Pooling=false
         }.ConnectionString;

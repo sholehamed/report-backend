@@ -42,6 +42,46 @@ public sealed class CatalogConnectionTests
         Assert.DoesNotContain("private-password",new CatalogConnectionInput("localhost",1433,"reader","private-password").ToString());
     }
 
+    [Theory]
+    [InlineData(".",1433,".")]
+    [InlineData("(LOCAL)",1433,"(local)")]
+    [InlineData(@".\SQLEXPRESS",1433,@".\sqlexpress")]
+    [InlineData(@"sql.example\REPORTS",1433,@"sql.example\reports")]
+    [InlineData("localhost",1433,"tcp:localhost,1433")]
+    [InlineData("sql.example",1444,"tcp:sql.example,1444")]
+    public void DataSourcePreservesInstanceAddressAndExistingTcpConnections(string server,int port,string expected)
+    {
+        var cfg=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["Report:CatalogConnections:AllowedHosts:0"]=".",
+            ["Report:CatalogConnections:AllowedHosts:1"]="sql.example"
+        }).Build();
+        var resolver=new CatalogQueryConnectionResolver(null!,cfg,new Env());
+        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server=server,Port=port,Username="reader"};
+        var cs=new SqlConnectionStringBuilder(resolver.Build(row,"private-password"));
+        Assert.Equal(expected,cs.DataSource);
+        Assert.Equal("Sample",cs.InitialCatalog);
+        Assert.Equal(ApplicationIntent.ReadOnly,cs.ApplicationIntent);
+        Assert.False(cs.TrustServerCertificate);
+    }
+
+    [Theory]
+    [InlineData(@"other.example\REPORTS",1433)]
+    [InlineData(@".\instance\other",1433)]
+    [InlineData(@".\",1433)]
+    [InlineData(@".\instance,1444",1433)]
+    [InlineData("tcp:localhost",1433)]
+    [InlineData(".",1444)]
+    public void InstanceSyntaxCannotBypassHostAndPortValidation(string server,int port)
+    {
+        var cfg=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{
+            ["ConnectionStrings:ReportSqlServer"]="Server=.\\SQLEXPRESS;Database=metadata;Integrated Security=true"
+        }).Build();
+        var resolver=new CatalogQueryConnectionResolver(null!,cfg,new Env());
+        Assert.Equal(".",resolver.ValidateHost("."));
+        var row=new CatalogQueryConnection{CatalogGuid=Guid.NewGuid(),DatabaseName="Sample",Server=server,Port=port,Username="reader"};
+        Assert.Throws<ServiceExeption>(()=>resolver.Build(row,"private-password"));
+    }
+
     [Fact]
     public async Task StoredCredentialIsEncryptedScopedTestedAndUsedByActualPreview()
     {
@@ -111,6 +151,14 @@ public sealed class CatalogConnectionTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,input with{Server="not-an-approved-host.invalid"},default));
             Assert.True((await administration.Test(catalog.GUID,input,default)).Success);
             Assert.False(await db.CatalogQueryConnection.AnyAsync());
+            if(!admin.IntegratedSecurity&&!string.IsNullOrEmpty(admin.UserID)&&!string.IsNullOrEmpty(admin.Password))
+            {
+                var elevated=input with{Username=admin.UserID,Password=admin.Password};
+                var error=await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,elevated,default));
+                Assert.Equal(CustomQueryMetadataVerifier.ExcessiveSqlPermissions,error.Message);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Save(catalog.GUID,elevated,default));
+                Assert.False(await db.CatalogQueryConnection.AnyAsync());
+            }
             var saved=await administration.Save(catalog.GUID,input,default);
             Assert.Equal("stored",saved.Mode);
             Assert.NotNull(saved.Version);
@@ -136,7 +184,8 @@ public sealed class CatalogConnectionTests
 
             // Broad database rights are still rejected by both test and execution.
             await Execute(source,$"ALTER ROLE db_datareader ADD MEMBER [{login}];");
-            await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,retained,default));
+            var broadRights=await Assert.ThrowsAsync<ServiceExeption>(()=>administration.Test(catalog.GUID,retained,default));
+            Assert.Equal(CustomQueryMetadataVerifier.ExcessiveSqlPermissions,broadRights.Message);
             await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default));
             await Execute(source,$"ALTER ROLE db_datareader DROP MEMBER [{login}];");
 

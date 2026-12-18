@@ -94,9 +94,10 @@ public sealed class CatalogConnectionAdministration(IApplicationDbContext db,Cat
         try
         {
             await using var connection=await CustomQueryMetadataVerifier.OpenRestrictedConnection(
-                resolver.Build(row,password),row.DatabaseName,budget.Token);
+                resolver.Build(row,password),row.DatabaseName,budget.Token,explainPermissions:true);
         }
         catch(OperationCanceledException) when(ct.IsCancellationRequested){throw;}
+        catch(ServiceExeption ex) when(ex.Message==CustomQueryMetadataVerifier.ExcessiveSqlPermissions){throw;}
         catch(Exception){throw new ServiceExeption("تست اتصال ناموفق بود؛ آدرس، گواهی، رمز و دسترسی خواندن SQL را بررسی کنید.");}
     }
 

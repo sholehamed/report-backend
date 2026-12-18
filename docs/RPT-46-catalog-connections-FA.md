@@ -28,9 +28,13 @@
    $env:Report__CatalogConnections__AllowedHosts__0 = 'sql-report.company.local'
    $env:Report__CatalogConnections__AllowedHosts__1 = 'sql-other.company.local'
    ```
-   نام instance را با پورت TCP واقعی آن جایگزین کنید. IPv4 یا DNS پشتیبانی
-   می‌شود؛ رشته اتصال دلخواه یا SQL authentication از نوع Integrated پذیرفته
-   نیست. TLS اجباری است؛ TrustServerCertificate فقط در Development مجاز است.
+   از RPT-48: برای نمونه پیش‌فرض محلی `.` یا `(local)`، و برای نمونه نام‌دار
+   `.\SQLEXPRESS` یا `sql-report.company.local\REPORTS` وارد کنید. پورت در
+   این حالت خودکار است (عدد 1433 در قرارداد قبلی فقط مقدار سازگاری است).
+   برای اتصال TCP با پورت مشخص، hostname/IP و پورت واقعی را جداگانه وارد کنید.
+   hostname مستقل از instance در allowlist بررسی می‌شود؛ رشته اتصال دلخواه یا
+   Integrated Security پذیرفته نیست. TLS اجباری است؛ TrustServerCertificate
+   فقط در Development مجاز است. اتصال‌های TCP ذخیره‌شده قبلی تغییر نمی‌کنند.
 4. در حالت واقعی Identity، GUID نقش مجاز مدیریت اتصال را تعیین کنید:
    ```powershell
    $env:Report__CatalogConnections__AdminRoles__0 = 'GUID-OF-ACTUAL-ROLE'
@@ -69,6 +73,21 @@
   حساب SQL باید مجوز SELECT فقط برای اشیای مجاز داشته باشد؛ db_datareader،
   db_owner، sysadmin و مجوز نوشتن پذیرفته نمی‌شوند. هنگام اجرای CustomQuery
   بررسی جدول، ستون، محدودیت سازمان و soft-delete همچنان انجام می‌شود.
+- از RPT-48 پیام اتصال برقرار ولی دسترسی گسترده از خطای شبکه/رمز جداست.
+  ورود با `sa` ممکن است از نظر SQL موفق باشد ولی تست صلاحیت و ذخیره همچنان
+  رد می‌شوند. برای اتصال واقعی، کاربر محدود جداگانه تعریف کنید. مثال دستی
+  در SSMS (رمز نمونه را عوض کنید و نام جدول ثبت‌شده خودتان را جایگزین کنید):
+
+  ```sql
+  USE [master];
+  CREATE LOGIN [report_reader] WITH PASSWORD = 'REPLACE-WITH-A-STRONG-UNIQUE-PASSWORD';
+  USE [MadaniDb];
+  CREATE USER [report_reader] FOR LOGIN [report_reader];
+  GRANT SELECT ON OBJECT::[dbo].[YourRegisteredTable] TO [report_reader];
+  ```
+
+  برای هر جدول مجاز `GRANT SELECT ON OBJECT` را جدا اجرا کنید؛ نقش‌های کلی
+  دیتابیس به این کاربر ندهید. اگر Login/User از قبل وجود دارد، دوباره ایجاد نکنید.
 - مسیرهای CustomQuery شامل metadata/preview/lookup/export از resolver مشترک
   استفاده می‌کنند. این تغییر اتصال Dapper قدیمی (از جمله مدیریت/inspect
   منابع قدیمی و گزارش Legacy) را عوض نمی‌کند. برای ثبت metadata منبع روی

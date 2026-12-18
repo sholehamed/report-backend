@@ -567,8 +567,11 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
 
     // Shared by real report execution and the admin connection probe. No
     // privilege check is skipped for a dynamically configured connection.
-    internal static async Task<SqlConnection> OpenRestrictedConnection(string? secret,string catalogName,CancellationToken ct)
+    internal const string ExcessiveSqlPermissions="اتصال به SQL برقرار شد، اما حساب SQL دسترسی گسترده دارد. برای اجرای گزارش از حساب محدود با مجوز SELECT روی جدول‌های مجاز استفاده کنید.";
+
+    internal static async Task<SqlConnection> OpenRestrictedConnection(string? secret,string catalogName,CancellationToken ct,bool explainPermissions=false)
     {
+            ServiceExeption PermissionDenied()=>explainPermissions?new ServiceExeption(ExcessiveSqlPermissions):Denied();
             if(string.IsNullOrWhiteSpace(secret))throw Denied();
             var options=new SqlConnectionStringBuilder(secret);
             if(options.IntegratedSecurity||string.IsNullOrWhiteSpace(options.UserID)||string.IsNullOrEmpty(options.Password)||
@@ -588,13 +591,13 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                 SELECT DB_NAME() AS Catalog, ORIGINAL_LOGIN() AS LoginName, SUSER_SNAME() AS EffectiveLogin,
                     USER_NAME() AS DatabaseUser, IS_SRVROLEMEMBER('sysadmin') AS SysAdmin;
                 """));
-            if(identity.Catalog!=catalogName||identity.LoginName!=options.UserID||identity.EffectiveLogin!=options.UserID||
-                identity.DatabaseUser is null or "dbo" or "guest"||identity.SysAdmin!=0)throw Denied();
+            if(identity.Catalog!=catalogName||identity.LoginName!=options.UserID||identity.EffectiveLogin!=options.UserID)throw Denied();
+            if(identity.DatabaseUser is null or "dbo" or "guest"||identity.SysAdmin!=0)throw PermissionDenied();
 
             var serverPermissions=await connection.QueryAsync<string>(Cmd("SELECT permission_name FROM sys.fn_my_permissions(NULL,'SERVER')"));
-            if(serverPermissions.Any(p=>p is not ("CONNECT SQL" or "VIEW ANY DATABASE")))throw Denied();
+            if(serverPermissions.Any(p=>p is not ("CONNECT SQL" or "VIEW ANY DATABASE")))throw PermissionDenied();
             var databasePermissions=await connection.QueryAsync<string>(Cmd("SELECT permission_name FROM sys.fn_my_permissions(NULL,'DATABASE')"));
-            if(databasePermissions.Any(p=>p is not ("CONNECT" or "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION" or "VIEW ANY COLUMN MASTER KEY DEFINITION")))throw Denied();
+            if(databasePermissions.Any(p=>p is not ("CONNECT" or "VIEW ANY COLUMN ENCRYPTION KEY DEFINITION" or "VIEW ANY COLUMN MASTER KEY DEFINITION")))throw PermissionDenied();
 
             return connection;
             }
