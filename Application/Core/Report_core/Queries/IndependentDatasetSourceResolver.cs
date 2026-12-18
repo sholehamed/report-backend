@@ -96,7 +96,7 @@ public sealed class IndependentDatasetSourceResolver(IApplicationDbContext db,Cu
                 if(definition.ContractVersion!=1||definition.Left==null||definition.Right==null||
                     definition.Left.InstanceGuid==Guid.Empty||definition.Right.InstanceGuid==Guid.Empty||
                     definition.Left.InstanceGuid==definition.Right.InstanceGuid||
-                    (definition.Left.Kind!="query"&&definition.Right.Kind!="query"))throw Denied();
+                    definition.Left.Kind is not ("query" or "table")||definition.Right.Kind is not ("query" or "table"))throw Denied();
                 var instances=new List<ResolvedIndependentSqlInstance>();
                 Guid? catalog=null;
                 foreach(var side in new[]{definition.Left,definition.Right})

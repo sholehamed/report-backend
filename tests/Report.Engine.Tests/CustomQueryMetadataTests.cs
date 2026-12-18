@@ -517,6 +517,70 @@ public class CustomQueryMetadataTests
             config["Report:EnableComposedReportDesigns"]="true";
             await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Create("طرح نامعتبر",definition with{ContractVersion=2},runtime));
             await Assert.ThrowsAsync<ServiceExeption>(()=>composedDesigns.Create("طرح نامعتبر",definition with{Projection=new[]{new DatasetColumnRef(aId,99)}},runtime));
+            // RPT-51F: combine two authorized tables without authored SQL or runtime parameters.
+            // Temporary left rows match inaccessible right rows; LEFT must return NULL, not leak them.
+            await source.ExecuteAsync("INSERT dbo.LabProjects VALUES(1001,N'RightOther',@org,0),(1002,N'RightDeleted',@org,0)",new{org});
+            var previousIndependentFlag=config["Report:EnableIndependentDatasetDesigns"];
+            Guid? temporaryComposition=null,temporaryIndependent=null;
+            try
+            {
+                var tableRight=new CompositionSourceRef(bId,"table",table.GUID,null,null,
+                    new[]{fields[0].GUID,fields[1].GUID},new Dictionary<string,string?>());
+                var tableJoin=join with{Right=tableRight,Projection=new[]{
+                    new DatasetColumnRef(aId,2),new DatasetColumnRef(bId,1),new DatasetColumnRef(bId,2)}};
+                var tablePreview=await composition.Preview(tableJoin);
+                Assert.Equal(4,tablePreview.Rows.Count);
+                Assert.Equal(new string?[]{"One","1","12.34"},Assert.Single(tablePreview.Rows.Where(r=>r[0]=="One")));
+                Assert.Equal(new string?[]{"Two","2",null},Assert.Single(tablePreview.Rows.Where(r=>r[0]=="Two")));
+                Assert.Equal(new string?[]{"RightOther",null,null},Assert.Single(tablePreview.Rows.Where(r=>r[0]=="RightOther")));
+                Assert.Equal(new string?[]{"RightDeleted",null,null},Assert.Single(tablePreview.Rows.Where(r=>r[0]=="RightDeleted")));
+                Assert.Equal(2,(await composition.Preview(tableJoin with{JoinKind="inner"})).Rows.Count);
+                await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(tableJoin with{
+                    Right=tableRight with{FieldGuids=new[]{Guid.NewGuid()}}}));
+                await Assert.ThrowsAsync<ServiceExeption>(()=>composition.Preview(tableJoin with{
+                    Right=tableRight with{Values=new Dictionary<string,string?>{{"@id","1"}}}}));
+                var tableDefinition=new CompositionDefinition(1,DefinitionOf(a),DefinitionOf(tableRight),
+                    tableJoin.JoinKind,tableJoin.Keys,tableJoin.Projection);
+                var tableRuntime=new CompositionRuntimeValues(a.Values,tableRight.Values);
+                var storedTableDesign=await composedDesigns.Create("دو جدول",tableDefinition,tableRuntime);temporaryComposition=storedTableDesign.Guid;
+                var storedTableRow=await db.ComposedReportDesign.AsNoTracking().SingleAsync(d=>d.GUID==storedTableDesign.Guid);
+                Assert.Equal(projects.GUID,storedTableRow.LeftTableGuid);Assert.Equal(table.GUID,storedTableRow.RightTableGuid);
+                Assert.Null(storedTableRow.LeftRevisionGuid);Assert.Null(storedTableRow.RightRevisionGuid);
+                Assert.Equal(4,(await composedDesigns.Preview(storedTableDesign.Guid,tableRuntime)).Rows.Count);
+                config["Report:EnableIndependentDatasetDesigns"]="true";
+                var tableResolver=new IndependentDatasetSourceResolver(db,store,service,composedDesigns,policy,external,config);
+                var tableManifest=new IndependentDatasetManifest(1,new[]{new IndependentDatasetReference(
+                    Guid.NewGuid(),"دو جدول","composition",storedTableDesign.Guid)});
+                var tableCaptured=await tableResolver.Capture(tableManifest);
+                Assert.Empty(tableCaptured.Identity.Routes);Assert.Empty(tableCaptured.TargetCatalog.Targets);
+                var tableVerifier=new CustomQueryMetadataVerifier(config);
+                var tableLookup=new ReportParameterTableLookup(db,policy,external,store,config,tableVerifier);
+                var tableQueryLookup=new ReportParameterQueryLookup(service,config,tableVerifier);
+                var tablePreflight=new IndependentDatasetPreflight(tableResolver,designs,composedDesigns,policy,external,config,tableLookup,tableQueryLookup);
+                var tableStore=new IndependentReportDesignStore(db,tablePreflight,store,policy,external,config);
+                var tableParameters=new ReportParameterDocument(1,Array.Empty<ReportParameterDefinition>());
+                var storedIndependentTable=await tableStore.Create("گزارش دو جدول",tableCaptured.Identity,tableParameters,null);
+                temporaryIndependent=storedIndependentTable.Guid;
+                var tableReportPreview=new IndependentReportPreviewService(tableStore,tableResolver,designs,composedDesigns,policy,external,config,tableLookup,tableQueryLookup);
+                var tableReportRows=Assert.Single((await tableReportPreview.Preview(storedIndependentTable.Guid,null)).Datasets).Rows;
+                Assert.Equal(4,tableReportRows.Count);
+                Assert.Equal(new string?[]{"RightOther",null,null},Assert.Single(tableReportRows.Where(r=>r[0]=="RightOther")));
+                projectGrants[1].IsDelete=true;await db.SaveChangesAsync();
+                try{await Assert.ThrowsAsync<ServiceExeption>(()=>tableReportPreview.Preview(storedIndependentTable.Guid,null));}
+                finally{projectGrants[1].IsDelete=false;await db.SaveChangesAsync();}
+            }
+            finally
+            {
+                config["Report:EnableIndependentDatasetDesigns"]=previousIndependentFlag;
+                if(temporaryIndependent is Guid tableReportId)
+                {
+                    await db.IndependentReportDataset.Where(d=>d.ReportDesignGuid==tableReportId).ExecuteDeleteAsync();
+                    await db.IndependentReportDesign.Where(d=>d.GUID==tableReportId).ExecuteDeleteAsync();
+                }
+                if(temporaryComposition is Guid tableCompositionId)
+                    await db.ComposedReportDesign.Where(d=>d.GUID==tableCompositionId).ExecuteDeleteAsync();
+                await source.ExecuteAsync("DELETE FROM dbo.LabProjects WHERE Title IN (N'RightOther',N'RightDeleted')");
+            }
             var savedComposition=await composedDesigns.Create("طرح ترکیبی",definition,runtime);
             Assert.Equal("composition",savedComposition.SourceKind);Assert.False(savedComposition.RuntimeAvailable);
             Assert.Equal(first.RevisionGuid,savedComposition.Definition.Right.RevisionGuid);
