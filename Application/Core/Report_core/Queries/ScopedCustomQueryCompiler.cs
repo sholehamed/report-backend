@@ -82,31 +82,44 @@ public static class ScopedCustomQueryCompiler
         foreach(var v in values)
             if(v.Key==null||!input.TryAdd(v.Key,v.Value)||!declarations.TryGetValue(v.Key,out var d)||d.Source!="user")throw Denied();
         var bound=new Dictionary<string,(string Name,string Type)>(StringComparer.OrdinalIgnoreCase);
-        if(cursor.Take("WHERE"))
+        void ReadComparison()
+        {
+            var col=Column(cursor.Identifier());
+            var op=cursor.Operator();
+            var parameter=cursor.Parameter();
+            if(!declarations.TryGetValue(parameter,out var definition)||!Compatible(col.SystemTypeId,definition.Type))throw Denied();
+            if(!bound.TryGetValue(parameter,out var binding))
+            {
+                var name=compositionSlot.HasValue?"source"+compositionSlot.Value+"Param"+bound.Count:"queryParam"+bound.Count;
+                var value=input.GetValueOrDefault(parameter);
+                if(definition.Source=="system")
+                {
+                    if(!parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase)||definition.Type!="identifier")throw Denied();
+                    value=organization.ToString("D");
+                }
+                else if(parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase))throw Denied();
+                Bind(args,name,definition,value);
+                parameterDeclarations.Add("@"+name+" "+ParameterSqlType(definition.Type));
+                binding=(name,definition.Type);bound.Add(parameter,binding);
+            }
+            conditions.Add(Col(col)+" "+op+" @"+binding.Name);
+        }
+        // Parentheses group boolean predicates, not identifiers. AND-only groups
+        // can be flattened into the verified list without changing their meaning.
+        void ReadConjunction(int depth)
         {
             do
             {
-                var col=Column(cursor.Identifier());
-                var op=cursor.Operator();
-                var parameter=cursor.Parameter();
-                if(!declarations.TryGetValue(parameter,out var definition)||!Compatible(col.SystemTypeId,definition.Type))throw Denied();
-                if(!bound.TryGetValue(parameter,out var binding))
+                if(cursor.Take("("))
                 {
-                    var name=compositionSlot.HasValue?"source"+compositionSlot.Value+"Param"+bound.Count:"queryParam"+bound.Count;
-                    var value=input.GetValueOrDefault(parameter);
-                    if(definition.Source=="system")
-                    {
-                        if(!parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase)||definition.Type!="identifier")throw Denied();
-                        value=organization.ToString("D");
-                    }
-                    else if(parameter.Equals("@CurrentOrgLocationGUID",StringComparison.OrdinalIgnoreCase))throw Denied();
-                    Bind(args,name,definition,value);
-                    parameterDeclarations.Add("@"+name+" "+ParameterSqlType(definition.Type));
-                    binding=(name,definition.Type);bound.Add(parameter,binding);
+                    if(depth>=32)throw Denied();
+                    ReadConjunction(depth+1);
+                    cursor.Require(")");
                 }
-                conditions.Add(Col(col)+" "+op+" @"+binding.Name);
+                else ReadComparison();
             }while(cursor.Take("AND"));
         }
+        if(cursor.Take("WHERE"))ReadConjunction(0);
         if(bound.Count!=declarations.Count)throw Denied();
         var grouping=new List<SourceColumn>();
         if(cursor.Take("GROUP"))
