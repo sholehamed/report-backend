@@ -9,7 +9,7 @@ using Microsoft.Extensions.Configuration;
 namespace Infrastructure.Data;
 
 // A separate, catalog-specific credential is mandatory; the legacy Dapper connection is never used.
-public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier,IReportParameterTableLookupVerifier,IReportParameterQueryLookupVerifier
+public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,CatalogQueryConnectionResolver? connections=null):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier,IReportParameterTableLookupVerifier,IReportParameterQueryLookupVerifier
 {
     private static ServiceExeption Denied()=>new("اتصال اختصاصی یا متادیتای کوئری معتبر نیست.");
     private const int Timeout=10;
@@ -560,7 +560,15 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration):IC
 
     private async Task<SqlConnection> Open(Guid catalogGuid,string catalogName,CancellationToken ct)
     {
-            var secret=configuration[$"Report:CustomQueryConnections:{catalogGuid:D}:ConnectionString"];
+        var secret=connections!=null?await connections.Resolve(catalogGuid,catalogName,ct):
+            !CatalogQueryConnectionResolver.Enabled(configuration)?CatalogQueryConnectionResolver.Legacy(configuration,catalogGuid):throw Denied();
+        return await OpenRestrictedConnection(secret,catalogName,ct);
+    }
+
+    // Shared by real report execution and the admin connection probe. No
+    // privilege check is skipped for a dynamically configured connection.
+    internal static async Task<SqlConnection> OpenRestrictedConnection(string? secret,string catalogName,CancellationToken ct)
+    {
             if(string.IsNullOrWhiteSpace(secret))throw Denied();
             var options=new SqlConnectionStringBuilder(secret);
             if(options.IntegratedSecurity||string.IsNullOrWhiteSpace(options.UserID)||string.IsNullOrEmpty(options.Password)||

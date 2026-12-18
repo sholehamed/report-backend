@@ -138,7 +138,7 @@ public sealed class IndependentExportJobScopeFactory(DbContextOptions<Applicatio
             db=new ApplicationDbContext(dataOptions,new AuthService(accessor));
             var external=new ExternalService(accessor,environment,configuration,identity);
             var policy=new ReportFieldPolicy(db,external);
-            var verifier=new CustomQueryMetadataVerifier(configuration);
+            var verifier=new CustomQueryMetadataVerifier(configuration,new CatalogQueryConnectionResolver(db,configuration,environment));
             var drafts=new CustomQueryDraftStore(db,policy,external,configuration);
             var metadata=new CustomQueryMetadataService(db,drafts,policy,external,configuration,verifier);
             var designs=new QueryReportDesignService(db,metadata,configuration);
