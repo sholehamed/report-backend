@@ -1,14 +1,14 @@
 namespace Application.Core.SqlDatabase_core;
 
 // Credentials are input-only. This DTO is never returned, projected or logged.
-public sealed record CatalogConnectionInput(string Server,int Port,string Username,string? Password,
+public sealed record CatalogConnectionInput(string Server,int? Port,string Username,string? Password,
     bool TrustServerCertificate=false,Guid? ExpectedVersion=null)
 {
     public override string ToString()=>nameof(CatalogConnectionInput);
 }
 public sealed record CatalogConnectionAccess(bool Enabled,bool CanManage,bool DevelopmentTrustAllowed);
 public sealed record CatalogConnectionSettings(Guid CatalogGuid,string DatabaseName,string Mode,
-    string? Server,int? Port,string? Username,bool TrustServerCertificate,Guid? Version);
+    string? Server,int? Port,string? Username,bool TrustServerCertificate,Guid? Version,string? DataSource=null);
 public sealed record CatalogConnectionTestResult(bool Success);
 
 public interface ICatalogConnectionAdministration

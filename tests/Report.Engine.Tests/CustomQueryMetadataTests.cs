@@ -213,7 +213,16 @@ public class CustomQueryMetadataTests
             config[key]=new SqlConnectionStringBuilder(reader.ConnectionString){InitialCatalog="master"}.ConnectionString;
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
             config[key]=admin.ConnectionString;
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            // A SQL-authenticated administrator is supported; preview authorization is still separate.
+            if(admin.IntegratedSecurity)
+                await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            else
+            {
+                var adminVerified=await service.Verify(first.QueryGuid,first.RevisionGuid,values);
+                Assert.True(adminVerified.MetadataVerified);
+                Assert.False(adminVerified.ExecutionAllowed);
+                Assert.Equal(3,adminVerified.Columns.Count);
+            }
             config[key]=reader.ConnectionString;
 
             var designs=new QueryReportDesignService(db,service,config);
@@ -273,10 +282,10 @@ public class CustomQueryMetadataTests
                 await Assert.ThrowsAsync<SqlException>(()=>readOnly.ExecuteAsync("UPDATE dbo.LabRows SET Score=0"));
             }
             await source.ExecuteAsync("GRANT UPDATE ON OBJECT::dbo.LabRows TO "+principal);
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            Assert.True((await service.Verify(first.QueryGuid,first.RevisionGuid,values)).MetadataVerified);
             await source.ExecuteAsync("REVOKE UPDATE ON OBJECT::dbo.LabRows FROM "+principal);
             await source.ExecuteAsync("GRANT UPDATE ON OBJECT::dbo.LabRows (Score) TO "+principal);
-            await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));
+            Assert.True((await service.Verify(first.QueryGuid,first.RevisionGuid,values)).MetadataVerified);
             await source.ExecuteAsync("REVOKE UPDATE ON OBJECT::dbo.LabRows (Score) FROM "+principal);
             await source.ExecuteAsync("REVOKE SELECT ON OBJECT::dbo.LabRows FROM "+principal);
             await Assert.ThrowsAsync<ServiceExeption>(()=>service.Verify(first.QueryGuid,first.RevisionGuid,values));

@@ -28,9 +28,12 @@
    $env:Report__CatalogConnections__AllowedHosts__0 = 'sql-report.company.local'
    $env:Report__CatalogConnections__AllowedHosts__1 = 'sql-other.company.local'
    ```
-   نام instance را با پورت TCP واقعی آن جایگزین کنید. IPv4 یا DNS پشتیبانی
-   می‌شود؛ رشته اتصال دلخواه یا SQL authentication از نوع Integrated پذیرفته
-   نیست. TLS اجباری است؛ TrustServerCertificate فقط در Development مجاز است.
+   از RPT-48 آدرس کامل Data Source را عین SSMS در فیلد سرور وارد کنید؛
+   مانند `.`, `localhost`, `.\SQLEXPRESS`, `tcp:sql-report.company.local,1444`.
+   هیچ پروتکل یا پورتی به آدرس جدید اضافه نمی‌شود. host مستقل از پروتکل،
+   instance و پورت در allowlist بررسی می‌شود؛ رشته اتصال کامل و Integrated
+   Security پذیرفته نیست. TLS اجباری است؛ TrustServerCertificate فقط در
+   Development مجاز است. اتصال‌های قبلی بدون تغییر قابل استفاده‌اند.
 4. در حالت واقعی Identity، GUID نقش مجاز مدیریت اتصال را تعیین کنید:
    ```powershell
    $env:Report__CatalogConnections__AdminRoles__0 = 'GUID-OF-ACTUAL-ROLE'
@@ -52,7 +55,7 @@
    فعال و build کنید. در Local RPT-44 از پیش فعال است. پس از startup بک‌اند
    با تنظیمات فوق، در فرانت `npm run start:local` را اجرا کنید. در ویرایش
    یک دیتابیس ثبت‌شده، پنل اتصال اختصاصی دیده می‌شود. نام اصلی کاتالوگ
-   (`SqlDatabase.EnName`) همان نام دقیق دیتابیس مقصد است. سرور، پورت، SQL
+   (`SqlDatabase.EnName`) همان نام دقیق دیتابیس مقصد است. Data Source کامل، SQL
    username و password را ثبت و تست کنید. دکمه ذخیره نیز دوباره تست می‌کند.
 
 ## رفتار و حدود تغییر
@@ -65,10 +68,15 @@
   خوانده نمی‌شود. اگر روشن باشد و رکورد موجود نباشد، همان کلید قدیمی
   `Report:CustomQueryConnections:{catalogGuid}:ConnectionString` استفاده
   می‌شود. رکورد ثبت‌شده اولویت دارد؛ خرابی آن به اتصال دیگری fallback نمی‌شود.
-- تست اتصال صرفاً هویت SQL، دیتابیس هدف و عدم وجود مجوزهای گسترده را می‌سنجد.
-  حساب SQL باید مجوز SELECT فقط برای اشیای مجاز داشته باشد؛ db_datareader،
-  db_owner، sysadmin و مجوز نوشتن پذیرفته نمی‌شوند. هنگام اجرای CustomQuery
-  بررسی جدول، ستون، محدودیت سازمان و soft-delete همچنان انجام می‌شود.
+- تست اتصال هویت SQL و دیتابیس هدف را می‌سنجد. به درخواست بهره‌بردار،
+  حساب‌های `sa`، db_owner، db_datareader و حساب محدود همگی قابل استفاده‌اند.
+  فیلترهای سازمان، soft-delete، مجوز فیلدها، بررسی SELECT روی جدول/نما و
+  ساخت مجدد کوئری SELECT سمت سرور همچنان برقرارند؛ SQL خام کاربر اجرا نمی‌شود.
+  با این حال حساب دارای دسترسی کامل ریسک ناشی از نقص احتمالی برنامه یا افشای
+  رمز را افزایش می‌دهد؛ حساب محدود برای Production توصیه می‌شود.
+- رمزهای `v1` قدیمی و آدرس‌های TCP قبلی با همان فرمت خوانده می‌شوند. ذخیره جدید
+  با binding نسخه `v2` به Data Source کامل انجام می‌شود؛ نیاز به تغییر schema
+  یا تولید کلید جدید نیست. ستون Port قبلی صرفاً برای سازگاری باقی مانده است.
 - مسیرهای CustomQuery شامل metadata/preview/lookup/export از resolver مشترک
   استفاده می‌کنند. این تغییر اتصال Dapper قدیمی (از جمله مدیریت/inspect
   منابع قدیمی و گزارش Legacy) را عوض نمی‌کند. برای ثبت metadata منبع روی
