@@ -2160,6 +2160,73 @@ public class CustomQueryMetadataTests
                     TableGUID=viewTable.GUID,EnName=n,Name="ستون "+i,FieldType=i==1?"text":"int",CreatedByIP="",LastModifiedByIP=""}).ToArray();
                 var viewGrants=viewFields.Select(field=>new Permission{FieldGuid=field.GUID,RoleGuid=role,OrglocationGUID=Guid.Empty,CreatedByIP="",LastModifiedByIP=""}).ToArray();
                 db.Add(viewTable);db.AddRange(viewFields);db.AddRange(viewGrants);await db.SaveChangesAsync();
+                // RPT-51G: a direct analytical report can be created from a proven projection
+                // without authored SQL. The view and base grants and row scopes both remain mandatory.
+                var viewAnalyticsFlag=config["Report:EnableIndependentDatasetDesigns"];
+                var viewStreamFlag=config["Report:EnableIndependentStreaming"];
+                QueryReportDesignDto? analyticsViewDesign=null;
+                var emptyViewValues=new Dictionary<string,string?>();
+                try
+                {
+                    config["Report:EnableIndependentDatasetDesigns"]="true";
+                    using(var createdView=await http.PostAsJsonAsync(designRoot,new QueryReportDesignCreateCommand(
+                        "گزارش نمای اطلاعاتی",Guid.Empty,Guid.Empty,Array.Empty<int>(),emptyViewValues,
+                        new(catalog.GUID,viewTable.GUID,new[]{viewFields[0].GUID,viewFields[1].GUID}))))
+                    {
+                        createdView.EnsureSuccessStatusCode();
+                        analyticsViewDesign=(await createdView.Content.ReadFromJsonAsync<QueryReportDesignDto>())!;
+                        Assert.Equal(2,analyticsViewDesign.Columns.Count);
+                    }
+                    var analyticsVerifier=new CustomQueryMetadataVerifier(config,db:db,policy:policy);
+                    var analyticsDraft=new CustomQueryDraft(1,catalog.GUID,"گزارش نما",
+                        "SELECT NumberValue AS [value], LabelValue AS [label] FROM dbo.LabLookupView",
+                        Array.Empty<CustomQueryParameter>(),Array.Empty<CustomQueryOutputLabel>());
+                    var analyticsColumns=await analyticsVerifier.Verify(analyticsDraft,catalog.EnName,viewTable,viewFields,org,emptyViewValues,CancellationToken.None);
+                    config["Report:EnableIndependentStreaming"]="true";
+                    var streamedViewRows=new List<IReadOnlyList<string?>>();
+                    await analyticsVerifier.StreamRows(analyticsDraft,catalog.EnName,viewTable,viewFields,org,emptyViewValues,
+                        analyticsColumns,(row,_)=>{streamedViewRows.Add(row);return ValueTask.CompletedTask;},CancellationToken.None);
+                    Assert.Contains(streamedViewRows,r=>r[0]=="105"&&r[1]=="پروژه نهایی");
+                    Assert.DoesNotContain(streamedViewRows,r=>(r[0] is "900" or "901")||(r[1] is "محرمانه" or "Aardvark"));
+                    var previewRequest=new QueryReportDesignPreviewQuery(analyticsViewDesign.Guid,emptyViewValues);
+                    using(var previewView=await http.PostAsJsonAsync(designRoot+"/Preview",previewRequest))
+                        previewView.EnsureSuccessStatusCode();
+                    lookupGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                    try
+                    {
+                        using var deniedView=await http.PostAsJsonAsync(designRoot+"/Preview",previewRequest);
+                        Assert.Equal(HttpStatusCode.BadRequest,deniedView.StatusCode);
+                    }
+                    finally{lookupGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                    viewGrants[0].IsDelete=true;await db.SaveChangesAsync();
+                    try
+                    {
+                        using var deniedView=await http.PostAsJsonAsync(designRoot+"/Preview",previewRequest);
+                        Assert.Equal(HttpStatusCode.BadRequest,deniedView.StatusCode);
+                    }
+                    finally{viewGrants[0].IsDelete=false;await db.SaveChangesAsync();}
+                    await source.ExecuteAsync("ALTER VIEW dbo.LabLookupView WITH SCHEMABINDING AS SELECT NumberValue, LabelValue, ParentValue, OrgLocationGUID, IsDeleted FROM dbo.LabLookupOptions WHERE NumberValue=105;");
+                    try
+                    {
+                        using var deniedView=await http.PostAsJsonAsync(designRoot+"/Preview",previewRequest);
+                        Assert.Equal(HttpStatusCode.BadRequest,deniedView.StatusCode);
+                    }
+                    finally
+                    {
+                        await source.ExecuteAsync("ALTER VIEW dbo.LabLookupView WITH SCHEMABINDING AS SELECT NumberValue, LabelValue, ParentValue, OrgLocationGUID, IsDeleted FROM dbo.LabLookupOptions;");
+                    }
+                }
+                finally
+                {
+                    config["Report:EnableIndependentDatasetDesigns"]=viewAnalyticsFlag;
+                    config["Report:EnableIndependentStreaming"]=viewStreamFlag;
+                    if(analyticsViewDesign!=null)
+                    {
+                        await db.QueryReportDesign.Where(d=>d.GUID==analyticsViewDesign.Guid).ExecuteDeleteAsync();
+                        await db.CustomQueryRevision.Where(r=>r.GUID==analyticsViewDesign.RevisionGuid).ExecuteDeleteAsync();
+                        await db.CustomQuerySource.Where(q=>q.GUID==analyticsViewDesign.QueryGuid).ExecuteDeleteAsync();
+                    }
+                }
                 var viewSource=new ReportParameterTableSource(viewTable.GUID,viewFields[0].GUID,"integer",viewFields[1].GUID);
                 var viewCondition=new[]{new ParameterCascadeCondition(viewFields[2].GUID,"integer","5")};
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,viewSource));

@@ -1,15 +1,19 @@
 using System.Globalization;
 using Application.Common.Exceptions;
+using Application.Common.Interfaces;
+using Application.Core.Permission_core;
 using Application.Core.Report_core.Queries;
 using Dapper;
 using Domain.Entities;
 using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
 namespace Infrastructure.Data;
 
 // A separate, catalog-specific credential is mandatory; the legacy Dapper connection is never used.
-public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,CatalogQueryConnectionResolver? connections=null):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier,IReportParameterTableLookupVerifier,IReportParameterQueryLookupVerifier
+public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,CatalogQueryConnectionResolver? connections=null,
+    IApplicationDbContext? db=null,ReportFieldPolicy? policy=null):ICustomQueryMetadataVerifier,ICustomQueryCompositionVerifier,IReportParameterTableLookupVerifier,IReportParameterQueryLookupVerifier
 {
     private static ServiceExeption Denied()=>new("اتصال اختصاصی یا متادیتای کوئری معتبر نیست.");
     private const int Timeout=10;
@@ -58,8 +62,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
         {
             token.ThrowIfCancellationRequested();
             await using var connection=await Open(draft.CatalogGuid,catalogName,token);
-            var physical=await ReadPhysical(connection,registered,token);
-            var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+            var plan=await CompileReadPlan(connection,draft,registered,allowed,organization,values,token);
             var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
             return await StreamPlan(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,
                 expectedSchema,sink,seconds,RequireEnabled,token);
@@ -114,8 +117,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
         try
         {
             await using var connection=await Open(draft.CatalogGuid,catalogName,ct);
-            var physical=await ReadPhysical(connection,registered,ct);
-            var plan=ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+            var plan=await CompileReadPlan(connection,draft,registered,allowed,organization,values,ct);
             var outputs=plan.Outputs.Select(o=>o with{Label=draft.OutputLabels?.SingleOrDefault(l=>l.Ordinal==o.Ordinal)?.Label??"ستون "+o.Ordinal}).ToArray();
             return await DescribeAndRead(connection,plan.Sql,plan.Parameters,plan.ParameterDeclarations,outputs,preview,ct,expectedSchema,complete);
         }
@@ -237,61 +239,101 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
             !configuration.GetValue<bool>("Report:EnableCustomQueryPreview"))throw Denied();
     }
 
+    private sealed record ProjectionProof(SqlSourceInfo View,ResolvedLookupBase Base,SqlSourceInfo BasePhysical);
+
+    private static async Task<ProjectionProof?> ReadProjectionView(SqlConnection connection,Table registered,
+        Func<string,string,CancellationToken,Task<ResolvedLookupBase?>> resolveBase,CancellationToken ct)
+    {
+        var view=await connection.QuerySingleOrDefaultAsync<LookupViewMetadata>(Command("""
+            SELECT m.definition AS Definition, m.is_schema_bound AS SchemaBound
+            FROM sys.views v JOIN sys.schemas s ON s.schema_id=v.schema_id
+            LEFT JOIN sys.sql_modules m ON m.object_id=v.object_id
+            WHERE s.name=@schema AND v.name=@name;
+            """,new{schema=registered.Schema,name=registered.EnName},ct));
+        if(view!=null)
+        {
+            var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
+            var permissions=(await connection.QueryAsync<string>(Command(
+                "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName},ct))).ToArray();
+            if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION"))throw Denied();
+            var projection=LookupViewProjection.Parse(view.Definition,registered.Schema,registered.EnName);
+            // Base projection execution must never bypass a column-level denial on the view.
+            // Require the actual projected columns, in order, and SELECT on every one.
+            var viewColumns=(await connection.QueryAsync<LookupViewColumnPermission>(Command("""
+                SELECT c.name AS ColumnName,
+                    HAS_PERMS_BY_NAME(@objectName,'OBJECT','SELECT',c.name,'COLUMN') AS CanSelect
+                FROM sys.views v
+                JOIN sys.schemas s ON s.schema_id=v.schema_id
+                JOIN sys.columns c ON c.object_id=v.object_id
+                WHERE s.name COLLATE Latin1_General_100_BIN2=@schema
+                    AND v.name COLLATE Latin1_General_100_BIN2=@name
+                ORDER BY c.column_id;
+                """,new{objectName,schema=registered.Schema,name=registered.EnName},ct))).ToArray();
+            if(!viewColumns.Select(c=>c.ColumnName).SequenceEqual(projection.Columns,StringComparer.Ordinal)||
+                viewColumns.Any(c=>c.CanSelect!=1))throw Denied();
+            var resolved=await resolveBase(projection.BaseSchema,projection.BaseName,ct)??throw Denied();
+            if(resolved.Registered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||resolved.Registered.GUID==registered.GUID||
+                resolved.Registered.Schema!=projection.BaseSchema||resolved.Registered.EnName!=projection.BaseName)throw Denied();
+            var physical=await ReadPhysical(connection,resolved.Registered,ct);
+            var projected=projection.Columns.Select(n=>physical.Columns.SingleOrDefault(x=>x.ColumnName==n)??throw Denied()).ToArray();
+            var viewPhysical=new SqlSourceInfo("View",registered.Schema,registered.EnName,projected);
+            var viewScope=SqlSourceMetadata.ResolveFilters(viewPhysical,registered);
+            var baseScope=SqlSourceMetadata.ResolveFilters(physical,resolved.Registered);
+            if(!viewScope.HasRequiredFilters(registered)||!baseScope.HasRequiredFilters(resolved.Registered)||
+                viewScope.Organization?.ColumnName!=baseScope.Organization?.ColumnName||
+                viewScope.Deleted?.ColumnName!=baseScope.Deleted?.ColumnName)throw Denied();
+            return new(viewPhysical,resolved,physical);
+        }
+        return null;
+    }
+
+    private async Task<ScopedQueryPlan> CompileReadPlan(SqlConnection connection,CustomQueryDraft draft,Table registered,
+        IReadOnlyCollection<Field> allowed,Guid organization,IReadOnlyDictionary<string,string?> values,CancellationToken ct)
+    {
+        SqlSourceInfo physical;
+        try{physical=await ReadPhysical(connection,registered,ct);}
+        catch(ServiceExeption) when(db!=null&&policy!=null)
+        {
+            // Only a view proven on the same connection can take this fallback.
+            // Re-resolve the current role's base grants on every verify, preview and stream.
+            var role=policy!.Role;
+            async Task<ResolvedLookupBase?> ResolveBase(string schema,string name,CancellationToken token)
+            {
+                var candidates=await db!.Table.AsNoTracking().Where(t=>t.SqlDatabaseGUID==registered.SqlDatabaseGUID&&
+                    !t.IsDelete&&t.Schema==schema&&t.EnName==name).ToListAsync(token);
+                var exact=candidates.Where(t=>t.Schema==schema&&t.EnName==name&&t.GUID!=registered.GUID).ToArray();
+                if(exact.Length!=1)return null;
+                var baseTable=exact[0];
+                var baseFields=await policy!.AllowedFields(role).Where(f=>f.TableGUID==baseTable.GUID).ToListAsync(token);
+                return new(baseTable,baseFields);
+            }
+            var proof=await ReadProjectionView(connection,registered,ResolveBase,ct);
+            if(proof==null)throw;
+            return ScopedCustomQueryCompiler.CompileProjectionView(draft,registered,proof.View,allowed,
+                proof.Base.Registered,proof.BasePhysical,proof.Base.Allowed,organization,values);
+        }
+        return ScopedCustomQueryCompiler.Compile(draft,registered,physical,allowed,organization,values);
+    }
+
     private static async Task<ScopedTableDataset> LookupDataset(SqlConnection connection,ResolvedParameterTableSource source,Guid[] fields,CancellationToken ct)
     {
+        var registered=source.Registered;
         if(source.ResolveViewBase!=null)
         {
-            var registered=source.Registered;
-            var view=await connection.QuerySingleOrDefaultAsync<LookupViewMetadata>(Command("""
-                SELECT m.definition AS Definition, m.is_schema_bound AS SchemaBound
-                FROM sys.views v JOIN sys.schemas s ON s.schema_id=v.schema_id
-                LEFT JOIN sys.sql_modules m ON m.object_id=v.object_id
-                WHERE s.name=@schema AND v.name=@name;
-                """,new{schema=registered.Schema,name=registered.EnName},ct));
-            if(view!=null)
+            var proof=await ReadProjectionView(connection,registered,source.ResolveViewBase,ct);
+            if(proof!=null)
             {
-                var objectName=SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
-                var permissions=(await connection.QueryAsync<string>(Command(
-                    "SELECT permission_name FROM sys.fn_my_permissions(@objectName,'OBJECT')",new{objectName},ct))).ToArray();
-                if(!view.SchemaBound||!permissions.Contains("SELECT")||!permissions.Contains("VIEW DEFINITION"))throw Denied();
-                var projection=LookupViewProjection.Parse(view.Definition,registered.Schema,registered.EnName);
-                // Base projection execution must never bypass a column-level denial on the view.
-                // Require the actual projected columns, in order, and SELECT on every one.
-                var viewColumns=(await connection.QueryAsync<LookupViewColumnPermission>(Command("""
-                    SELECT c.name AS ColumnName,
-                        HAS_PERMS_BY_NAME(@objectName,'OBJECT','SELECT',c.name,'COLUMN') AS CanSelect
-                    FROM sys.views v
-                    JOIN sys.schemas s ON s.schema_id=v.schema_id
-                    JOIN sys.columns c ON c.object_id=v.object_id
-                    WHERE s.name COLLATE Latin1_General_100_BIN2=@schema
-                        AND v.name COLLATE Latin1_General_100_BIN2=@name
-                    ORDER BY c.column_id;
-                    """,new{objectName,schema=registered.Schema,name=registered.EnName},ct))).ToArray();
-                if(!viewColumns.Select(c=>c.ColumnName).SequenceEqual(projection.Columns,StringComparer.Ordinal)||
-                    viewColumns.Any(c=>c.CanSelect!=1))throw Denied();
-                var resolved=await source.ResolveViewBase(projection.BaseSchema,projection.BaseName,ct)??throw Denied();
-                if(resolved.Registered.SqlDatabaseGUID!=registered.SqlDatabaseGUID||resolved.Registered.GUID==registered.GUID||
-                    resolved.Registered.Schema!=projection.BaseSchema||resolved.Registered.EnName!=projection.BaseName)throw Denied();
-                var physical=await ReadPhysical(connection,resolved.Registered,ct);
-                var projected=projection.Columns.Select(n=>physical.Columns.SingleOrDefault(x=>x.ColumnName==n)??throw Denied()).ToArray();
-                var viewPhysical=new SqlSourceInfo("View",registered.Schema,registered.EnName,projected);
-                var viewScope=SqlSourceMetadata.ResolveFilters(viewPhysical,registered);
-                var baseScope=SqlSourceMetadata.ResolveFilters(physical,resolved.Registered);
-                if(!viewScope.HasRequiredFilters(registered)||!baseScope.HasRequiredFilters(resolved.Registered)||
-                    viewScope.Organization?.ColumnName!=baseScope.Organization?.ColumnName||
-                    viewScope.Deleted?.ColumnName!=baseScope.Deleted?.ColumnName)throw Denied();
                 var mapped=fields.Select(id=>{
                     var viewField=source.Allowed.SingleOrDefault(f=>f.GUID==id&&!f.IsDelete&&f.TableGUID==registered.GUID)??throw Denied();
-                    if(!projection.Columns.Contains(viewField.EnName,StringComparer.Ordinal))throw Denied();
-                    var baseField=resolved.Allowed.SingleOrDefault(f=>!f.IsDelete&&f.TableGUID==resolved.Registered.GUID&&f.EnName==viewField.EnName)??throw Denied();
+                    if(!proof.View.Columns.Any(c=>c.ColumnName==viewField.EnName))throw Denied();
+                    var baseField=proof.Base.Allowed.SingleOrDefault(f=>!f.IsDelete&&f.TableGUID==proof.Base.Registered.GUID&&f.EnName==viewField.EnName)??throw Denied();
                     return baseField.GUID;
                 }).ToArray();
-                // Execute the proven equivalent base projection, never the view SQL.
-                return new(Guid.NewGuid(),resolved.Registered,physical,resolved.Allowed,mapped);
+                return new(Guid.NewGuid(),proof.Base.Registered,proof.BasePhysical,proof.Base.Allowed,mapped);
             }
         }
-        var table=await ReadPhysical(connection,source.Registered,ct);
-        return new(Guid.NewGuid(),source.Registered,table,source.Allowed,fields);
+        var table=await ReadPhysical(connection,registered,ct);
+        return new(Guid.NewGuid(),registered,table,source.Allowed,fields);
     }
 
     private sealed class LookupViewColumnPermission
