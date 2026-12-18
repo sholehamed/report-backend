@@ -201,6 +201,35 @@ public sealed class CatalogConnectionTests
             var preview=await verifier.Preview(draft,database,table,fields,org,new Dictionary<string,string?>(),default);
             Assert.Equal("7",Assert.Single(preview.Rows)[0]);
 
+            // Real SQL tables with explicitly absent system columns need no fake columns.
+            await Execute(source,$"CREATE TABLE dbo.Lab49Plain(Id int NOT NULL); INSERT dbo.Lab49Plain VALUES(7),(8); GRANT SELECT ON OBJECT::dbo.Lab49Plain TO [{login}]; CREATE TABLE dbo.Lab49Deleted(Id int NOT NULL,IsDelete bit NOT NULL); INSERT dbo.Lab49Deleted VALUES(7,0),(8,1); GRANT SELECT ON OBJECT::dbo.Lab49Deleted TO [{login}]; CREATE TABLE dbo.Lab49Org(Id int NOT NULL,OrgLocationGUID uniqueidentifier NOT NULL); INSERT dbo.Lab49Org VALUES(7,'{org:D}'),(8,NEWID()); GRANT SELECT ON OBJECT::dbo.Lab49Org TO [{login}];");
+            foreach(var (name,orgOff,deleteOff,count) in new[]{("Lab49Plain",true,true,2),("Lab49Deleted",true,false,1),("Lab49Org",false,true,1)})
+            {
+                var registered=new Table{SqlDatabaseGUID=catalog.GUID,EnName=name,Schema="dbo",Name=name,KeyName="Id",
+                    EnableOrgLocationFilter=orgOff?false:null,EnableSoftDeleteFilter=deleteOff?false:null};
+                var field=new Field{TableGUID=registered.GUID,Name="Id",EnName="Id",FieldType="int"};
+                var sourceDraft=draft with{Sql="SELECT Id FROM dbo."+name};
+                var result=await verifier.Preview(sourceDraft,database,registered,new[]{field},org,new Dictionary<string,string?>(),default);
+                Assert.Equal(count,result.Rows.Count);Assert.Contains(result.Rows,row=>row[0]=="7");
+                cfg["Report:EnableParameterTableLookups"]="true";cfg["Report:EnableReportParameterProfiles"]="true";
+                var lookup=new ResolvedParameterTableSource(registered,field,new[]{field},database,"integer",org);
+                Assert.Equal(count,(await verifier.Options(lookup,1,default)).Options.Count);
+                cfg["Report:EnableComposedQueryPreview"]="true";
+                var left=new ResolvedCompositionSource(Guid.NewGuid(),registered,new[]{field},null,new[]{field.GUID},new Dictionary<string,string?>());
+                var right=new ResolvedCompositionSource(Guid.NewGuid(),table,fields,draft,Array.Empty<Guid>(),new Dictionary<string,string?>());
+                var composition=await verifier.PreviewComposition(database,left,right,"inner",new[]{new DatasetJoinKey(new(left.InstanceGuid,1),new(right.InstanceGuid,1))},new[]{new DatasetColumnRef(left.InstanceGuid,1)},org,default);
+                Assert.Equal("7",Assert.Single(composition.Rows)[0]);
+                if(orgOff&&deleteOff)
+                {
+                    var unscopedRight=left with{InstanceGuid=Guid.NewGuid()};
+                    var unscoped=await verifier.PreviewComposition(database,left,unscopedRight,"inner",new[]{new DatasetJoinKey(new(left.InstanceGuid,1),new(unscopedRight.InstanceGuid,1))},new[]{new DatasetColumnRef(left.InstanceGuid,1)},org,default);
+                    Assert.Equal(2,unscoped.Rows.Count);
+                }
+                await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(sourceDraft,database,registered,Array.Empty<Field>(),org,new Dictionary<string,string?>(),default));
+                if(orgOff)registered.EnableOrgLocationFilter=null;else registered.EnableSoftDeleteFilter=null;
+                await Assert.ThrowsAsync<ServiceExeption>(()=>verifier.Preview(sourceDraft,database,registered,new[]{field},org,new Dictionary<string,string?>(),default));
+            }
+
             // The SQL principal may have broader permissions; application scope remains mandatory.
             await Execute(source,$"ALTER ROLE db_datareader ADD MEMBER [{login}];");
             Assert.True((await administration.Test(catalog.GUID,retained,default)).Success);

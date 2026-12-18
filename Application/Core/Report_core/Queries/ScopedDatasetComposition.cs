@@ -70,8 +70,8 @@ public static class ScopedDatasetComposition
         var parameters=new DynamicParameters();
         parameters.AddDynamicParams(a.Parameters);
         parameters.AddDynamicParams(b.Parameters);
-        // Both inputs use the same trusted organization value but disjoint parameter names.
-        var declarations=a.ParameterDeclarations+", "+b.ParameterDeclarations;
+        // Each enabled predicate uses the trusted organization value and disjoint parameter names.
+        var declarations=string.Join(", ",new[]{a.ParameterDeclarations,b.ParameterDeclarations}.Where(d=>!string.IsNullOrEmpty(d)));
         var sql="SELECT "+string.Join(", ",columns)+" FROM ("+a.Sql+") AS [s0] "+
             (joinKind=="left"?"LEFT JOIN":"INNER JOIN")+" ("+b.Sql+") AS [s1] ON "+
             string.Join(" AND ",conditions.Select(c=>"("+c+")"));

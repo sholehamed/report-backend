@@ -916,7 +916,8 @@ public class CustomQueryMetadataTests
             await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
             await source.ExecuteAsync("GRANT SELECT ON OBJECT::dbo.LabLookupOptions TO "+principal);
             lookupTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
-            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.Options(catalog.GUID,numberSource));
+            await lookup.RequireValue(catalog.GUID,numberSource,"900");
+            await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"901"));
             lookupTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
             config["Report:EnableParameterTableLookups"]="false";
             await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.RequireValue(catalog.GUID,numberSource,"1"));
@@ -2221,7 +2222,7 @@ public class CustomQueryMetadataTests
                 fkGrants[0].IsDelete=false;fkGrants[1].IsDelete=true;await db.SaveChangesAsync();
                 await Assert.ThrowsAsync<ServiceExeption>(()=>lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
                 fkGrants[1].IsDelete=false;fkParentTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
-                Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
+                Assert.Equal(fkDestination,Assert.Single(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin)).Source);
                 fkParentTable.EnableOrgLocationFilter=null;await db.SaveChangesAsync();
                 await source.ExecuteAsync("ALTER TABLE dbo.LabFkChild NOCHECK CONSTRAINT FK_LabFkChild_Parent;");
                 Assert.Empty(await lookup.SuggestForeignKeys(catalog.GUID,fkOrigin));
@@ -2315,7 +2316,12 @@ public class CustomQueryMetadataTests
                 Assert.Equal(new[]{"integer"},Assert.Single(viewDescriptor.Fields.Where(f=>f.Guid==viewFields[0].GUID)).LookupTypes);
                 lookupTable.EnableOrgLocationFilter=false;await db.SaveChangesAsync();
                 var withoutScope=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
-                Assert.All(withoutScope.Fields,field=>{Assert.Empty(field.LookupTypes!);Assert.False(field.LookupDisplayAllowed);});
+                foreach(var field in withoutScope.Fields)
+                {
+                    var original=Hint(field.Guid);
+                    Assert.Equal(original.LookupTypes,field.LookupTypes);
+                    Assert.Equal(original.LookupDisplayAllowed,field.LookupDisplayAllowed);
+                }
                 lookupTable.EnableOrgLocationFilter=null;textGrants[0].IsDelete=true;await db.SaveChangesAsync();
                 var revoked=(await http.GetFromJsonAsync<SemanticSourceDescriptor>(descriptorRoute))!;
                 Assert.DoesNotContain(revoked.Fields,f=>f.Guid==textFields[0].GUID);

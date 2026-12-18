@@ -23,9 +23,9 @@ public static class ScopedCustomQueryCompiler
             throw Denied();
         var analysis=CustomQueryDraftAnalyzer.Analyze(draft);
         if(!analysis.StructurallyValid||analysis.OutputInspection?.Complete!=true)throw Denied();
-        // Strict initial policy: both predicates must be available; disabled or absent is denied.
+        // Respect explicit source-level opt-outs; auto/active missing columns fail closed.
         var filters=SqlSourceMetadata.ResolveFilters(physical,registered);
-        if(filters.Organization==null||filters.Deleted==null)throw Denied();
+        if(!filters.HasRequiredFilters(registered))throw Denied();
 
         var parser=new TSql160Parser(true);
         var tokens=parser.GetTokenStream(new StringReader(draft.Sql),out var errors);
@@ -70,8 +70,12 @@ public static class ScopedCustomQueryCompiler
 
         var args=new DynamicParameters();
         var orgParameter=compositionSlot.HasValue?"source"+compositionSlot.Value+"Org":"CurrentOrgLocationGUID";
-        args.Add(orgParameter,organization,DbType.Guid);
-        var parameterDeclarations=new List<string>{"@"+orgParameter+" uniqueidentifier"};
+        var parameterDeclarations=new List<string>();
+        if(filters.RequiresOrgLocation)
+        {
+            args.Add(orgParameter,organization,DbType.Guid);
+            parameterDeclarations.Add("@"+orgParameter+" uniqueidentifier");
+        }
         var conditions=filters.Predicates("q",compositionSlot).ToList();
         var declarations=draft.Parameters.ToDictionary(p=>p.Name,StringComparer.OrdinalIgnoreCase);
         var input=new Dictionary<string,string?>(StringComparer.OrdinalIgnoreCase);
@@ -116,7 +120,8 @@ public static class ScopedCustomQueryCompiler
         if(hasCount||grouping.Count>0)
             if(!nonAggregated.IsSubsetOf(grouping.Select(c=>c.ColumnName)))throw Denied();
         var sql="SELECT "+string.Join(", ",projected)+" FROM "+SqlSourceMetadata.Quote(physical.Schema)+"."+SqlSourceMetadata.Quote(physical.Name)+
-            " AS [q] WHERE "+string.Join(" AND ",conditions.Select(c=>"("+c+")"));
+            " AS [q]";
+        if(conditions.Count>0)sql+=" WHERE "+string.Join(" AND ",conditions.Select(c=>"("+c+")"));
         if(grouping.Count>0)sql+=" GROUP BY "+string.Join(", ",grouping.Select(Col));
         return new(sql,args,outputs,string.Join(", ",parameterDeclarations));
     }

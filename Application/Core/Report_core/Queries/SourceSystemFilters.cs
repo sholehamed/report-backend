@@ -46,6 +46,11 @@ public sealed record SourceFilterSettings(bool? EnableSoftDeleteFilter,string? S
 public sealed record ResolvedSourceFilters(SourceColumn? Deleted,SourceColumn? Organization)
 {
     public bool RequiresOrgLocation=>Organization!=null;
+    // Custom-query execution requires the configured row policies. An explicit
+    // administrator opt-out is valid; missing auto/active columns are not.
+    public bool HasRequiredFilters(Table table)=>
+        (Organization!=null||table.EnableOrgLocationFilter==false)&&
+        (Deleted!=null||table.EnableSoftDeleteFilter==false);
     public IReadOnlyList<string> Predicates(string alias,int? compositionSlot=null)
     {
         if(compositionSlot.HasValue&&compositionSlot.Value is not (0 or 1))throw new ServiceExeption("شناسه منبع ترکیبی معتبر نیست.");

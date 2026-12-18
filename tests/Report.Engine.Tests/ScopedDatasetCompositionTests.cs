@@ -96,11 +96,30 @@ public class ScopedDatasetCompositionTests
         Assert.Throws<ServiceExeption>(()=>f.Compile(a:f.A() with{Allowed=f.LeftFields.Skip(1).ToArray()}));
         Assert.Throws<ServiceExeption>(()=>f.Compile(b:f.B() with{Allowed=f.RightFields.Where(x=>x.EnName!="Score").ToArray()}));
         Assert.Throws<ServiceExeption>(()=>f.Compile(b:f.B() with{Physical=Fixture.Physical(f.Right) with{ObjectType="View"}}));
-        f.Right.EnableOrgLocationFilter=false;
+        f.Right.EnableOrgLocationFilter=true;f.Right.OrgLocationColumn="Missing";
         Assert.Throws<ServiceExeption>(()=>f.Compile());
-        f.Right.EnableOrgLocationFilter=null;
+        f.Right.EnableOrgLocationFilter=null;f.Right.OrgLocationColumn=null;
         f.Right.SqlDatabaseGUID=Guid.NewGuid();
         Assert.Throws<ServiceExeption>(()=>f.Compile());
+    }
+
+    [Fact]
+    public void ComposesUnscopedAndScopedSourcesWithoutDanglingWhereOrParameterSeparators()
+    {
+        var f=new Fixture();
+        f.Left.EnableOrgLocationFilter=false;f.Left.EnableSoftDeleteFilter=false;
+        var mixed=f.Compile();
+        Assert.DoesNotContain("@source0Org",mixed.Sql);
+        Assert.Contains("@source1Org",mixed.Sql);
+        Assert.Equal("@source1Org uniqueidentifier, @source1Param0 bigint",mixed.ParameterDeclarations);
+        f.Right.EnableOrgLocationFilter=false;f.Right.EnableSoftDeleteFilter=false;
+        var right=f.B();
+        right=right with{Draft=right.Draft with{Sql="SELECT ProjectId, COUNT(Score) AS Total FROM dbo.LabRows GROUP BY ProjectId",Parameters=Array.Empty<CustomQueryParameter>()},Values=new Dictionary<string,string?>()};
+        var unscoped=f.Compile(b:right);
+        Assert.Empty(unscoped.ParameterDeclarations);Assert.Empty(unscoped.Parameters.ParameterNames);
+        Assert.DoesNotContain(" WHERE ",unscoped.Sql);
+        Assert.Contains(" GROUP BY ",unscoped.Sql);
+        Assert.Contains("LEFT JOIN",unscoped.Sql);
     }
 
     [Fact]

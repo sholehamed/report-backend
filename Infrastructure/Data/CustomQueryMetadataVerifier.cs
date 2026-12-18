@@ -277,8 +277,9 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                 var viewPhysical=new SqlSourceInfo("View",registered.Schema,registered.EnName,projected);
                 var viewScope=SqlSourceMetadata.ResolveFilters(viewPhysical,registered);
                 var baseScope=SqlSourceMetadata.ResolveFilters(physical,resolved.Registered);
-                if(viewScope.Organization==null||viewScope.Deleted==null||baseScope.Organization==null||baseScope.Deleted==null||
-                    viewScope.Organization.ColumnName!=baseScope.Organization.ColumnName||viewScope.Deleted.ColumnName!=baseScope.Deleted.ColumnName)throw Denied();
+                if(!viewScope.HasRequiredFilters(registered)||!baseScope.HasRequiredFilters(resolved.Registered)||
+                    viewScope.Organization?.ColumnName!=baseScope.Organization?.ColumnName||
+                    viewScope.Deleted?.ColumnName!=baseScope.Deleted?.ColumnName)throw Denied();
                 var mapped=fields.Select(id=>{
                     var viewField=source.Allowed.SingleOrDefault(f=>f.GUID==id&&!f.IsDelete&&f.TableGUID==registered.GUID)??throw Denied();
                     if(!projection.Columns.Contains(viewField.EnName,StringComparer.Ordinal))throw Denied();
@@ -618,8 +619,8 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                 ColumnName=r.ColumnName,SystemTypeId=r.SystemTypeId,IsNullable=r.IsNullable};
             var all=new SqlSourceInfo("Table",registered.Schema,registered.EnName,rows.Select(Column).ToArray());
             var scope=SqlSourceMetadata.ResolveFilters(all,registered);
-            if(scope.Organization==null||scope.Deleted==null||rows.Any(r=>r.Unsupported&&
-                (r.ColumnName==scope.Organization.ColumnName||r.ColumnName==scope.Deleted.ColumnName)))throw Denied();
+            if(!scope.HasRequiredFilters(registered)||rows.Any(r=>r.Unsupported&&
+                (r.ColumnName==scope.Organization?.ColumnName||r.ColumnName==scope.Deleted?.ColumnName)))throw Denied();
             return all with{Columns=rows.Where(r=>!r.Unsupported).Select(Column).ToArray()};
     }
 
@@ -636,7 +637,7 @@ public sealed class CustomQueryMetadataVerifier(IConfiguration configuration,Cat
                     scale AS Scale, is_nullable AS Nullable, is_hidden AS Hidden, error_number AS ErrorNumber
                 FROM sys.dm_exec_describe_first_result_set(@statement,@declarations,0)
                 ORDER BY column_ordinal;
-                """,new{statement,declarations}))).ToArray();
+                """,new{statement,declarations=string.IsNullOrEmpty(declarations)?null:declarations}))).ToArray();
             if(description.Length!=outputs.Count)throw Denied();
             var result=new List<CustomQueryVerifiedColumn>();
             for(var i=0;i<description.Length;i++)
