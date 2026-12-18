@@ -1,0 +1,1234 @@
+[
+  {
+    "group": "ConditionGroup",
+    "method": "get",
+    "path": "/Report/ConditionGroup/FindAll",
+    "title": "ConditionGroupFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "get",
+    "path": "/Report/ConditionGroup/ConditionGroupFindByReport",
+    "title": "ConditionGroupFindByReport",
+    "priorityScore": 0
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "post",
+    "path": "/Report/ConditionGroup/BindPaging",
+    "title": "GetConditionGroupWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "post",
+    "path": "/Report/ConditionGroup",
+    "title": "CreateConditionGroup",
+    "priorityScore": 0
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "put",
+    "path": "/Report/ConditionGroup",
+    "title": "UpdateConditionGroup",
+    "priorityScore": 0
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "get",
+    "path": "/Report/ConditionGroup/{Guid}",
+    "title": "GetConditionGroupById",
+    "priorityScore": 1
+  },
+  {
+    "group": "ConditionGroup",
+    "method": "delete",
+    "path": "/Report/ConditionGroup/{Guid}",
+    "title": "DeleteConditionGroup",
+    "priorityScore": 1
+  },
+  {
+    "group": "CustomPrintFonts",
+    "method": "get",
+    "path": "/Report/CustomPrintFonts/List",
+    "title": "CustomPrintFontList",
+    "priorityScore": 0
+  },
+  {
+    "group": "CustomPrintFonts",
+    "method": "post",
+    "path": "/Report/CustomPrintFonts/Create",
+    "title": "CustomPrintFontCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "CustomPrintFonts",
+    "method": "post",
+    "path": "/Report/CustomPrintFonts/{familyId}/{versionId}/Versions",
+    "title": "CustomPrintFontAddVersion",
+    "priorityScore": 5
+  },
+  {
+    "group": "Field",
+    "method": "get",
+    "path": "/Report/Field/FindAll",
+    "title": "FieldFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "Field",
+    "method": "get",
+    "path": "/Report/Field/Cmb",
+    "title": "FieldCmb",
+    "priorityScore": 0
+  },
+  {
+    "group": "Field",
+    "method": "post",
+    "path": "/Report/Field/BindPaging",
+    "title": "GetFieldWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "Field",
+    "method": "post",
+    "path": "/Report/Field",
+    "title": "CreateField",
+    "priorityScore": 0
+  },
+  {
+    "group": "Field",
+    "method": "put",
+    "path": "/Report/Field",
+    "title": "UpdateField",
+    "priorityScore": 0
+  },
+  {
+    "group": "Field",
+    "method": "get",
+    "path": "/Report/Field/{Guid}",
+    "title": "GetFieldById",
+    "priorityScore": 1
+  },
+  {
+    "group": "Field",
+    "method": "delete",
+    "path": "/Report/Field/{Guid}",
+    "title": "DeleteField",
+    "priorityScore": 1
+  },
+  {
+    "group": "Operator",
+    "method": "get",
+    "path": "/Report/Operator/FindAll",
+    "title": "OperatorFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "Operator",
+    "method": "post",
+    "path": "/Report/Operator/BindPaging",
+    "title": "GetOperatorWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "Operator",
+    "method": "post",
+    "path": "/Report/Operator",
+    "title": "CreateOperator",
+    "priorityScore": 0
+  },
+  {
+    "group": "Operator",
+    "method": "put",
+    "path": "/Report/Operator",
+    "title": "UpdateOperator",
+    "priorityScore": 0
+  },
+  {
+    "group": "Operator",
+    "method": "get",
+    "path": "/Report/Operator/{Guid}",
+    "title": "GetOperatorById",
+    "priorityScore": 1
+  },
+  {
+    "group": "Operator",
+    "method": "delete",
+    "path": "/Report/Operator/{Guid}",
+    "title": "DeleteOperator",
+    "priorityScore": 1
+  },
+  {
+    "group": "Permission",
+    "method": "get",
+    "path": "/Report/Permission/Scope/{roleGuid}/{sqlDatabaseGuid}",
+    "title": "GetScope",
+    "priorityScore": 3
+  },
+  {
+    "group": "Permission",
+    "method": "put",
+    "path": "/Report/Permission/Scope",
+    "title": "ChangeScope",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportCategory",
+    "method": "get",
+    "path": "/Report/ReportCategory/FindAll",
+    "title": "ReportCategoryFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportCategory",
+    "method": "post",
+    "path": "/Report/ReportCategory/BindPaging",
+    "title": "GetReportCategoryWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportCategory",
+    "method": "post",
+    "path": "/Report/ReportCategory",
+    "title": "CreateReportCategory",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportCategory",
+    "method": "put",
+    "path": "/Report/ReportCategory",
+    "title": "UpdateReportCategory",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportCategory",
+    "method": "get",
+    "path": "/Report/ReportCategory/{Guid}",
+    "title": "GetReportCategoryById",
+    "priorityScore": 1
+  },
+  {
+    "group": "ReportCategory",
+    "method": "delete",
+    "path": "/Report/ReportCategory/{Guid}",
+    "title": "DeleteReportCategory",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/FindAll",
+    "title": "ReportFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/BindPaging",
+    "title": "GetReportWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report",
+    "title": "CreateReport",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/CreateFromDesigner",
+    "title": "CreateFromDesigner",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report",
+    "title": "UpdateReport",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/{Guid}",
+    "title": "GetReportById",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/GetTableConfig/{reportId}",
+    "title": "GetTableConfig",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/GetQuery/{Guid}",
+    "title": "GetQuery",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/OutputDesign/{reportGuid}",
+    "title": "GetOutputDesign",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/OutputDesign",
+    "title": "SaveOutputDesign",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/OutputColumns/{reportGuid}",
+    "title": "GetOutputColumns",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Catalogs",
+    "title": "DesignerCatalogs",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Sources/{catalogGuid}",
+    "title": "ReportDesignerSources",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/SourceDescriptor/{sourceGuid}",
+    "title": "ReportDesignerSourceDescriptor",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/CustomQueries/Access",
+    "title": "CustomQueryAccess",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/CustomQueries/Catalog/{catalogGuid}",
+    "title": "CustomQueryList",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/CustomQueries/Analyze",
+    "title": "CustomQueryAnalyze",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/CustomQueries/Preview",
+    "title": "CustomQueryPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/QueryReports/List",
+    "title": "QueryDesignList",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/QueryReports",
+    "title": "QueryDesignCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/QueryReports/Read",
+    "title": "QueryDesignRead",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/QueryReports/Preview",
+    "title": "QueryDesignPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/Inspect",
+    "title": "CompositionInspect",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/Verify",
+    "title": "CompositionVerify",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/Preview",
+    "title": "CompositionSample",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports",
+    "title": "ComposedCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/List",
+    "title": "ComposedList",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/Open",
+    "title": "ComposedOpen",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/Read",
+    "title": "ComposedRead",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ComposedReports/SavedPreview",
+    "title": "ComposedPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/Targets",
+    "title": "ParameterProfileTargets",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/Validate",
+    "title": "ParameterProfileValidate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles",
+    "title": "ParameterProfileCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/List",
+    "title": "ParameterProfileList",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/Open",
+    "title": "ParameterProfileOpen",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/Preview",
+    "title": "ParameterProfilePreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/Options",
+    "title": "ParameterProfileOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/FkSuggestions",
+    "title": "ParameterProfileFkSuggestions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/SavedOptions",
+    "title": "ParameterProfileSavedOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/DependentOptions",
+    "title": "ParameterProfileDependentOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/QueryOptions",
+    "title": "ParameterProfileQueryOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/QuerySourceColumns",
+    "title": "ParameterProfileQuerySourceColumns",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/QuerySourceInputs",
+    "title": "ParameterProfileQuerySourceInputs",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/ParameterProfiles/BoundQuerySourceColumns",
+    "title": "ParameterProfileBoundQuerySourceColumns",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/CustomQueries",
+    "title": "CustomQueryCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/CustomQueries/{queryGuid}",
+    "title": "CustomQueryRead",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/Designer/CustomQueries",
+    "title": "CustomQuerySave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/CustomQueries/{queryGuid}/History",
+    "title": "CustomQueryHistory",
+    "priorityScore": 2
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Output/{reportGuid}",
+    "title": "DesignerGraph",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/RelationFields/{reportGuid}/{targetGuid}",
+    "title": "ReportDesignerRelationFields",
+    "priorityScore": 3
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/Relations",
+    "title": "ReportDesignerRelationMutation",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/RelatedSelection/{reportGuid}/{joinGuid}",
+    "title": "ReportDesignerRelatedSelection",
+    "priorityScore": 3
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/Designer/RelatedSelection",
+    "title": "ReportDesignerSaveRelatedSelection",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Settings/{reportGuid}",
+    "title": "DesignerSettings",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/Designer/Settings",
+    "title": "SaveDesignerSettings",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/Designer/Output",
+    "title": "DesignerSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Paths/{reportGuid}/{targetGuid}",
+    "title": "DesignerPaths",
+    "priorityScore": 3
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Designer/Filters/{reportGuid}",
+    "title": "DesignerFilters",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/Designer/Filters",
+    "title": "DesignerSaveFilters",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/OutputColumns",
+    "title": "SaveOutputColumns",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Preview/{reportGuid}",
+    "title": "Preview",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Export/{reportGuid}/{format}",
+    "title": "Export",
+    "priorityScore": 3
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/ExportPdfData/{reportGuid}",
+    "title": "ExportPdfData",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/ChartDesign/{reportGuid}",
+    "title": "GetChartDesign",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/ChartDesign",
+    "title": "SaveChartDesign",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Charts/{reportGuid}",
+    "title": "ReadCharts",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Charts/{reportGuid}",
+    "title": "ReadFilteredCharts",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/FilterDesign/{reportGuid}",
+    "title": "GetFilterDesign",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "put",
+    "path": "/Report/Report/FilterDesign",
+    "title": "SaveFilterDesign",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Filters/{reportGuid}",
+    "title": "GetRuntimeFilters",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "get",
+    "path": "/Report/Report/Filters/{reportGuid}/{filterGuid}/Options",
+    "title": "GetLookupOptions",
+    "priorityScore": 5
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/ChartPreview/{reportGuid}",
+    "title": "PreviewChart",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/GetQueryResult/{reportId}",
+    "title": "GetQueryResult",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "delete",
+    "path": "/Report/Report/{Guid}",
+    "title": "DeleteReport",
+    "priorityScore": 1
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/Capture",
+    "title": "IndependentDraftCapture",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/Read",
+    "title": "IndependentDraftRead",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/Discard",
+    "title": "IndependentDraftDiscard",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/Validate",
+    "title": "IndependentDraftValidate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/Options",
+    "title": "IndependentDraftOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/QuerySourceInputs",
+    "title": "IndependentDraftQuerySourceInputs",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/QuerySourceColumns",
+    "title": "IndependentDraftQuerySourceColumns",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Draft/BoundQuerySourceColumns",
+    "title": "IndependentDraftBoundQuerySourceColumns",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Create",
+    "title": "IndependentReportCreate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/List",
+    "title": "IndependentReportList",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Definition",
+    "title": "IndependentReportDefinition",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Options",
+    "title": "IndependentReportOptions",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Preview",
+    "title": "IndependentReportPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Pivot/Preview",
+    "title": "IndependentPivotPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Pivot/AdvancedPreview",
+    "title": "IndependentAdvancedPivotPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Pivot/Save",
+    "title": "IndependentPivotSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Pivot/SavedPreview",
+    "title": "IndependentSavedPivotPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Expressions/Catalog",
+    "title": "IndependentExpressionCatalog",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Expressions/Validate",
+    "title": "IndependentExpressionValidate",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Expressions/Preview",
+    "title": "IndependentExpressionPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Expressions/Save",
+    "title": "IndependentExpressionSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Expressions/SavedPreview",
+    "title": "IndependentSavedExpressionPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Layout/Open",
+    "title": "IndependentLayoutOpen",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Layout/Save",
+    "title": "IndependentLayoutSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Layout/Visual/Save",
+    "title": "IndependentVisualLayoutSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Layout/Preview",
+    "title": "IndependentLayoutPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Print/Save",
+    "title": "IndependentPrintSettingsSave",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Print/Fonts",
+    "title": "IndependentPrintFontList",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Print/FontPreview",
+    "title": "IndependentPrintFontPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "Report",
+    "method": "post",
+    "path": "/Report/Report/Designer/IndependentReports/Print/PdfPreview",
+    "title": "IndependentPrintPdfPreview",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "get",
+    "path": "/Report/ReportField/FindAll",
+    "title": "ReportFieldFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "get",
+    "path": "/Report/ReportField/GetByTable",
+    "title": "GetByTable",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "post",
+    "path": "/Report/ReportField/BindPaging",
+    "title": "GetReportFieldWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "post",
+    "path": "/Report/ReportField",
+    "title": "CreateReportField",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "put",
+    "path": "/Report/ReportField",
+    "title": "UpdateReportField",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "put",
+    "path": "/Report/ReportField/UpdateIsActive",
+    "title": "UpdateIsActive",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "put",
+    "path": "/Report/ReportField/UpdateAllIsActive",
+    "title": "UpdateAllIsActive",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportField",
+    "method": "get",
+    "path": "/Report/ReportField/{Guid}",
+    "title": "GetReportFieldById",
+    "priorityScore": 1
+  },
+  {
+    "group": "ReportField",
+    "method": "delete",
+    "path": "/Report/ReportField/{Guid}",
+    "title": "DeleteReportField",
+    "priorityScore": 1
+  },
+  {
+    "group": "ReportTable",
+    "method": "get",
+    "path": "/Report/ReportTable/FindAll",
+    "title": "ReportTableFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "get",
+    "path": "/Report/ReportTable/ReportTableFindByReport",
+    "title": "ReportTableFindByReport",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "post",
+    "path": "/Report/ReportTable/BindPaging",
+    "title": "GetReportTableWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "post",
+    "path": "/Report/ReportTable",
+    "title": "CreateReportTable",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "post",
+    "path": "/Report/ReportTable/ReportTableInsertRelations",
+    "title": "ReportTableInsertRelations",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "put",
+    "path": "/Report/ReportTable",
+    "title": "UpdateReportTable",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "put",
+    "path": "/Report/ReportTable/UpdateParentTableAlias",
+    "title": "UpdateParentTableAlias",
+    "priorityScore": 0
+  },
+  {
+    "group": "ReportTable",
+    "method": "get",
+    "path": "/Report/ReportTable/{Guid}",
+    "title": "GetReportTableById",
+    "priorityScore": 1
+  },
+  {
+    "group": "ReportTable",
+    "method": "delete",
+    "path": "/Report/ReportTable/{Guid}",
+    "title": "DeleteReportTable",
+    "priorityScore": 1
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "get",
+    "path": "/Report/SqlDatabase/FindAll",
+    "title": "SqlDatabaseFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "get",
+    "path": "/Report/SqlDatabase/Cmb",
+    "title": "SqlDatabaseCmb",
+    "priorityScore": 0
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "post",
+    "path": "/Report/SqlDatabase/BindPaging",
+    "title": "GetSqlDatabaseWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "post",
+    "path": "/Report/SqlDatabase",
+    "title": "CreateSqlDatabase",
+    "priorityScore": 0
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "put",
+    "path": "/Report/SqlDatabase",
+    "title": "UpdateSqlDatabase",
+    "priorityScore": 0
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "get",
+    "path": "/Report/SqlDatabase/{Guid}",
+    "title": "GetSqlDatabaseById",
+    "priorityScore": 1
+  },
+  {
+    "group": "SqlDatabase",
+    "method": "delete",
+    "path": "/Report/SqlDatabase/{Guid}",
+    "title": "DeleteSqlDatabase",
+    "priorityScore": 1
+  },
+  {
+    "group": "Table",
+    "method": "get",
+    "path": "/Report/Table/FindAll/{SqlDatabaseGUID}",
+    "title": "TableFindAll",
+    "priorityScore": 1
+  },
+  {
+    "group": "Table",
+    "method": "get",
+    "path": "/Report/Table/DesignerSources/{SqlDatabaseGUID}",
+    "title": "DesignerSources",
+    "priorityScore": 1
+  },
+  {
+    "group": "Table",
+    "method": "get",
+    "path": "/Report/Table/Cmb",
+    "title": "TableCmb",
+    "priorityScore": 0
+  },
+  {
+    "group": "Table",
+    "method": "post",
+    "path": "/Report/Table/BindPaging",
+    "title": "GetTableWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "Table",
+    "method": "post",
+    "path": "/Report/Table",
+    "title": "CreateTable",
+    "priorityScore": 0
+  },
+  {
+    "group": "Table",
+    "method": "put",
+    "path": "/Report/Table",
+    "title": "UpdateTable",
+    "priorityScore": 0
+  },
+  {
+    "group": "Table",
+    "method": "get",
+    "path": "/Report/Table/{Guid}",
+    "title": "GetTableById",
+    "priorityScore": 1
+  },
+  {
+    "group": "Table",
+    "method": "delete",
+    "path": "/Report/Table/{Guid}",
+    "title": "DeleteTable",
+    "priorityScore": 1
+  },
+  {
+    "group": "Table",
+    "method": "get",
+    "path": "/Report/Table/InspectSource",
+    "title": "InspectSource",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "get",
+    "path": "/Report/TableRelation/FindAll",
+    "title": "TableRelationFindAll",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "get",
+    "path": "/Report/TableRelation/TableRelationGetRelations",
+    "title": "TableRelationGetRelations",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "post",
+    "path": "/Report/TableRelation/BindPaging",
+    "title": "GetTableRelationWithPagination",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "post",
+    "path": "/Report/TableRelation",
+    "title": "CreateTableRelation",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "put",
+    "path": "/Report/TableRelation",
+    "title": "UpdateTableRelation",
+    "priorityScore": 0
+  },
+  {
+    "group": "TableRelation",
+    "method": "get",
+    "path": "/Report/TableRelation/{Guid}",
+    "title": "GetTableRelationById",
+    "priorityScore": 1
+  },
+  {
+    "group": "TableRelation",
+    "method": "delete",
+    "path": "/Report/TableRelation/{Guid}",
+    "title": "DeleteTableRelation",
+    "priorityScore": 1
+  }
+]
