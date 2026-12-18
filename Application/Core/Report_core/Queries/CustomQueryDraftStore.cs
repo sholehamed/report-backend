@@ -133,6 +133,63 @@ public sealed class CustomQueryDraftStore(IApplicationDbContext db,ReportFieldPo
         return Snapshot(source,revision);
     }
 
+    // Build a pinned single-table dataset from authorized registered fields, never client SQL.
+    // The verifier applies the same live metadata, organization and deletion filters as saved queries.
+    internal async Task<QueryReportDesignDto> CreateTableDesign(string name,QueryReportTableSelection selection,
+        ICustomQueryMetadataVerifier verifier,CancellationToken ct)
+    {
+        var scope=await AuthorScope();
+        if(string.IsNullOrWhiteSpace(name)||name.Trim().Length>256||selection.TableGuid==Guid.Empty||
+            selection.FieldGuids==null||selection.FieldGuids.Count is <1 or >64||
+            selection.FieldGuids.Any(id=>id==Guid.Empty)||selection.FieldGuids.Distinct().Count()!=selection.FieldGuids.Count)
+            throw Unavailable();
+        await RequireCatalog(selection.CatalogGuid,scope,ct);
+        var catalog=await db.SqlDatabase.AsNoTracking().SingleOrDefaultAsync(c=>c.GUID==selection.CatalogGuid&&!c.IsDelete,ct);
+        var registered=await db.Table.AsNoTracking().SingleOrDefaultAsync(t=>t.GUID==selection.TableGuid&&
+            t.SqlDatabaseGUID==selection.CatalogGuid&&!t.IsDelete,ct);
+        if(catalog==null||registered==null||string.IsNullOrWhiteSpace(catalog.EnName))throw Unavailable();
+        var matching=await db.Table.AsNoTracking().Where(t=>t.SqlDatabaseGUID==catalog.GUID&&
+            t.Schema==registered.Schema&&t.EnName==registered.EnName).Take(2).ToListAsync(ct);
+        if(matching.Count!=1||matching[0].GUID!=registered.GUID)throw Unavailable();
+        var allowed=await policy.AllowedFields(scope.Role).Where(f=>f.TableGUID==registered.GUID).ToListAsync(ct);
+        var fields=selection.FieldGuids.Select(id=>allowed.SingleOrDefault(f=>f.GUID==id)??throw Unavailable()).ToArray();
+        if(fields.Select(f=>f.EnName).Distinct(StringComparer.OrdinalIgnoreCase).Count()!=fields.Length)throw Unavailable();
+
+        var labels=fields.Select((f,i)=>new CustomQueryOutputLabel(i+1,"field"+(i+1),
+            SemanticLabels.Title(f.Name,f.EnName,"فیلد "+(i+1)))).ToArray();
+        var sql="SELECT "+string.Join(", ",fields.Select((f,i)=>SqlSourceMetadata.Quote(f.EnName)+" AS "+
+            SqlSourceMetadata.Quote(labels[i].Name)))+" FROM "+SqlSourceMetadata.Quote(registered.Schema)+"."+SqlSourceMetadata.Quote(registered.EnName);
+        var draft=new CustomQueryDraft(1,catalog.GUID,name.Trim(),sql,Array.Empty<CustomQueryParameter>(),labels);
+        var document=Document(draft);
+        var columns=(await verifier.Verify(draft,catalog.EnName,registered,allowed,scope.Organization,
+            new Dictionary<string,string?>(),ct)).ToArray();
+        if(columns.Length!=fields.Length||columns.Where((c,i)=>c==null||c.Ordinal!=i+1||c.Label!=labels[i].Label).Any())
+            throw Unavailable();
+        if(await AuthorScope()!=scope||
+            !configuration.GetValue<bool>("Report:EnableIndependentDatasetDesigns")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryMetadata")||
+            !configuration.GetValue<bool>("Report:EnableCustomQueryPreview")||
+            !configuration.GetValue<bool>("Report:EnableQueryReportDesigns"))throw Unavailable();
+        await RequireCatalog(catalog.GUID,scope,ct);
+        var ids=selection.FieldGuids.ToArray();
+        var refreshed=await policy.AllowedFields(scope.Role).Where(f=>f.TableGUID==registered.GUID&&ids.Contains(f.GUID)).ToListAsync(ct);
+        if(refreshed.Count!=fields.Length||fields.Any(f=>!refreshed.Any(r=>r.GUID==f.GUID&&r.EnName==f.EnName)))
+            throw Unavailable();
+        ct.ThrowIfCancellationRequested();
+
+        // One EF SaveChanges for all three entities: no orphan draft on a failed verification/save.
+        var source=new CustomQuerySource{CatalogGuid=catalog.GUID,OrganizationGuid=scope.Organization,
+            OwnerRoleGuid=scope.Role,CurrentVersion=1,Created=DateTime.UtcNow};
+        var revision=new CustomQueryRevision{QueryGuid=source.GUID,Version=1,AuthorRoleGuid=scope.Role,
+            DraftJson=document,Created=DateTime.UtcNow};
+        var ordinals=Enumerable.Range(1,columns.Length).ToArray();
+        var design=new QueryReportDesign{Name=draft.Title,RevisionGuid=revision.GUID,
+            SchemaJson=JsonSerializer.Serialize(columns,Json),SelectedOrdinalsJson=JsonSerializer.Serialize(ordinals,Json),Created=DateTime.UtcNow};
+        db.CustomQuerySource.Add(source);db.CustomQueryRevision.Add(revision);db.QueryReportDesign.Add(design);
+        await Persist(ct);
+        return new(design.GUID,design.Name,source.GUID,revision.GUID,columns,ordinals);
+    }
+
     public async Task<CustomQueryDraftSnapshot> Read(Guid queryGuid,Guid? revisionGuid=null,CancellationToken ct=default)
     {
         var scope=await AuthorScope();
