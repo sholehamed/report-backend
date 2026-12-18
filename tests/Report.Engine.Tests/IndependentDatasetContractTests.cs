@@ -188,6 +188,23 @@ public class IndependentDatasetContractTests
     }
 
     [Fact]
+    public void CompositionTargetsDistinguishTheTwoSidesWithoutChangingBindingIdentity()
+    {
+        var a=Reference("ترکیب","composition");var catalog=Guid.NewGuid();var revision=Guid.NewGuid();
+        var left=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),revision,Draft(catalog),"left");
+        var right=new ResolvedIndependentSqlInstance(Guid.NewGuid(),Guid.NewGuid(),revision,Draft(catalog),"right");
+        var source=new ResolvedIndependentDataset(a.DatasetGuid,a.SourceKind,a.DesignGuid,catalog,new[]{left,right});
+        var result=IndependentDatasetContract.ResolveTargets(Manifest(a),new[]{source});
+        Assert.Equal(2,result.Targets.Count);
+        Assert.Equal("ترکیب · منبع اول",result.Targets[0].SourceLabel);
+        Assert.Equal("ترکیب · منبع دوم",result.Targets[1].SourceLabel);
+        Assert.Equal(left.TargetInstanceGuid,result.Targets[0].Binding.DatasetGuid);
+        Assert.Equal(right.TargetInstanceGuid,result.Targets[1].Binding.DatasetGuid);
+        var saved=new IndependentDatasetIdentity(1,Manifest(a),catalog,result.Routes);
+        Assert.Equal(result.Targets.ToArray(),IndependentDatasetContract.RevalidateIdentity(saved,new[]{source}).Targets.ToArray());
+    }
+
+    [Fact]
     public void RevalidationRejectsMissingDuplicatedSwappedAndStaleRoutes()
     {
         var a=Reference("ترکیب","composition");var catalog=Guid.NewGuid();

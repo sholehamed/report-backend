@@ -10,7 +10,7 @@ public sealed record IndependentDatasetManifest(int ContractVersion,IReadOnlyLis
 // Internal resolver inputs, never HTTP request DTOs. The caller must independently resolve
 // the saved design, its scope/catalog, actual inner instances and pinned revisions before constructing these.
 // Composition SQL instance IDs are allocated once by the future persistence layer, not by this pure contract.
-public sealed record ResolvedIndependentSqlInstance(Guid SourceInstanceGuid,Guid TargetInstanceGuid,Guid RevisionGuid,CustomQueryDraft Draft);
+public sealed record ResolvedIndependentSqlInstance(Guid SourceInstanceGuid,Guid TargetInstanceGuid,Guid RevisionGuid,CustomQueryDraft Draft,string? CompositionSide=null);
 public sealed record ResolvedIndependentDataset(Guid DatasetGuid,string SourceKind,Guid DesignGuid,Guid CatalogGuid,
     IReadOnlyList<ResolvedIndependentSqlInstance> SqlInstances);
 public sealed record IndependentDatasetTargetRoute(Guid DatasetGuid,Guid SourceInstanceGuid,Guid TargetInstanceGuid,Guid RevisionGuid);
@@ -119,7 +119,14 @@ public static class IndependentDatasetContract
                 else if(outerIds.Contains(instance.TargetInstanceGuid))throw Denied();
 
                 // The existing typed SQL target factory rejects structurally invalid saved drafts.
-                var local=ReportParameterContract.SqlTargets(instance.TargetInstanceGuid,instance.RevisionGuid,instance.Draft,dataset.Label);
+                if(instance.CompositionSide!=null&&(query||instance.CompositionSide is not ("left" or "right")))throw Denied();
+                var sourceLabel=instance.CompositionSide switch
+                {
+                    "left"=>dataset.Label+" · منبع اول",
+                    "right"=>dataset.Label+" · منبع دوم",
+                    _=>dataset.Label
+                };
+                var local=ReportParameterContract.SqlTargets(instance.TargetInstanceGuid,instance.RevisionGuid,instance.Draft,sourceLabel);
                 if(local.Count>MaxTargets-targets.Count)throw Denied();
                 routes.Add(new(dataset.DatasetGuid,instance.SourceInstanceGuid,instance.TargetInstanceGuid,instance.RevisionGuid));
                 targets.AddRange(local);

@@ -109,7 +109,7 @@ public sealed class IndependentDatasetSourceResolver(IApplicationDbContext db,Cu
                         var snapshot=await Query(side.QueryGuid.Value,side.RevisionGuid.Value,scope.Organization,token);
                         sideCatalog=snapshot.Draft.CatalogGuid;
                         instances.Add(new(side.InstanceGuid,Target(dataset,side.InstanceGuid,snapshot.RevisionGuid),
-                            snapshot.RevisionGuid,snapshot.Draft));
+                            snapshot.RevisionGuid,snapshot.Draft,side.InstanceGuid==definition.Left.InstanceGuid?"left":"right"));
                     }
                     else if(side.Kind=="table")
                     {
