@@ -380,9 +380,10 @@ public class Report : EndpointGroupBase
     }
 
     [OpenApiOperation("", "نمایش صفحه بندی شده ی لیست گزارش ها")]
-    public async Task<Ok<PaginatedList<ReportWithPaginationDTO>>> GetReportWithPagination(ISender sender,
+    public async Task<Ok<PaginatedList<ReportWithPaginationDTO>>> GetReportWithPagination(ISender sender,HttpContext context,
         ReportWithPaginationQuery query)
     {
+        if(query.IncludeIndependent)context.Response.Headers.CacheControl="no-store";
         var result = await sender.Send(query);
 
         return TypedResults.Ok(result);

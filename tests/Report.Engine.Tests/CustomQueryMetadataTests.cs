@@ -2786,6 +2786,20 @@ public class CustomQueryMetadataTests
                 Assert.Equal(referenceCount+3,await db.IndependentReportDataset.CountAsync());
                 Assert.Equal(independentResolved.Identity.Routes.ToArray(),savedIndependent.Identity.Routes.ToArray());
                 Assert.Contains((await independentStore.List(1)).Items,d=>d.Guid==savedIndependent.Guid);
+                // A single paged inventory: ordinary and independent rows share filters/order/pagination.
+                var combinedRequest=new ReportWithPaginationQuery{IncludeIndependent=true,PageSize=1,SortBy="Name",IsDescending=false};
+                var combinedFirst=await ReportLibrary.Read(db.Report,independentStore,combinedRequest,default);
+                var combinedAll=await ReportLibrary.Read(db.Report,independentStore,combinedRequest with{PageSize=100},default);
+                Assert.Equal(combinedAll.TotalCount,combinedFirst.TotalCount);
+                Assert.Equal(combinedAll.Data.First(),Assert.Single(combinedFirst.Data));
+                var combinedSecond=await ReportLibrary.Read(db.Report,independentStore,combinedRequest with{PageNumber=2},default);
+                Assert.Equal(combinedAll.Data.ElementAt(1),Assert.Single(combinedSecond.Data));
+                Assert.Contains(combinedAll.Data,r=>r.ReportKind=="standard");
+                Assert.Contains(combinedAll.Data,r=>r.GUID==savedIndependent.Guid&&r.ReportKind=="independent");
+                var nameFilter=new Application.Common.Models.Filter{FilterBy="name",OperatorType="equals",Value=savedIndependent.Name};
+                var combinedFiltered=await ReportLibrary.Read(db.Report,independentStore,combinedRequest with{Filters=new(){nameFilter}},default);
+                Assert.Equal(savedIndependent.Guid,Assert.Single(combinedFiltered.Data).GUID);
+
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.List(0));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,null));
                 await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(Guid.NewGuid(),independentInputs));
@@ -2836,6 +2850,9 @@ public class CustomQueryMetadataTests
                 try
                 {
                     Assert.Empty((await independentStore.List(1)).Items);
+                    var scopedLibrary=await ReportLibrary.Read(db.Report,independentStore,combinedRequest with{PageSize=100},default);
+                    Assert.All(scopedLibrary.Data,r=>Assert.Equal("standard",r.ReportKind));
+                    Assert.Equal(await db.Report.CountAsync(),scopedLibrary.TotalCount);
                     await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Open(savedIndependent.Guid,independentInputs));
                     await Assert.ThrowsAsync<ServiceExeption>(()=>independentStore.Create("طرح غیرمجاز",independentResolved.Identity,noDefaultDocument,independentInputs));
                 }
