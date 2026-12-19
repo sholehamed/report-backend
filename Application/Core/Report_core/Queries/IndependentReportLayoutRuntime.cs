@@ -149,17 +149,21 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
                 configuration.GetValue<bool>("Report:EnableIndependentVisualLayout");
             var visualPivot=renderVisual&&saved!.Document.VisualLayout!.Blocks.Any(b=>b.Kind is "pivot" or "pivotChart");
             var visualExpressions=renderVisual&&saved!.Document.VisualLayout!.Blocks.Any(b=>b.Kind is "rowExpressions" or "datasetExpressions");
+            var normalPivot=export==null&&!renderVisual&&saved?.Document.Pivots?.Count>0&&
+                configuration.GetValue<bool>("Report:EnableIndependentPivotPreview");
             void CheckVisual()
             {
                 if(saved?.Document.VisualLayout!=null&&export==null&&
                     renderVisual!=configuration.GetValue<bool>("Report:EnableIndependentVisualLayout"))throw Denied();
                 if(visualPivot&&!configuration.GetValue<bool>("Report:EnableIndependentPivotPreview")||
-                    visualExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions"))throw Denied();
+                    visualExpressions&&!configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")||
+                    export==null&&!renderVisual&&saved?.Document.Pivots?.Count>0&&
+                    normalPivot!=configuration.GetValue<bool>("Report:EnableIndependentPivotPreview"))throw Denied();
             }
             CheckVisual();
             var renderExpressions=configuration.GetValue<bool>("Report:EnableIndependentLayoutExpressions")&&
                 saved?.Document.Expressions?.Count>0;
-            var complete=export!=null||visualPivot||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true||
+            var complete=export!=null||visualPivot||normalPivot||saved?.Document.Tables.Any(t=>t.Footer?.Scope is "dataset" or "group")==true||
                 (renderExpressions&&saved!.Document.Expressions!.Any(p=>p.Bindings.Any(b=>b.SourceKind=="aggregate")));
             await CheckScope(complete);
             var result=export==null?await previews.PreviewSavedLayout(id,inputs,saved,renderVisual,token):
@@ -172,6 +176,7 @@ public sealed class IndependentReportLayoutRuntime(IndependentReportLayoutStore 
                 JsonSerializer.Serialize(refreshed,Json)!=JsonSerializer.Serialize(saved,Json))throw Denied();
             await CheckScope(complete);
             CheckVisual();
+            if(normalPivot?result.Pivots?.Count!=saved!.Document.Pivots!.Count:result.Pivots!=null)throw Denied();
             if(renderVisual!=(result.VisualLayout!=null)||
                 (renderVisual&&JsonSerializer.Serialize(result.VisualLayout,Json)!=JsonSerializer.Serialize(saved!.Document.VisualLayout,Json)))throw Denied();
             if(saved?.Document.Expressions?.Count>0&&
