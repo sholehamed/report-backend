@@ -131,14 +131,26 @@ public sealed class IndependentReportDesignStore(IApplicationDbContext db,Indepe
         catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
     }
 
+    // The shared report list and the existing independent list must use identical authorization.
+    internal async Task<(Guid Role,Guid Org)?> TryInventoryScope()
+    {
+        try{return await Scope();}
+        catch(ServiceExeption){return null;}
+    }
+
+    internal IQueryable<IndependentReportDesign> Inventory((Guid Role,Guid Org) scope)
+    {
+        var fields=policy.AllowedFields(scope.Role);
+        return db.IndependentReportDesign.AsNoTracking().Where(d=>d.OwnerRoleGuid==scope.Role&&d.OrganizationGuid==scope.Org&&
+            db.SqlDatabase.Any(c=>c.GUID==d.CatalogGuid&&!c.IsDelete)&&fields.Any(f=>f.Table.SqlDatabaseGUID==d.CatalogGuid));
+    }
+
     // Scoped authoring inventory only. Listing is not live metadata verification or permission to execute.
     public async Task<IndependentReportDesignPage> List(int page,CancellationToken ct=default)
     {
         if(page<1||page>100000)throw Denied();
         var scope=await Scope();
-        var fields=policy.AllowedFields(scope.Role);
-        var rows=await db.IndependentReportDesign.AsNoTracking().Where(d=>d.OwnerRoleGuid==scope.Role&&d.OrganizationGuid==scope.Org&&
-            db.SqlDatabase.Any(c=>c.GUID==d.CatalogGuid&&!c.IsDelete)&&fields.Any(f=>f.Table.SqlDatabaseGUID==d.CatalogGuid))
+        var rows=await Inventory(scope)
             .OrderBy(d=>d.GUID).Skip((page-1)*50).Take(51)
             .Select(d=>new IndependentReportDesignItem(d.GUID,d.Name)).ToListAsync(ct);
         ct.ThrowIfCancellationRequested();
