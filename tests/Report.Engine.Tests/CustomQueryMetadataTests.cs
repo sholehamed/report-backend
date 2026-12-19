@@ -4951,6 +4951,17 @@ public class CustomQueryMetadataTests
                             Assert.Equal(pivotSaved.RevisionGuid,pivotResult.RevisionGuid);
                             Assert.Equal(104,pivotResult.Result.SourceRows);
                             Assert.Equal(new[]{"104","1283.36","12.34"},pivotResult.Result.GrandTotals.ToArray());
+                            // RPT-52A: executing the report itself must include the saved Pivot,
+                            // not just a detached authoring endpoint or a visual-layout block.
+                            var pivotReportOutput=await IndependentPost<IndependentLayoutPreview>("Layout/Preview",
+                                new IndependentLayoutPreviewQuery(browserPivot.Guid));
+                            Assert.Equal(pivotSaved.RevisionGuid,pivotReportOutput.RevisionGuid);
+                            Assert.Null(pivotReportOutput.VisualLayout);
+                            var pivotInReport=Assert.Single(pivotReportOutput.Pivots!);
+                            Assert.Equal(pivotSchema.DatasetGuid,pivotInReport.Definition.DatasetGuid);
+                            Assert.Equal(pivotResult.Result.SourceRows,pivotInReport.Result.SourceRows);
+                            Assert.Equal(pivotResult.Result.GrandTotals.ToArray(),pivotInReport.Result.GrandTotals.ToArray());
+
                             var pivotCsv=IndependentPivotCsv.Render(pivotResult);
                             Assert.Equal(new byte[]{0xef,0xbb,0xbf},pivotCsv.Take(3).ToArray());
                             var pivotCsvText=System.Text.Encoding.UTF8.GetString(pivotCsv,3,pivotCsv.Length-3);
