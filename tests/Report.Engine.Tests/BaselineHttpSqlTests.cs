@@ -268,7 +268,8 @@ public class BaselineHttpSqlTests
                 var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true,
                     new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after",fontReference,
                     new ReportPrintPlacement(45,18,new ReportPrintBlock[]{new("logo",0,0,22,100),new("title",24,0,76,40),
-                        new("header",24,42,76,28),new("summary",24,72,76,28),new("footer",0,0,70,100),new("pageNumber",72,0,28,100)}));
+                        new("header",24,42,76,28),new("summary",24,72,76,28),new("footer",0,0,70,100),new("pageNumber",72,0,28,100)}),
+                    new ReportExcelTemplate("#112233","#eaf2f4","Tahoma",13,26,40,true,true,true,true,true,true,"عنوان اکسل"));
                 void AssertPrintTemplate(ReportPrintTemplate? actual)
                 {
                     Assert.NotNull(actual);
@@ -284,6 +285,9 @@ public class BaselineHttpSqlTests
                 using(var invalidPlacement=await http.PutAsJsonAsync(settingsUrl,printSave with{PrintTemplateUpdate=new(false,
                     printTemplate with{ElementPlacement=printTemplate.ElementPlacement! with{HeaderHeightMm=100}})}))
                     Assert.Equal(HttpStatusCode.BadRequest,invalidPlacement.StatusCode);
+                using(var invalidExcel=await http.PutAsJsonAsync(settingsUrl,printSave with{PrintTemplateUpdate=new(false,
+                    printTemplate with{Excel=printTemplate.Excel! with{FontSize=99}})}))
+                    Assert.Equal(HttpStatusCode.BadRequest,invalidExcel.StatusCode);
                 using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
                 {
                     templateSaved.EnsureSuccessStatusCode();
@@ -298,6 +302,16 @@ public class BaselineHttpSqlTests
                     var printed=(await templatePdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     AssertPrintTemplate(printed.PrintTemplate);
                     Assert.Equal(fontReference,printed.PrintFont!.Descriptor.Reference);
+                }
+                using(var ordinaryExcel=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/xlsx",new{filters=Array.Empty<RuntimeValue>()}))
+                {
+                    ordinaryExcel.EnsureSuccessStatusCode();
+                    using var zip=new ZipArchive(await ordinaryExcel.Content.ReadAsStreamAsync());
+                    using var part=zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+                    var xml=XDocument.Load(part);XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                    Assert.Equal("عنوان اکسل",xml.Descendants(ns+"c").First().Value);
+                    Assert.Equal("2",(string?)xml.Descendants(ns+"pane").Single().Attribute("ySplit"));
+                    Assert.Contains("A2:",(string)xml.Descendants(ns+"autoFilter").Single().Attribute("ref")!);
                 }
                 using var settingsSaved=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
                     settings!.Revision,new(){[join.GUID]=new(350,20,400,300)},join.GUID,"left"));
@@ -452,6 +466,15 @@ public class BaselineHttpSqlTests
                     var sheet=matrixZip.GetEntry("xl/worksheets/sheet1.xml");Assert.NotNull(sheet);
                     using var reader=new StreamReader(sheet!.Open());var xml=await reader.ReadToEndAsync();
                     Assert.Contains("شناسه",xml);Assert.Contains("showGridLines",xml);
+                    var workbookSheet=XDocument.Parse(xml);XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+                    Assert.Equal("عنوان اکسل",workbookSheet.Descendants(ns+"c").First().Value);
+                    Assert.Equal("3",(string?)workbookSheet.Descendants(ns+"pane").Single().Attribute("ySplit"));
+                    Assert.Equal("1",(string?)workbookSheet.Descendants(ns+"pane").Single().Attribute("xSplit"));
+                    Assert.Contains(workbookSheet.Descendants(ns+"mergeCell"),m=>(string?)m.Attribute("ref")=="A2:A3");
+                    Assert.Contains(workbookSheet.Descendants(ns+"v"),v=>v.Value=="10");
+                    using var stylePart=matrixZip.GetEntry("xl/styles.xml")!.Open();
+                    var styled=XDocument.Load(stylePart);
+                    Assert.Contains(styled.Descendants(ns+"fgColor"),c=>(string?)c.Attribute("rgb")=="FF112233");
                     Assert.DoesNotContain("نوع سطر",xml);Assert.DoesNotContain("کلید سطر",xml);
                 }
                 using(var storedPdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision}))
