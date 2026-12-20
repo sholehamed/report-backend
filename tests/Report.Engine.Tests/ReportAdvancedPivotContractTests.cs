@@ -152,6 +152,31 @@ public class ReportAdvancedPivotContractTests
         Assert.ThrowsAny<OperationCanceledException>(()=>ReportAdvancedPivotContract.Evaluate(schema,def,data,cancel.Token));
     }
     [Fact]
+    public void LegacyWorkbookMergesRowAndColumnPrefixesWithoutJoiningSubtotals()
+    {
+        var (schema,def)=Setup();
+        var result=ReportAdvancedPivotContract.Evaluate(schema,def with{RowSubtotals=true,ColumnSubtotals=true},
+            new string?[][]{new[]{"A","1","X","1","10"},new[]{"A","2","X","2","20"},new[]{"B","2","Y","1","30"}});
+        var saved=new IndependentSavedPivotPreview(schema.DatasetGuid,Guid.NewGuid(),result);
+        using var excel=new System.IO.Compression.ZipArchive(new MemoryStream(IndependentPivotExcel.RenderLegacy(saved)));
+        using var stream=excel.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        var sheet=System.Xml.Linq.XDocument.Load(stream);
+        System.Xml.Linq.XNamespace ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+        var merges=sheet.Descendants(ns+"mergeCell").Select(x=>(string?)x.Attribute("ref")).ToArray();
+        Assert.Contains("A1:A3",merges); // sticky field header, two dimensions and measure row
+        Assert.Contains("A4:A5",merges); // two details under A; A subtotal at row 6 stays separate
+        Assert.DoesNotContain("A4:A6",merges);
+        Assert.Contains("C1:H1",merges); // X spans both gender leaves, each with three measures
+        Assert.Contains("I1:K2",merges); // X subtotal is its own header
+        var covered=sheet.Descendants(ns+"c").Single(c=>(string?)c.Attribute("r")=="A5");
+        Assert.Empty(covered.Elements());
+        Assert.NotEmpty(sheet.Descendants(ns+"c").Single(c=>(string?)c.Attribute("r")=="A6").Elements());
+        Assert.Equal("3",(string?)sheet.Descendants(ns+"pane").Single().Attribute("ySplit"));
+        var spans=IndependentPivotMatrix.LegacySpans(new IReadOnlyList<string?>[]{new string?[]{null,"1"},new[]{"","1"},new[]{"بدون مقدار","1"}},2);
+        Assert.All(spans,s=>Assert.Equal(1,s[0]));
+    }
+
+    [Fact]
     public async Task OrdinaryStreamingPivotHandles45000RowsWithoutRelaxingIndependentLimits()
     {
         var (schema,def)=Setup();

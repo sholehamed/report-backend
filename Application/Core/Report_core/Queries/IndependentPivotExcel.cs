@@ -23,18 +23,21 @@ public static class IndependentPivotExcel
     public static byte[] Render(IndependentSavedPivotPreview saved,CancellationToken ct=default)
         =>Render(saved,IndependentPivotMatrix.Visit,ct);
 
-    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default,IReadOnlyList<string>? rowHeaders=null)
+    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default,IReadOnlyList<string>? rowHeaders=null,int columnDepth=0)
     {
         rowHeaders??=IndependentPivotMatrix.LegacyHeaders(saved);
-        return Render(saved,(value,emit,token)=>IndependentPivotMatrix.VisitLegacy(value,emit,rowHeaders,token),ct,rowHeaders.Count);
+        return Render(saved,(value,emit,token)=>IndependentPivotMatrix.VisitLegacy(value,emit,rowHeaders,token),ct,rowHeaders.Count,columnDepth);
     }
 
     private static byte[] Render(IndependentSavedPivotPreview saved,
-        Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct,int legacyAxes=0)
+        Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct,int legacyAxes=0,int columnDepth=0)
     {
         ct.ThrowIfCancellationRequested();
         var legacy=legacyAxes>0;
         var axes=legacy?legacyAxes:2;
+        var depth=legacy?(columnDepth>0?columnDepth:saved.Result.Columns.Select(k=>k.Count).DefaultIfEmpty(1).Max()):1;
+        if(depth is <1 or >ReportAdvancedPivotContract.MaxDimensions)throw Denied();
+        var headerRows=depth+1;
         using var buffer=new MemoryStream();
         long textBytes=0;
         using(var zip=new ZipArchive(buffer,ZipArchiveMode.Create,true))
@@ -73,7 +76,7 @@ public static class IndependentPivotExcel
 <sheets><sheet name="جدول متقاطع" sheetId="1" r:id="rId1"/></sheets>
 <definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'جدول متقاطع'!$1:$2</definedName></definedNames>
 </workbook>
-""");
+""".Replace("$1:$2","$1:$"+headerRows.ToString(Inv)));
             Part("xl/styles.xml",legacy?WriteLegacyStyles:IndependentReportExcel.WriteStyles);
             Part("xl/worksheets/sheet1.xml",x=>{
                 void Start(string name)=>x.WriteStartElement(name,Ns);
@@ -94,30 +97,76 @@ public static class IndependentPivotExcel
                 Start("worksheet");
                 Start("sheetViews");Start("sheetView");Attr("workbookViewId","0");Attr("rightToLeft","1");
                 if(legacy)Attr("showGridLines","0");
-                Start("pane");if(legacy)Attr("xSplit",axes.ToString(Inv));Attr("ySplit","2");Attr("topLeftCell",legacy?Address(3,axes+1):"A3");Attr("activePane",legacy?"bottomRight":"bottomLeft");Attr("state","frozen");End();
+                Start("pane");if(legacy)Attr("xSplit",axes.ToString(Inv));Attr("ySplit",headerRows.ToString(Inv));Attr("topLeftCell",legacy?Address(headerRows+1,axes+1):"A3");Attr("activePane",legacy?"bottomRight":"bottomLeft");Attr("state","frozen");End();
                 End();End();
                 if(legacy){Start("sheetFormatPr");Attr("defaultRowHeight","22");End();}
                 var merges=new List<string>();
                 var number=0;
+                int[][]? bodySpans=null;
                 visit(saved,values=>{
-                    var row=++number;
+                    var sourceRow=++number;
+                    var row=legacy&&sourceRow>2?sourceRow+headerRows-2:sourceRow;
                     var width=values.Length;
                     var measures=saved.Result.Measures.Count;
-                    if(row==1)
+                    if(sourceRow==1)
                     {
                         Start("cols");
                         void Col(int min,int max,string size){Start("col");Attr("min",min.ToString(Inv));Attr("max",max.ToString(Inv));Attr("width",size);Attr("customWidth","1");End();}
                         if(legacy){Col(1,axes,axes==1?"48":"32");Col(axes+1,width,"20");}
                         else{Col(1,1,"22");Col(2,2,"45");Col(3,width,"20");}End();
                         Start("sheetData");
-                        for(var i=1;i<=axes;i++)merges.Add(Address(1,i)+":"+Address(2,i));
+                        for(var i=1;i<=axes;i++)merges.Add(Address(1,i)+":"+Address(headerRows,i));
+                        if(legacy)
+                        {
+                            var keys=saved.Result.Columns;
+                            if(keys.Any(k=>k.Count>depth))throw Denied();
+                            var spans=IndependentPivotMatrix.LegacySpans(keys,depth);
+                            bodySpans=IndependentPivotMatrix.LegacySpans(saved.Result.Rows.Select(r=>r.Key).ToArray(),axes);
+                            for(var level=0;level<headerRows;level++)
+                            {
+                                var hrow=level+1;
+                                Start("row");Attr("r",hrow.ToString(Inv));
+                                Attr("ht","48");Attr("customHeight","1");
+                                for(var i=0;i<axes;i++)Cell(hrow,i+1,level==0?values[i]:null,4,false);
+                                for(var k=0;k<=keys.Count;k++)
+                                {
+                                    var col=axes+k*measures+1;
+                                    if(level==depth)
+                                    {
+                                        for(var m=0;m<measures;m++)Cell(hrow,col+m,saved.Result.Measures[m].Label,6,false);
+                                        continue;
+                                    }
+                                    var key=k<keys.Count?keys[k]:null;
+                                    if(key==null||key.Count<depth)
+                                    {
+                                        if(level==0)
+                                        {
+                                            Cell(hrow,col,key==null?"جمع سطر":"جمع میانی: "+string.Join(" / ",key.Select(IndependentPivotMatrix.LegacyDisplay)),4,false);
+                                            if(depth>1||measures>1)merges.Add(Address(hrow,col)+":"+Address(depth,col+measures-1));
+                                        }
+                                        else Cell(hrow,col,null,4,false);
+                                        for(var m=1;m<measures;m++)Cell(hrow,col+m,null,4,false);
+                                    }
+                                    else
+                                    {
+                                        var span=spans[k][level];
+                                        Cell(hrow,col,span>0?IndependentPivotMatrix.LegacyDisplay(key[level]):null,4,false);
+                                        if(span*measures>1)merges.Add(Address(hrow,col)+":"+Address(hrow,col+span*measures-1));
+                                        for(var m=1;m<measures;m++)Cell(hrow,col+m,null,4,false);
+                                    }
+                                }
+                                End();
+                            }
+                            return;
+                        }
                     }
+                    if(legacy&&sourceRow==2)return;
                     Start("row");Attr("r",row.ToString(Inv));
                     if(legacy){
-                        var lines=row<=2?values.Max(v=>(v?.Length??0)/18+1):values.Take(axes).Max(v=>(v?.Length??0)/(axes==1?42:28)+1);
+                        var lines=values.Take(axes).Max(v=>(v?.Length??0)/(axes==1?42:28)+1);
                         Attr("ht",Math.Clamp(18*lines+6,28,180).ToString(Inv));Attr("customHeight","1");
                     }
-                    if(row==1)
+                    if(sourceRow==1)
                     {
                         for(var i=0;i<axes;i++)Cell(row,i+1,values[i],4,false);
                         for(var i=axes;i<width;i+=measures)
@@ -128,12 +177,19 @@ public static class IndependentPivotExcel
                     }
                     else
                     {
-                        var grand=row==saved.Result.Rows.Count+3;
-                        var subtotal=row>2&&!grand&&(legacy?saved.Result.Rows[row-3].Key.Count<axes:values[0]=="جمع میانی سطر");
-                        for(var i=row==2?axes:0;i<width;i++){
-                            var style=!legacy?(row==2?4:grand||subtotal?5:i<2?1:3):
-                                row==2?6:grand?5:subtotal?7:i>=width-measures?7:row%2==0?(i<axes?2:8):(i<axes?1:3);
-                            Cell(row,i+1,values[i],style,row>2&&i>=axes);
+                        var grand=sourceRow==saved.Result.Rows.Count+3;
+                        var subtotal=sourceRow>2&&!grand&&(legacy?saved.Result.Rows[sourceRow-3].Key.Count<axes:values[0]=="جمع میانی سطر");
+                        for(var i=sourceRow==2?axes:0;i<width;i++){
+                            var style=!legacy?(sourceRow==2?4:grand||subtotal?5:i<2?1:3):
+                                grand?5:subtotal?7:i>=width-measures?7:row%2==0?(i<axes?2:8):(i<axes?1:3);
+                            var value=values[i];
+                            if(legacy&&!grand&&i<axes)
+                            {
+                                var span=bodySpans![sourceRow-3][i];
+                                if(span==0)value=null;
+                                else if(span>1)merges.Add(Address(row,i+1)+":"+Address(row+span-1,i+1));
+                            }
+                            Cell(row,i+1,value,style,sourceRow>2&&i>=axes);
                         }
                     }
                     End();

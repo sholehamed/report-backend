@@ -21,6 +21,14 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     public IReadOnlyList<int>? PivotSubtotalRows{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PivotMeasureTitle{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IReadOnlyList<string?>>? PivotRowKeys{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<IReadOnlyList<string?>>? PivotColumnKeys{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int PivotColumnDepth{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? PivotMeasureLabels{get;init;}
 }
 public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ExportPdfData>;
 
@@ -66,7 +74,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         }
         return(title,columns,rows);
     }
-    private async Task<(IndependentSavedPivotPreview Saved,string[] Headers)> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private async Task<(IndependentSavedPivotPreview Saved,string[] Headers,int ColumnDepth)> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         if(revision.Length!=64||!revision.All(Uri.IsHexDigit))throw new ServiceExeption("نسخه جدول متقاطع معتبر نیست.");
         var preview=await execution.Read(id,1,1,ct,filters,savedPivotRevision:revision);
@@ -75,12 +83,12 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
             var column=preview.Columns.Single(c=>c.OutputGuid==axis);
             return SemanticLabels.Title(column.PersianName,column.Name,"محور "+(i+1));
         }).ToArray();
-        return (new(id,Guid.ParseExact(revision[..32],"N"),preview.Pivot),headers);
+        return (new(id,Guid.ParseExact(revision[..32],"N"),preview.Pivot),headers,preview.SavedPivot.ColumnOutputGuids.Count);
     }
     private async Task<ReportExportResult> PivotFile(Guid id,string format,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
-        var (saved,headers)=await SavedPivot(id,revision,filters,ct);
-        var bytes=format=="xlsx"?IndependentPivotExcel.RenderLegacy(saved,ct,headers):IndependentPivotCsv.RenderLegacy(saved,ct,headers);
+        var (saved,headers,columnDepth)=await SavedPivot(id,revision,filters,ct);
+        var bytes=format=="xlsx"?IndependentPivotExcel.RenderLegacy(saved,ct,headers,columnDepth):IndependentPivotCsv.RenderLegacy(saved,ct,headers);
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
         return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
@@ -88,7 +96,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     }
     private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
-        var (saved,axisHeaders)=await SavedPivot(id,revision,filters,ct);
+        var (saved,axisHeaders,columnDepth)=await SavedPivot(id,revision,filters,ct);
         var matrix=new List<string?[]>();
         IndependentPivotMatrix.VisitLegacy(saved,row=>matrix.Add(row),axisHeaders,ct);
         // The PDF viewer needs readable headings, not storage keys or repeated
@@ -106,7 +114,9 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         return new(title,headers,rows){
             PivotRowHeaders=axisHeaders.Length,PivotSourceRows=saved.Result.SourceRows,
             PivotSubtotalRows=saved.Result.Rows.Select((r,i)=>(r,i)).Where(p=>p.r.Key.Count<axisHeaders.Length).Select(p=>p.i).ToArray(),
-            PivotMeasureTitle=saved.Result.Measures.Count==1?saved.Result.Measures[0].Label:null
+            PivotMeasureTitle=saved.Result.Measures.Count==1?saved.Result.Measures[0].Label:null,
+            PivotRowKeys=saved.Result.Rows.Select(r=>r.Key).ToArray(),PivotColumnKeys=saved.Result.Columns,
+            PivotColumnDepth=columnDepth,PivotMeasureLabels=saved.Result.Measures.Select(m=>m.Label).ToArray()
         };
     }
     public async Task<ReportExportResult> Export(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null)
