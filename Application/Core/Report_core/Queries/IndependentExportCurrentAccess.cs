@@ -10,7 +10,7 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
     IndependentReportLayoutStore layouts,IndependentReportFontPdfService fonts,
     IConfiguration configuration):IIndependentExportAccess
 {
-    private void RequirePolicy(string format)
+    private static void RequirePolicy(IConfiguration configuration,string format)
     {
         if(!configuration.GetValue<bool>("ReportExport:Jobs:Enabled")||
             !configuration.GetValue<bool>("ReportExport:Jobs:Renderer:Enabled")||
@@ -33,14 +33,24 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
         if(!enabled)throw IndependentExportJobRequest.Denied();
     }
 
-    public async Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,
+    public Task RequireCurrent(IndependentExportJobRequest request,IndependentExportAccessOperation operation,
         CancellationToken ct=default)
+        =>RequireAuthorizedDefinition(request,operation,reports,layouts,fonts,configuration,async token=>{
+            external.RequireExportScope(scope);
+            await scope.RequireCurrent(request.Owner,operation,token);
+            external.RequireExportScope(scope);
+        },ct);
+
+    // Share existing definition and format checks without weakening worker identity.
+    public static async Task RequireAuthorizedDefinition(IndependentExportJobRequest request,
+        IndependentExportAccessOperation operation,IndependentReportDesignStore reports,
+        IndependentReportLayoutStore layouts,IndependentReportFontPdfService fonts,
+        IConfiguration configuration,Func<CancellationToken,Task> requireScope,CancellationToken ct=default)
     {
         ct.ThrowIfCancellationRequested();
         if(request==null||!Enum.IsDefined(operation))throw IndependentExportJobRequest.Denied();
-        RequirePolicy(request.Format);
-        external.RequireExportScope(scope);
-        await scope.RequireCurrent(request.Owner,operation,ct);
+        RequirePolicy(configuration,request.Format);
+        await requireScope(ct);
         var inputs=request.ReadInputs();
         // Open uses the current authoring scope, source preflight, typed inputs,
         // lookup binding, saved schema and field grants. No report rows returned.
@@ -74,9 +84,8 @@ public sealed class IndependentExportCurrentAccess(IndependentExportExecutionSco
             await fonts.RequireReportFontAccess(reference,ct);
         }
         // Re-establish membership again after potentially long metadata checks.
-        await scope.RequireCurrent(request.Owner,operation,ct);
-        external.RequireExportScope(scope);
-        RequirePolicy(request.Format);
+        await requireScope(ct);
+        RequirePolicy(configuration,request.Format);
         RequireGrouping();RequireVisual();
         ct.ThrowIfCancellationRequested();
     }
