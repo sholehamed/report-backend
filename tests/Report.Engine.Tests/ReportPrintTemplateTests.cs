@@ -41,6 +41,9 @@ public class ReportPrintTemplateTests
     {
         var template=Template();
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{MarginMm=0}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Font=new("vazirmatn","bad")}));
+        var font=new PrintFontReference("vazirmatn",new string('a',64));
+        Assert.Equal(font,DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(new(new(),new(),PrintTemplate:template with{Font=font}))).PrintTemplate!.Font);
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{ChartPlacement="invalid"}));
         Assert.Equal("before",ReportPrintTemplateContract.Validate(template with{ChartPlacement="before"}).ChartPlacement);
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Paper="custom"}));
