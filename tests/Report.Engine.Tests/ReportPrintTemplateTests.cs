@@ -22,6 +22,21 @@ public class ReportPrintTemplateTests
         Assert.Null(DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(read with{PrintTemplate=null})).PrintTemplate);
     }
     [Fact]
+    public void LayoutAndRasterLogoRoundTripWithOldTemplateCompatibility()
+    {
+        var template=Template();
+        Assert.Null(ReportPrintTemplateContract.Validate(template).Layout);
+        var layout=new ReportPrintLayout("center","right","left","right",28,18,"#AABBCC","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII=");
+        var validated=ReportPrintTemplateContract.Validate(template with{Layout=layout});
+        var restored=DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(new(new(),new(),PrintTemplate:validated)));
+        Assert.Equal(layout with{TitleColor="#aabbcc"},restored.PrintTemplate!.Layout);
+        foreach(var invalid in new[]{layout with{TitleAlignment="invalid"},layout with{TitleSize=33},
+            layout with{BodySize=11},layout with{TitleColor="red"},layout with{LogoPng="https://example.invalid/logo.png"},
+            layout with{LogoPng="data:image/svg+xml;base64,PHN2Zz4="},layout with{LogoPng="data:image/png;base64,AAAA"},
+            layout with{LogoPng=layout.LogoPng+"AAAA"}})
+            Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Layout=invalid}));
+    }
+    [Fact]
     public void InvalidSizesAndTextAreRejected()
     {
         var template=Template();
