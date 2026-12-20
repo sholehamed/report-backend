@@ -266,16 +266,29 @@ public class BaselineHttpSqlTests
                 Assert.Equal(fontReference,fontDto!.PrintFont!.Descriptor.Reference);
                 Assert.Equal(fontRegistry.Asset.Font.RegularBase64,fontDto.PrintFont.Font.RegularBase64);
                 var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true,
-                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after",fontReference);
+                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after",fontReference,
+                    new ReportPrintPlacement(45,18,new ReportPrintBlock[]{new("logo",0,0,22,100),new("title",24,0,76,40),
+                        new("header",24,42,76,28),new("summary",24,72,76,28),new("footer",0,0,70,100),new("pageNumber",72,0,28,100)}));
+                void AssertPrintTemplate(ReportPrintTemplate? actual)
+                {
+                    Assert.NotNull(actual);
+                    Assert.Equal(printTemplate with{ElementPlacement=null},actual! with{ElementPlacement=null});
+                    Assert.Equal(printTemplate.ElementPlacement!.HeaderHeightMm,actual!.ElementPlacement!.HeaderHeightMm);
+                    Assert.Equal(printTemplate.ElementPlacement.FooterHeightMm,actual.ElementPlacement.FooterHeightMm);
+                    Assert.Equal(printTemplate.ElementPlacement.Blocks.ToArray(),actual.ElementPlacement.Blocks.ToArray());
+                }
                 var printSave=new SaveDesignerSettingsCommand(joinedReport.GUID,settings!.Revision,null,null,null,
                     PrintTemplateUpdate:new(false,printTemplate));
                 using(var unknownFont=await http.PutAsJsonAsync(settingsUrl,printSave with{PrintTemplateUpdate=new(false,printTemplate with{Font=fontReference with{VersionId=new string('f',64)}})}))
                     Assert.Equal(HttpStatusCode.BadRequest,unknownFont.StatusCode);
+                using(var invalidPlacement=await http.PutAsJsonAsync(settingsUrl,printSave with{PrintTemplateUpdate=new(false,
+                    printTemplate with{ElementPlacement=printTemplate.ElementPlacement! with{HeaderHeightMm=100}})}))
+                    Assert.Equal(HttpStatusCode.BadRequest,invalidPlacement.StatusCode);
                 using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
                 {
                     templateSaved.EnsureSuccessStatusCode();
                     settings=await templateSaved.Content.ReadFromJsonAsync<DesignerSettingsDto>();
-                    Assert.Equal(printTemplate,settings!.Settings.PrintTemplate);
+                    AssertPrintTemplate(settings!.Settings.PrintTemplate);
                 }
                 using(var staleTemplate=await http.PutAsJsonAsync(settingsUrl,printSave))
                     Assert.Equal(HttpStatusCode.BadRequest,staleTemplate.StatusCode);
@@ -283,7 +296,7 @@ public class BaselineHttpSqlTests
                 {
                     templatePdf.EnsureSuccessStatusCode();
                     var printed=(await templatePdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
-                    Assert.Equal(printTemplate,printed.PrintTemplate);
+                    AssertPrintTemplate(printed.PrintTemplate);
                     Assert.Equal(fontReference,printed.PrintFont!.Descriptor.Reference);
                 }
                 using var settingsSaved=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
@@ -304,7 +317,7 @@ public class BaselineHttpSqlTests
                 Assert.Equal("left",savedSettings!.Settings.JoinModes[join.GUID]);
                 Assert.Equal(400d,savedSettings.Settings.Positions[join.GUID].Width);
                 Assert.Equal(1,savedSettings.RelatedSummary![join.GUID].Limit);
-                Assert.Equal(printTemplate,savedSettings.Settings.PrintTemplate);
+                AssertPrintTemplate(savedSettings.Settings.PrintTemplate);
 
                 async Task<JsonDocument> ReadJoined()
                 {
@@ -446,7 +459,7 @@ public class BaselineHttpSqlTests
                     storedPdf.EnsureSuccessStatusCode();
                     var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     Assert.Equal(3,matrixPdf.Rows.Count);
-                    Assert.Equal(printTemplate,matrixPdf.PrintTemplate);
+                    AssertPrintTemplate(matrixPdf.PrintTemplate);
                     Assert.Equal(fontRegistry.Asset.Font.RegularBase64,matrixPdf.PrintFont!.Font.RegularBase64);
                     var projected=Assert.Single(matrixPdf.Charts!);
                     Assert.Equal(pivotChart.Guid,projected.Definition.Guid);Assert.Null(projected.Error);
