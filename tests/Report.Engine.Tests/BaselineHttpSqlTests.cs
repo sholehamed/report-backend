@@ -231,6 +231,22 @@ public class BaselineHttpSqlTests
                 Assert.DoesNotContain("Rpt29RelatedView",JsonSerializer.Serialize(graph));
                 var settingsUrl=root+"/Designer/Settings";
                 var settings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
+                var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true);
+                var printSave=new SaveDesignerSettingsCommand(joinedReport.GUID,settings!.Revision,null,null,null,
+                    PrintTemplateUpdate:new(false,printTemplate));
+                using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
+                {
+                    templateSaved.EnsureSuccessStatusCode();
+                    settings=await templateSaved.Content.ReadFromJsonAsync<DesignerSettingsDto>();
+                    Assert.Equal(printTemplate,settings!.Settings.PrintTemplate);
+                }
+                using(var staleTemplate=await http.PutAsJsonAsync(settingsUrl,printSave))
+                    Assert.Equal(HttpStatusCode.BadRequest,staleTemplate.StatusCode);
+                using(var templatePdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{filters=Array.Empty<RuntimeValue>()}))
+                {
+                    templatePdf.EnsureSuccessStatusCode();
+                    Assert.Equal(printTemplate,(await templatePdf.Content.ReadFromJsonAsync<ExportPdfData>())!.PrintTemplate);
+                }
                 using var settingsSaved=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
                     settings!.Revision,new(){[join.GUID]=new(350,20,400,300)},join.GUID,"left"));
                 settingsSaved.EnsureSuccessStatusCode();
@@ -249,6 +265,7 @@ public class BaselineHttpSqlTests
                 Assert.Equal("left",savedSettings!.Settings.JoinModes[join.GUID]);
                 Assert.Equal(400d,savedSettings.Settings.Positions[join.GUID].Width);
                 Assert.Equal(1,savedSettings.RelatedSummary![join.GUID].Limit);
+                Assert.Equal(printTemplate,savedSettings.Settings.PrintTemplate);
 
                 async Task<JsonDocument> ReadJoined()
                 {
@@ -390,6 +407,7 @@ public class BaselineHttpSqlTests
                     storedPdf.EnsureSuccessStatusCode();
                     var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     Assert.Equal(3,matrixPdf.Rows.Count);
+                    Assert.Equal(printTemplate,matrixPdf.PrintTemplate);
                     Assert.Equal(1,matrixPdf.PivotRowHeaders);Assert.Equal<long?>(2L,matrixPdf.PivotSourceRows);
                     Assert.Equal("شناسه",matrixPdf.Headers[0]);Assert.Equal("جمع کل",matrixPdf.Rows.Last()[0]);
                     Assert.DoesNotContain(matrixPdf.Headers,h=>h.Contains("کلید سطر")||h.Contains("["));
