@@ -21,7 +21,8 @@ public static class IndependentQueryExportHttp
                 "application/zip","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/pdf"})
             .Produces<IndependentReportHttpError>(400).Produces<IndependentReportHttpError>(401)
             .Produces<IndependentReportHttpError>(413).Produces<IndependentReportHttpError>(415)
-            .Produces<IndependentReportHttpError>(429).Produces<IndependentReportHttpError>(500);
+            .Produces<IndependentReportHttpError>(429).Produces<IndependentReportHttpError>(500)
+            .Produces<IndependentReportHttpError>(503);
         return group;
     }
 
@@ -42,7 +43,7 @@ public static class IndependentQueryExportHttp
                     context.Response.RegisterForDispose(file.Workspace);
                     context.Response.Headers["X-Content-Type-Options"]="nosniff";
                     return Results.File(file.Content,file.ContentType,file.FileName,enableRangeProcessing:false);
-                },600);
+                },600,ex=>ReportPdfFailure.PublicMessage(ex) is { } message?Error(503,message):null);
         }
         finally{Slots.Release();}
     }
