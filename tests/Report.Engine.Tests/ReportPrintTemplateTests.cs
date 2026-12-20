@@ -53,6 +53,19 @@ public class ReportPrintTemplateTests
         Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{Blocks=blocks.Select(b=>b.Kind=="logo"?b with{Kind="title"}:b).ToArray()}));
     }
     [Fact]
+    public void ExcelAppearanceIsOptionalValidatedAndIndependentOfPdf()
+    {
+        var excel=new ReportExcelTemplate("#123ABC","#EAF2F4","Tahoma",13,24,40,true,true,true,true,true,true," عنوان ");
+        var template=ReportPrintTemplateContract.Validate(Template() with{Excel=excel});
+        var read=DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(new(new(),new(),PrintTemplate:template)));
+        Assert.Equal(excel with{HeaderColor="#123abc",AlternateColor="#eaf2f4",Title="عنوان"},read.PrintTemplate!.Excel);
+        Assert.Null(Template().Excel);
+        Assert.Equal(Template().HeaderColor.ToLowerInvariant(),template.HeaderColor);
+        foreach(var invalid in new[]{excel with{FontSize=99},excel with{FontName="unsupported"},excel with{HeaderColor="red"},
+            excel with{AxisWidth=100},excel with{ColumnWidth=0},excel with{Title="a\nb"}})
+            Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(Template() with{Excel=invalid}));
+    }
+    [Fact]
     public void InvalidSizesAndTextAreRejected()
     {
         var template=Template();
