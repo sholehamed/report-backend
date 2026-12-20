@@ -287,7 +287,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<Application.Core.Report_core.Queries.ExportPdfData>> ExportPdfData(ISender sender,Guid reportGuid,ExportRequest request,HttpContext context,CancellationToken ct)
     {
         context.Response.Headers.CacheControl="no-store";
-        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters,request.SavedPivotRevision),ct));
+        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters,request.SavedPivotRevision,request.IncludeCharts),ct));
     }
 
     public sealed record ChartFilterRequest(Guid? ChartGuid,List<RuntimeValue>? Filters);

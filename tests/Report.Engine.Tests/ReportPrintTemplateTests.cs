@@ -41,6 +41,8 @@ public class ReportPrintTemplateTests
     {
         var template=Template();
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{MarginMm=0}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{ChartPlacement="invalid"}));
+        Assert.Equal("before",ReportPrintTemplateContract.Validate(template with{ChartPlacement="before"}).ChartPlacement);
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Paper="custom"}));
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Paper="auto"}));
         Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{HeaderColor="red"}));
