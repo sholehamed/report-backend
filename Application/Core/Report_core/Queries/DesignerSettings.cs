@@ -15,8 +15,12 @@ public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settin
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LegacyPivotRequest? SavedPivot{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<PrintFontDescriptor>? PrintFonts{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReportPrintFontPreview? PrintFont{get;init;}
 }
-public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
+public sealed record GetDesignerSettingsQuery(Guid ReportGuid,bool IncludePrintFonts=false,string? FontFamilyId=null,string? FontVersionId=null):IRequest<DesignerSettingsDto>;
 public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode,LegacyPivotUpdate? PivotUpdate=null,ReportPrintTemplateUpdate? PrintTemplateUpdate=null):IRequest<DesignerSettingsDto>;
 
 public static class DesignerSettingsDocument
@@ -43,7 +47,7 @@ public static class DesignerSettingsDocument
     }
 }
 
-public sealed class DesignerSettingsService(IApplicationDbContext db,ReportFieldPolicy policy,OutputColumnsService outputs,ISender sender)
+public sealed class DesignerSettingsService(IApplicationDbContext db,ReportFieldPolicy policy,OutputColumnsService outputs,ISender sender,ReportPrintFontService? fonts=null)
 {
     private static DesignerSettingsDto Dto(Report report,IReadOnlySet<Guid> ids)
     {
@@ -54,14 +58,23 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
             (settings.RelatedSelections??new()).Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)&&p.Value!=null)
                 .ToDictionary(p=>p.Key,p=>new RelatedSelectionSummary(p.Value.Limit,p.Value.Conditions?.Count??0)));
     }
-    public async Task<DesignerSettingsDto> Read(Guid id,CancellationToken ct)
+    public async Task<DesignerSettingsDto> Read(Guid id,CancellationToken ct,bool includePrintFonts=false,string? fontFamilyId=null,string? fontVersionId=null)
     {
         _=policy.Role;
         var report=await db.Report.AsNoTracking().SingleOrDefaultAsync(r=>r.GUID==id,ct)??throw new ServiceExeption("گزارش یافت نشد.");
         await policy.RequireSource(report.TargetTableGUID,ct);
         var ids=(await db.ReportTable.AsNoTracking().Where(j=>j.ReportGUID==id).Select(j=>j.GUID).ToListAsync(ct)).ToHashSet();
         ids.Add(Guid.Empty);
-        return Dto(report,ids);
+        var dto=Dto(report,ids);
+        if(includePrintFonts||fontFamilyId!=null||fontVersionId!=null)
+        {
+            if((await outputs.Read(id,ct)).HiddenColumnCount>0)throw new ServiceExeption("دریافت فونت قالب برای نقش جاری مجاز نیست.");
+            var service=fonts??throw new ServiceExeption("فونت قالب چاپ در دسترس نیست.");
+            if(includePrintFonts)dto=dto with{PrintFonts=await service.List(ct)};
+            if(fontFamilyId!=null||fontVersionId!=null)
+                dto=dto with{PrintFont=await service.Preview(IndependentPrintFontRegistryContract.Reference(fontFamilyId??"",fontVersionId??""),ct)};
+        }
+        return dto;
     }
     public async Task<DesignerSettingsDto> Save(SaveDesignerSettingsCommand cmd,CancellationToken ct)
     {
@@ -82,6 +95,8 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
                 (templateChange.Remove?templateChange.Definition!=null:templateChange.Definition==null))
                 throw new ServiceExeption("درخواست ذخیره قالب چاپ معتبر نیست.");
             current=current with{PrintTemplate=templateChange.Remove?null:ReportPrintTemplateContract.Validate(templateChange.Definition!)};
+            if(current.PrintTemplate?.Font is {} reference)
+                _=await (fonts??throw new ServiceExeption("فونت قالب چاپ در دسترس نیست.")).Preview(reference,ct);
             report.DesignerSettingsJson=DesignerSettingsDocument.Write(current);
             try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است؛ بازخوانی کنید.");}
             return Dto(report,ids);
@@ -132,6 +147,6 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
     }
 }
 public sealed class GetDesignerSettingsHandler(DesignerSettingsService s):IRequestHandler<GetDesignerSettingsQuery,DesignerSettingsDto>
-{public Task<DesignerSettingsDto> Handle(GetDesignerSettingsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,ct);}
+{public Task<DesignerSettingsDto> Handle(GetDesignerSettingsQuery r,CancellationToken ct)=>s.Read(r.ReportGuid,ct,r.IncludePrintFonts,r.FontFamilyId,r.FontVersionId);}
 public sealed class SaveDesignerSettingsHandler(DesignerSettingsService s):IRequestHandler<SaveDesignerSettingsCommand,DesignerSettingsDto>
 {public Task<DesignerSettingsDto> Handle(SaveDesignerSettingsCommand r,CancellationToken ct)=>s.Save(r,ct);}

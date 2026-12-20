@@ -287,7 +287,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<Application.Core.Report_core.Queries.ExportPdfData>> ExportPdfData(ISender sender,Guid reportGuid,ExportRequest request,HttpContext context,CancellationToken ct)
     {
         context.Response.Headers.CacheControl="no-store";
-        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters,request.SavedPivotRevision,request.IncludeCharts),ct));
+        return TypedResults.Ok(await sender.Send(new ExportPdfQuery(reportGuid,request.Filters,request.SavedPivotRevision,request.IncludeCharts,request.IncludePrintFont),ct));
     }
 
     public sealed record ChartFilterRequest(Guid? ChartGuid,List<RuntimeValue>? Filters);
@@ -330,7 +330,7 @@ public class Report : EndpointGroupBase
     public async Task<Ok<DesignerRelationMutationResult>> ReportDesignerRelationMutation(ISender sender,DesignerRelationMutationCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<RelatedSelectionDto>> ReportDesignerRelatedSelection(ISender sender,Guid reportGuid,Guid joinGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetRelatedSelectionQuery(reportGuid,joinGuid),ct));
     public async Task<Ok<RelatedSelectionDto>> ReportDesignerSaveRelatedSelection(ISender sender,SaveRelatedSelectionCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
-    public async Task<Ok<DesignerSettingsDto>> DesignerSettings(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetDesignerSettingsQuery(reportGuid),ct));
+    public async Task<Ok<DesignerSettingsDto>> DesignerSettings(ISender sender,Guid reportGuid,CancellationToken ct,bool? includePrintFonts=null,string? fontFamilyId=null,string? fontVersionId=null)=>TypedResults.Ok(await sender.Send(new GetDesignerSettingsQuery(reportGuid,includePrintFonts==true,fontFamilyId,fontVersionId),ct));
     public async Task<Ok<DesignerSettingsDto>> SaveDesignerSettings(ISender sender,SaveDesignerSettingsCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<DesignerOutput>> DesignerGraph(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new DesignerOutputQuery(reportGuid),ct));
     public async Task<Ok<DesignerOutput>> DesignerSave(ISender sender,SaveDesignerOutputCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
