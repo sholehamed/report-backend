@@ -8,7 +8,8 @@ public sealed record ReportPrintTemplate(string Paper,string Orientation,int Mar
     string FooterText,string HeaderColor,bool ShowSummary,bool ShowPageNumbers,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintLayout? Layout=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChartPlacement=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrintFontReference? Font=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrintFontReference? Font=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintPlacement? ElementPlacement=null);
 public sealed record ReportPrintLayout(string TitleAlignment,string HeaderAlignment,string FooterAlignment,string LogoAlignment,
     int TitleSize,int BodySize,string TitleColor,string? LogoPng=null);
 public sealed record ReportPrintTemplateUpdate(bool Remove,ReportPrintTemplate? Definition);
@@ -31,6 +32,7 @@ public static class ReportPrintTemplateContract
             IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
             if(reference.FamilyId.StartsWith("custom-",StringComparison.Ordinal))CustomPrintFontContract.CheckReference(reference);
         }
+        if(value.ElementPlacement!=null)ReportPrintPlacementContract.Validate(value.ElementPlacement);
         var layout=value.Layout;
         if(layout!=null)
         {
