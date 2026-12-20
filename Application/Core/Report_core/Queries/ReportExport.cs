@@ -8,7 +8,7 @@ using Dapper;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record ExportRequest(List<RuntimeValue>? Filters,string? SavedPivotRevision=null);
+public sealed record ExportRequest(List<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null);
 public sealed record ExportReportQuery(Guid ReportGuid,string Format,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ReportExportResult>;
 public sealed record ReportExportResult(Stream Content,string ContentType,string FileName);
 public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IReadOnlyList<string[]> Rows)
@@ -17,6 +17,8 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     public int PivotRowHeaders{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReportPrintTemplate? PrintTemplate{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartData>? Charts{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? PivotSourceRows{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -32,7 +34,7 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? PivotMeasureLabels{get;init;}
 }
-public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ExportPdfData>;
+public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null):IRequest<ExportPdfData>;
 
 public sealed class ReportExportService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository repository)
 {
@@ -47,9 +49,9 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         var projection=string.Join(",",columns.Select(c=>"[export_rows]."+SqlSourceMetadata.Quote(c.Name)));
         return (limited?"SELECT TOP (@exportLimit) ":"SELECT ")+projection+" FROM ("+selectSql.Trim().TrimEnd(';')+") AS [export_rows]"+ReportResultRules.OrderClause(sort,"export_rows");
     }
-    private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows,ReportPrintTemplate? PrintTemplate)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows,ReportPrintTemplate? PrintTemplate,IReadOnlyList<ChartData>? Charts)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,bool? includeCharts)
     {
-        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
+        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson,r.ChartsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
         var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
         var columns=compiled.Columns;var limit=RowLimit(format,columns.Count);
@@ -74,10 +76,12 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
             }
             rows.Add(row);
         }
-        return(report.Name,columns,rows,ReadTemplate(report.DesignerSettingsJson));
+        var template=ReadTemplate(report.DesignerSettingsJson);
+        return(report.Name,columns,rows,template,WantCharts(template,includeCharts)?ReportPdfCharts.ProjectOrdinary(report.ChartsJson,columns,rows):null);
     }
     private static ReportPrintTemplate? ReadTemplate(string? json)=>DesignerSettingsDocument.Read(json).PrintTemplate is {} template?ReportPrintTemplateContract.Validate(template):null;
-    private async Task<(IndependentSavedPivotPreview Saved,string[] Headers,int ColumnDepth)> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private static bool WantCharts(ReportPrintTemplate? template,bool? requested)=>requested??(template?.ChartPlacement is "before" or "after");
+    private async Task<(IndependentSavedPivotPreview Saved,string[] Headers,int ColumnDepth,LegacyPivotRequest Definition)> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         if(revision.Length!=64||!revision.All(Uri.IsHexDigit))throw new ServiceExeption("نسخه جدول متقاطع معتبر نیست.");
         var preview=await execution.Read(id,1,1,ct,filters,savedPivotRevision:revision);
@@ -86,20 +90,20 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
             var column=preview.Columns.Single(c=>c.OutputGuid==axis);
             return SemanticLabels.Title(column.PersianName,column.Name,"محور "+(i+1));
         }).ToArray();
-        return (new(id,Guid.ParseExact(revision[..32],"N"),preview.Pivot),headers,preview.SavedPivot.ColumnOutputGuids.Count);
+        return (new(id,Guid.ParseExact(revision[..32],"N"),preview.Pivot),headers,preview.SavedPivot.ColumnOutputGuids.Count,preview.SavedPivot);
     }
     private async Task<ReportExportResult> PivotFile(Guid id,string format,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
-        var (saved,headers,columnDepth)=await SavedPivot(id,revision,filters,ct);
+        var (saved,headers,columnDepth,_)=await SavedPivot(id,revision,filters,ct);
         var bytes=format=="xlsx"?IndependentPivotExcel.RenderLegacy(saved,ct,headers,columnDepth):IndependentPivotCsv.RenderLegacy(saved,ct,headers);
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
         return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
             "pivot-"+id.ToString("N")+"."+format);
     }
-    private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,bool? includeCharts)
     {
-        var (saved,axisHeaders,columnDepth)=await SavedPivot(id,revision,filters,ct);
+        var (saved,axisHeaders,columnDepth,definition)=await SavedPivot(id,revision,filters,ct);
         var matrix=new List<string?[]>();
         IndependentPivotMatrix.VisitLegacy(saved,row=>matrix.Add(row),axisHeaders,ct);
         // The PDF viewer needs readable headings, not storage keys or repeated
@@ -110,12 +114,14 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         if(headers.Concat(rows.SelectMany(r=>r)).Any(v=>v.Length>1024)||
             headers.Concat(rows.SelectMany(r=>r)).Sum(v=>(long)v.Length)>1_500_000)
             throw new ServiceExeption("حجم متن جدول متقاطع برای PDF بیش از حد مجاز است.");
-        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
+        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson,r.ChartsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
+        var template=ReadTemplate(report.DesignerSettingsJson);
         return new(report.Name,headers,rows){
-            PrintTemplate=ReadTemplate(report.DesignerSettingsJson),
+            PrintTemplate=template,
+            Charts=WantCharts(template,includeCharts)?ChartDocument.ProjectSavedPivot(report.ChartsJson,definition,saved.Result):null,
             PivotRowHeaders=axisHeaders.Length,PivotSourceRows=saved.Result.SourceRows,
             PivotSubtotalRows=saved.Result.Rows.Select((r,i)=>(r,i)).Where(p=>p.r.Key.Count<axisHeaders.Length).Select(p=>p.i).ToArray(),
             PivotMeasureTitle=saved.Result.Measures.Count==1?saved.Result.Measures[0].Label:null,
@@ -161,11 +167,11 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         }
         catch { await content.DisposeAsync(); throw; }
     }
-    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null)
+    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null,bool? includeCharts=null)
     {
-        if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct);
-        var data=await Read(id,"pdf",filters,ct);
-        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList()){PrintTemplate=data.PrintTemplate};
+        if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct,includeCharts);
+        var data=await Read(id,"pdf",filters,ct,includeCharts);
+        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList()){PrintTemplate=data.PrintTemplate,Charts=data.Charts};
     }
 }
 public sealed class ExportReportHandler(ReportExportService service):IRequestHandler<ExportReportQuery,ReportExportResult>
@@ -174,7 +180,7 @@ public sealed class ExportReportHandler(ReportExportService service):IRequestHan
 }
 public sealed class ExportPdfHandler(ReportExportService service):IRequestHandler<ExportPdfQuery,ExportPdfData>
 {
-    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct,request.SavedPivotRevision);
+    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct,request.SavedPivotRevision,request.IncludeCharts);
 }
 
 public static class ReportExportWriter
