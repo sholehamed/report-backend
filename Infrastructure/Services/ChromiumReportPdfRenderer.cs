@@ -2,6 +2,7 @@ using System.Text;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Hosting;
 using Microsoft.Playwright;
 
 namespace Infrastructure.Services;
@@ -19,11 +20,12 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
     private readonly string bundleRoot;
     private readonly Lazy<ReportPdfBundle?> bundle;
     private readonly bool sandbox;
+    private readonly bool development;
     private IPlaywright? playwright;
     private IBrowser? browser;
     private bool disposed;
 
-    public ChromiumReportPdfRenderer(IConfiguration configuration)
+    public ChromiumReportPdfRenderer(IConfiguration configuration,IHostEnvironment? environment=null)
     {
         this.configuration=configuration;
         var section=configuration.GetSection("ReportExport:Pdf");
@@ -31,6 +33,7 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         timeoutSeconds=section.GetValue("RenderTimeoutSeconds",180);
         maxPdfBytes=section.GetValue("MaxPdfBytes",128_000_000L);
         configuredExecutable=section["ExecutablePath"];
+        development=environment?.IsDevelopment()==true;
         bundleRoot=section["BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources");
         bundle=new Lazy<ReportPdfBundle?>(()=>File.Exists(Path.Combine(bundleRoot,ReportPdfBundle.ManifestName))
             ?ReportPdfBundle.Load(bundleRoot):null);
@@ -40,7 +43,25 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         slots=new(concurrency,concurrency);
     }
 
-    private static ServiceExeption Unavailable()=>new("موتور تولید PDF در دسترس نیست یا از بودجه پردازش عبور کرده است.");
+    private static ServiceExeption Unavailable()=>ReportPdfFailure.RenderFailed();
+
+    // Development on Windows can use a machine-installed browser without a
+    // download. Explicit settings and validated bundles always take precedence.
+    private static string? DevelopmentBrowser()
+    {
+        if(!OperatingSystem.IsWindows())return null;
+        foreach(var folder in new[]{Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolder.ProgramFilesX86})
+        {
+            var root=Environment.GetFolderPath(folder);
+            if(!Path.IsPathFullyQualified(root))continue;
+            foreach(var relative in new[]{@"Google\Chrome\Application\chrome.exe",@"Microsoft\Edge\Application\msedge.exe"})
+            {
+                var path=Path.Combine(root,relative);
+                if(File.Exists(path))return path;
+            }
+        }
+        return null;
+    }
     private static ServiceExeption Busy()=>new("ظرفیت تولید PDF تکمیل است. درخواست را مجدداً ارسال کنید.");
 
     public Task<byte[]> RenderAsync(IndependentPdfDocument document,CancellationToken ct=default)
@@ -59,9 +80,9 @@ public sealed class ChromiumReportPdfRenderer : IIndependentReportPdfRenderer,IA
         ReportPdfBundle? assets;
         try{assets=bundle.Value;}
         catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or ArgumentException or NotSupportedException)
-        {throw Unavailable();}
-        var executable=string.IsNullOrWhiteSpace(configuredExecutable)?assets?.Executable:configuredExecutable;
-        if(string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw Unavailable();
+        {throw ReportPdfFailure.BrowserUnavailable();}
+        var executable=string.IsNullOrWhiteSpace(configuredExecutable)?assets?.Executable??(development?DevelopmentBrowser():null):configuredExecutable;
+        if(string.IsNullOrWhiteSpace(executable)||!Path.IsPathFullyQualified(executable)||!File.Exists(executable))throw ReportPdfFailure.BrowserUnavailable();
         if(!await slots.WaitAsync(0,ct))throw Busy();
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
