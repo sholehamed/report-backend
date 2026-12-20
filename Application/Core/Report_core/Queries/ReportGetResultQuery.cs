@@ -39,6 +39,8 @@ public sealed record ReportPreviewDto(IReadOnlyList<TableConfig> Columns,IReadOn
     public string? PivotRevision{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool PivotConfigured{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ChartData>? PivotCharts{get;init;}
 }
 
 public sealed class ReportResultService(DapperRepository dapperRepository,AuthService authService,ISender mediator,Application.Repository.ExternalService externalService,IApplicationDbContext db)
@@ -82,9 +84,15 @@ public sealed class ReportResultService(DapperRepository dapperRepository,AuthSe
         if(pivot!=null)
         {
             var result=await LegacyReportPivot.Read(reportId,compiled,pivot,parameters,dapperRepository.Connection,ct);
+            IReadOnlyList<ChartData>? charts=null;
+            if(useSavedPivot)
+            {
+                var json=await db.Report.AsNoTracking().Where(r=>r.GUID==reportId).Select(r=>r.ChartsJson).SingleOrDefaultAsync(ct);
+                charts=ChartDocument.ProjectSavedPivot(json,pivot,result);
+            }
             if(savedPivotRevision!=null)await RequirePivotRevision(reportId,savedPivotRevision,ct);
             return new(compiled.Columns,Array.Empty<object>(),(int)result.SourceRows,page,size,0)
-                {Pivot=result,SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision,PivotConfigured=compiled.PivotConfigured};
+                {Pivot=result,SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision,PivotConfigured=compiled.PivotConfigured,PivotCharts=charts};
         }
         parameters.Add(new("reportOffset",ReportPagingSql.Offset(page,size)));
         parameters.Add(new("reportPageSize",size));

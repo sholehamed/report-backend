@@ -302,7 +302,14 @@ public class Report : EndpointGroupBase
     public async Task<Ok<ChartDesignDto>> GetChartDesign(ISender sender,Guid reportGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new GetChartDesignQuery(reportGuid),ct));
     public async Task<Ok<ChartDesignDto>> SaveChartDesign(ISender sender,SaveChartDesignCommand command,CancellationToken ct)=>TypedResults.Ok(await sender.Send(command,ct));
     public async Task<Ok<IReadOnlyList<ChartData>>> ReadCharts(ISender sender,Guid reportGuid,Guid? chartGuid,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new ReadReportChartsQuery(reportGuid,chartGuid),ct));
-    public async Task<Ok<ChartData>> PreviewChart(ISender sender,Guid reportGuid,ChartDefinition chart,CancellationToken ct)=>TypedResults.Ok(await sender.Send(new PreviewChartCommand(reportGuid,chart),ct));
+    public sealed record ChartPreviewRequest(Guid Guid,string Title,string Type,Guid? DimensionGuid,List<Guid> MeasureGuids,bool ShowLegend,bool ShowValues,
+        Guid? PivotMeasureGuid=null,bool PivotTranspose=false,List<RuntimeValue>? Filters=null)
+    {
+        public ChartDefinition Definition()=>new(Guid,Title,Type,DimensionGuid,MeasureGuids,ShowLegend,ShowValues)
+            {PivotMeasureGuid=PivotMeasureGuid,PivotTranspose=PivotTranspose};
+    }
+    public async Task<Ok<ChartData>> PreviewChart(ISender sender,Guid reportGuid,ChartPreviewRequest request,CancellationToken ct)
+        =>TypedResults.Ok(await sender.Send(new PreviewChartCommand(reportGuid,request.Definition(),request.Filters),ct));
 
     public async Task<Ok<IReadOnlyList<DesignerItem>>> DesignerCatalogs(ISender sender,HttpContext context,CancellationToken ct)
     {
