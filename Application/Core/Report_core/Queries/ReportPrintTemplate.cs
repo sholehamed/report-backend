@@ -7,7 +7,8 @@ namespace Application.Core.Report_core.Queries;
 public sealed record ReportPrintTemplate(string Paper,string Orientation,int MarginMm,string Title,string HeaderText,
     string FooterText,string HeaderColor,bool ShowSummary,bool ShowPageNumbers,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintLayout? Layout=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChartPlacement=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChartPlacement=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrintFontReference? Font=null);
 public sealed record ReportPrintLayout(string TitleAlignment,string HeaderAlignment,string FooterAlignment,string LogoAlignment,
     int TitleSize,int BodySize,string TitleColor,string? LogoPng=null);
 public sealed record ReportPrintTemplateUpdate(bool Remove,ReportPrintTemplate? Definition);
@@ -25,6 +26,11 @@ public static class ReportPrintTemplateContract
             !Text(value.Title,160)||!Text(value.HeaderText,160)||!Text(value.FooterText,120)||
             value.HeaderColor==null||value.HeaderColor.Length!=7||value.HeaderColor[0]!='#'||!value.HeaderColor.Skip(1).All(Uri.IsHexDigit))
             throw new ServiceExeption("قالب چاپ گزارش معتبر نیست.");
+        if(value.Font is {} reference)
+        {
+            IndependentPrintFontRegistryContract.Reference(reference.FamilyId,reference.VersionId);
+            if(reference.FamilyId.StartsWith("custom-",StringComparison.Ordinal))CustomPrintFontContract.CheckReference(reference);
+        }
         var layout=value.Layout;
         if(layout!=null)
         {
