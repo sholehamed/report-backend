@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Web.Endpoints;
 
 public sealed record IndependentQueryExportBody(Guid ReportGuid,
-    [property:JsonRequired] Guid? ExpectedRevisionGuid,string Format,IReadOnlyList<ReportParameterInput>? Inputs=null,bool ClientPdf=false);
+    [property:JsonRequired] Guid? ExpectedRevisionGuid,string Format,IReadOnlyList<ReportParameterInput>? Inputs=null,bool ClientPdf=false,int? Page=null,int PageSize=50);
 
 public static class IndependentQueryExportHttp
 {
@@ -36,6 +36,14 @@ public static class IndependentQueryExportHttp
         {
             return await IndependentReportHttp.Run<IndependentQueryExportBody,IResult>(
                 context,async(body,token)=>{
+                    if(body.Format=="page")
+                    {
+                        if(body.ClientPdf||body.Page is null or <1||body.PageSize is not (25 or 50 or 100))
+                            return Error(400,"صفحه گزارش معتبر نیست.");
+                        return Results.Ok(await context.RequestServices.GetRequiredService<IndependentRequestExport>()
+                            .Page(body.ReportGuid,body.ExpectedRevisionGuid,body.Inputs,body.Page.Value,body.PageSize,token));
+                    }
+                    if(body.Page!=null)return Error(400,"فرمت خروجی معتبر نیست.");
                     if(body.ClientPdf&&body.Format!="pdf")return Error(400,"فرمت خروجی معتبر نیست.");
                     var exporter=context.RequestServices.GetRequiredService<IndependentRequestExport>();
                     if(body.ClientPdf)

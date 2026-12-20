@@ -9,6 +9,9 @@ namespace Infrastructure.Services;
 
 public sealed record IndependentRequestExportFile(Stream Content,string ContentType,string FileName,IDisposable Workspace);
 
+public sealed record IndependentQueryPage(Guid ReportGuid,Guid? RevisionGuid,int Page,int PageSize,
+    long TotalRows,IReadOnlyList<string> Headers,IReadOnlyList<IReadOnlyList<string?>> Rows);
+
 // Direct output stays inside the authenticated request; no durable job or background identity.
 public sealed class IndependentRequestExport(IndependentReportDesignStore reports,
     IndependentReportLayoutStore layouts,IndependentReportStreamingSource source,
@@ -113,6 +116,50 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
             finally{workspace.Dispose();}
             throw;
         }
+    }
+
+    // A bounded response, not the authoring preview limit. Read the verified
+    // stream to completion to count rows and allow its final permission checks.
+    public async Task<IndependentQueryPage> Page(Guid reportGuid,Guid? revision,
+        IReadOnlyList<ReportParameterInput>? supplied,int page,int pageSize,CancellationToken ct=default)
+    {
+        if(page<1||pageSize is not (25 or 50 or 100))throw Denied();
+        var (request,access)=await Prepare(reportGuid,revision,"xlsx",supplied,ct);
+        await access.RequireCurrent(request,IndependentExportAccessOperation.Execute,ct);
+        var offset=((long)page-1)*pageSize;
+        var rows=new List<IReadOnlyList<string?>>();
+        IndependentStreamingDataset? dataset=null;
+        long seen=0,chars=0;
+        var report=await source.CapturePinned(request,async(info,read,token)=>{
+            if(dataset!=null)throw Denied();
+            dataset=info;
+            var count=await read((row,t)=>{
+                t.ThrowIfCancellationRequested();
+                if(row.Count!=info.Columns.Count)throw Denied();
+                if(seen>=offset&&rows.Count<pageSize)
+                {
+                    chars+=row.Sum(v=>(long)(v?.Length??0));
+                    if(chars>4_000_000)throw Denied();
+                    rows.Add(Array.AsReadOnly(row.ToArray()));
+                }
+                seen++;
+                return ValueTask.CompletedTask;
+            },token);
+            if(count!=seen)throw Denied();
+        },ct);
+        if(dataset==null)throw Denied();
+        // Honor the saved table's column selection and order, if any.
+        var table=report.Layout?.Tables.SingleOrDefault(x=>x.Table.DatasetGuid==dataset.DatasetGuid);
+        var header=table==null?null:ReportTableLayoutContract.Compile(table.Table,
+            new IndependentDatasetSchema(dataset.DatasetGuid,dataset.Columns));
+        var ordinals=header==null?Enumerable.Range(0,dataset.Columns.Count).ToArray():
+            header.Layout.Columns.Select(c=>c.Field.Ordinal-1).ToArray();
+        var labels=header==null?dataset.Columns.Select(c=>c.Label).ToArray():
+            Enumerable.Range(0,ordinals.Length).Select(i=>string.Join(" / ",header.HeaderCells
+                .Where(h=>h.Column<=i&&i<h.Column+h.ColSpan).OrderBy(h=>h.Row).Select(h=>h.Label))).ToArray();
+        var projected=rows.Select(row=>(IReadOnlyList<string?>)Array.AsReadOnly(ordinals.Select(i=>row[i]).ToArray())).ToArray();
+        await access.RequireCurrent(request,IndependentExportAccessOperation.Download,ct);
+        return new(reportGuid,revision,page,pageSize,seen,labels,projected);
     }
 
     // Same pinned report and source checks as the direct binary route. Only
