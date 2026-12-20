@@ -542,6 +542,7 @@ public class BaselineHttpSqlTests
                 var forged=new[]{new RuntimeValue(filterId,new(){"99"})};
                 using var invalid=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters=forged});
                 Assert.Equal(HttpStatusCode.BadRequest,invalid.StatusCode);
+                var authorizedSettings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
                 http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","107");
                 var restricted=await http.GetFromJsonAsync<List<DesignerItem>>($"{root}/Designer/Sources/{catalog.GUID}");
                 Assert.Empty(restricted!);
@@ -554,9 +555,40 @@ public class BaselineHttpSqlTests
                 Assert.Equal(HttpStatusCode.BadRequest,deniedLookup.StatusCode);
                 using var deniedFont=await http.GetAsync($"{settingsUrl}/{joinedReport.GUID}?fontFamilyId={fontReference.FamilyId}&fontVersionId={fontReference.VersionId}");
                 Assert.Equal(HttpStatusCode.BadRequest,deniedFont.StatusCode);
+                using(var deniedExcel=await http.PostAsJsonAsync($"{root}/Export/{report.GUID}/xlsx",new{filters}))
+                    Assert.Equal(HttpStatusCode.BadRequest,deniedExcel.StatusCode);
+                using(var deniedPdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{report.GUID}",new{filters}))
+                    Assert.Equal(HttpStatusCode.BadRequest,deniedPdf.StatusCode);
+                using(var deniedTemplate=await http.PutAsJsonAsync(settingsUrl,printSave with{Revision=authorizedSettings!.Revision}))
+                    Assert.Equal(HttpStatusCode.BadRequest,deniedTemplate.StatusCode);
                 if(live)
                 {
-                    var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),reportId=report.GUID,filterId,lookupId,chartId});
+                    // Reuse the already verified joined report for the browser's saved-Pivot
+                    // acceptance route. The preceding regression intentionally replaced its output
+                    // and removed its Pivot, so restore both through real HTTP. Clear the fake
+                    // font template: the browser must exercise actual default-font PDF rendering.
+                    http.DefaultRequestHeaders.Remove("UserRole");http.DefaultRequestHeaders.Add("UserRole","101");
+                    var browserOutput=await http.GetFromJsonAsync<DesignerOutput>($"{designerUrl}/{joinedReport.GUID}");
+                    using(var restoredOutput=await http.PutAsJsonAsync(designerUrl,new SaveDesignerOutputCommand(joinedReport.GUID,
+                        browserOutput!.Revision,new(){idColumn,rankColumn,caseColumn})))
+                        restoredOutput.EnsureSuccessStatusCode();
+                    var browserSettings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
+                    using var clearedTemplate=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
+                        browserSettings!.Revision,null,null,null,PrintTemplateUpdate:new(true,null)));
+                    clearedTemplate.EnsureSuccessStatusCode();
+                    var clearedSettings=(await clearedTemplate.Content.ReadFromJsonAsync<DesignerSettingsDto>())!;
+                    Assert.Null(clearedSettings.Settings.PrintTemplate);
+                    using var restoredPivot=await http.PutAsJsonAsync(settingsUrl,savePivotCommand with{Revision=clearedSettings.Revision});
+                    restoredPivot.EnsureSuccessStatusCode();
+                    using(var livePivot=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,useSavedPivot=true}))
+                    {
+                        livePivot.EnsureSuccessStatusCode();
+                        var actual=(await livePivot.Content.ReadFromJsonAsync<ReportPreviewDto>())!;
+                        Assert.NotNull(actual.SavedPivot);
+                        Assert.Equal(2,actual.Pivot!.SourceRows);
+                        Assert.Equal(new[]{"2","10"},actual.Pivot.GrandTotals);
+                    }
+                    var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),reportId=report.GUID,pivotReportId=joinedReport.GUID,filterId,lookupId,chartId});
                     await File.WriteAllTextAsync(readyFile!+".tmp",json);
                     File.Move(readyFile!+".tmp",readyFile!);
                     using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(8));
