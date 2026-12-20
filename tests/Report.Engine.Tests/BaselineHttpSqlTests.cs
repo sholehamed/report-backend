@@ -222,6 +222,14 @@ public class BaselineHttpSqlTests
                 pdf.EnsureSuccessStatusCode();
                 var pdfData=await pdf.Content.ReadFromJsonAsync<ExportPdfData>();
                 Assert.Equal("11",Assert.Single(Assert.Single(pdfData!.Rows)));
+                Assert.Null(pdfData.Charts);
+                using(var chartsPdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{report.GUID}",new{filters,includeCharts=true}))
+                {
+                    chartsPdf.EnsureSuccessStatusCode();
+                    var projected=Assert.Single((await chartsPdf.Content.ReadFromJsonAsync<ExportPdfData>())!.Charts!);
+                    Assert.Equal(chartId,projected.Definition.Guid);Assert.Null(projected.Error);
+                    Assert.Equal(11d,Assert.Single(Assert.Single(projected.Series).Values)!.Value);
+                }
 
                 // Real HTTP saves, with a stale revision rejected on both documents.
                 var designerUrl=root+"/Designer/Output";
@@ -232,7 +240,7 @@ public class BaselineHttpSqlTests
                 var settingsUrl=root+"/Designer/Settings";
                 var settings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
                 var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true,
-                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="));
+                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after");
                 var printSave=new SaveDesignerSettingsCommand(joinedReport.GUID,settings!.Revision,null,null,null,
                     PrintTemplateUpdate:new(false,printTemplate));
                 using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
@@ -409,11 +417,20 @@ public class BaselineHttpSqlTests
                     var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     Assert.Equal(3,matrixPdf.Rows.Count);
                     Assert.Equal(printTemplate,matrixPdf.PrintTemplate);
+                    var projected=Assert.Single(matrixPdf.Charts!);
+                    Assert.Equal(pivotChart.Guid,projected.Definition.Guid);Assert.Null(projected.Error);
+                    Assert.Equal(new[]{"11","12"},projected.Labels);
+                    Assert.Equal(new double?[]{1,0},projected.Series.Single(s=>s.Label=="دارای نتیجه").Values);
                     Assert.Equal(1,matrixPdf.PivotRowHeaders);Assert.Equal<long?>(2L,matrixPdf.PivotSourceRows);
                     Assert.Equal("شناسه",matrixPdf.Headers[0]);Assert.Equal("جمع کل",matrixPdf.Rows.Last()[0]);
                     Assert.DoesNotContain(matrixPdf.Headers,h=>h.Contains("کلید سطر")||h.Contains("["));
                     Assert.All(matrixPdf.Rows,r=>Assert.DoesNotContain("[",r[0]));
                     Assert.Contains("10",matrixPdf.Rows.Last());
+                }
+                using(var withoutCharts=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision,includeCharts=false}))
+                {
+                    withoutCharts.EnsureSuccessStatusCode();
+                    Assert.Null((await withoutCharts.Content.ReadFromJsonAsync<ExportPdfData>())!.Charts);
                 }
                 using(var forgedSave=await http.PutAsJsonAsync(settingsUrl,savePivotCommand with{
                     Revision=savedPivotRevision,PivotUpdate=new LegacyPivotUpdate(false,pivotRequest with{RowOutputGuids=new[]{joinedKey.GUID}})}))
