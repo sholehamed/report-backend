@@ -8,7 +8,7 @@ using Dapper;
 
 namespace Application.Core.Report_core.Queries;
 
-public sealed record ExportRequest(List<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null);
+public sealed record ExportRequest(List<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null,bool? IncludePrintFont=null);
 public sealed record ExportReportQuery(Guid ReportGuid,string Format,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null):IRequest<ReportExportResult>;
 public sealed record ReportExportResult(Stream Content,string ContentType,string FileName);
 public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IReadOnlyList<string[]> Rows)
@@ -17,6 +17,8 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     public int PivotRowHeaders{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReportPrintTemplate? PrintTemplate{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReportPrintFontPreview? PrintFont{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ChartData>? Charts{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -34,9 +36,9 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? PivotMeasureLabels{get;init;}
 }
-public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null):IRequest<ExportPdfData>;
+public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>? Filters,string? SavedPivotRevision=null,bool? IncludeCharts=null,bool? IncludePrintFont=null):IRequest<ExportPdfData>;
 
-public sealed class ReportExportService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository repository)
+public sealed class ReportExportService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository repository,ReportPrintFontService? fonts=null)
 {
     public static int RowLimit(string format,int columns)
     {
@@ -101,7 +103,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
             "pivot-"+id.ToString("N")+"."+format);
     }
-    private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,bool? includeCharts)
+    private async Task<ExportPdfData> PivotPdf(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,bool? includeCharts,bool? includePrintFont)
     {
         var (saved,axisHeaders,columnDepth,definition)=await SavedPivot(id,revision,filters,ct);
         var matrix=new List<string?[]>();
@@ -116,11 +118,12 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
             throw new ServiceExeption("حجم متن جدول متقاطع برای PDF بیش از حد مجاز است.");
         var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson,r.ChartsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
+        var template=ReadTemplate(report.DesignerSettingsJson);
+        var font=await SelectedFont(template,includePrintFont,ct);
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
-        var template=ReadTemplate(report.DesignerSettingsJson);
         return new(report.Name,headers,rows){
-            PrintTemplate=template,
+            PrintTemplate=template,PrintFont=font,
             Charts=WantCharts(template,includeCharts)?ChartDocument.ProjectSavedPivot(report.ChartsJson,definition,saved.Result):null,
             PivotRowHeaders=axisHeaders.Length,PivotSourceRows=saved.Result.SourceRows,
             PivotSubtotalRows=saved.Result.Rows.Select((r,i)=>(r,i)).Where(p=>p.r.Key.Count<axisHeaders.Length).Select(p=>p.i).ToArray(),
@@ -167,11 +170,13 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         }
         catch { await content.DisposeAsync(); throw; }
     }
-    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null,bool? includeCharts=null)
+    private async Task<ReportPrintFontPreview?> SelectedFont(ReportPrintTemplate? template,bool? includePrintFont,CancellationToken ct)
+        =>includePrintFont!=false&&template?.Font is {} reference?await (fonts??throw new ServiceExeption("فونت قالب چاپ در دسترس نیست.")).Preview(reference,ct):null;
+    public async Task<ExportPdfData> Pdf(Guid id,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct,string? savedPivotRevision=null,bool? includeCharts=null,bool? includePrintFont=null)
     {
-        if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct,includeCharts);
+        if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct,includeCharts,includePrintFont);
         var data=await Read(id,"pdf",filters,ct,includeCharts);
-        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList()){PrintTemplate=data.PrintTemplate,Charts=data.Charts};
+        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList()){PrintTemplate=data.PrintTemplate,Charts=data.Charts,PrintFont=await SelectedFont(data.PrintTemplate,includePrintFont,ct)};
     }
 }
 public sealed class ExportReportHandler(ReportExportService service):IRequestHandler<ExportReportQuery,ReportExportResult>
@@ -180,7 +185,7 @@ public sealed class ExportReportHandler(ReportExportService service):IRequestHan
 }
 public sealed class ExportPdfHandler(ReportExportService service):IRequestHandler<ExportPdfQuery,ExportPdfData>
 {
-    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct,request.SavedPivotRevision,request.IncludeCharts);
+    public Task<ExportPdfData> Handle(ExportPdfQuery request,CancellationToken ct)=>service.Pdf(request.ReportGuid,request.Filters,ct,request.SavedPivotRevision,request.IncludeCharts,request.IncludePrintFont);
 }
 
 public static class ReportExportWriter
