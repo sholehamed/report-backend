@@ -86,7 +86,7 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
             var groups=new IndependentExternalGroupEvaluator(new IndependentExportExternalSort(storage,renderConfig),renderConfig);
             var renderer=new IndependentExportStreamingRenderer(capture,new IndependentStreamingCsvArchive(groups,renderConfig),
                 new IndependentStreamingExcel(groups,renderConfig),
-                new IndependentStreamingPdf(new IndependentStreamingPdfChunks(groups,renderConfig),renderConfig),
+                new IndependentStreamingPdf(new IndependentStreamingPdfChunks(groups,renderConfig),renderConfig,allowManagedFallback:true),
                 fonts,access,renderConfig);
             stream=await renderer.Render(request,ct);
             await access.RequireCurrent(request,IndependentExportAccessOperation.Download,ct);
