@@ -194,6 +194,53 @@ public class IndependentReportExcelTests
     }
 
     [Fact]
+    public async Task DirectQueryExcelHasOnlyTheDataSheetAndAll45000Rows()
+    {
+        var root=Directory.CreateTempSubdirectory("report-query-xlsx-").FullName;
+        try
+        {
+            var config=StreamingConfig(root);
+            var storage=new Infrastructure.Services.IndependentExportRowSpoolStorage(config);
+            var renderer=new Infrastructure.Services.IndependentStreamingExcel(new Infrastructure.Services.IndependentExternalGroupEvaluator(
+                new Infrastructure.Services.IndependentExportExternalSort(storage,config),config),config,includeIndex:false);
+            var cols=new[]{Field(1,"عنوان"),Field(2,"مقدار",106)};
+            await using var spool=await storage.Capture(2,async(sink,ct)=>{
+                for(var i=1;i<=45000;i++)await sink(new[]{"ردیف "+i,i.ToString(System.Globalization.CultureInfo.InvariantCulture)},ct);
+                return 45000;
+            });
+            await using var snapshot=new Infrastructure.Services.IndependentSpooledReport(
+                new IndependentStreamingReport(Guid.NewGuid(),"گزارش",null,null),
+                new[]{new Infrastructure.Services.IndependentSpooledDataset(new(Guid.NewGuid(),"مجموعه",cols),spool)});
+            using var buffer=new MemoryStream();
+            await renderer.Render(snapshot,buffer);
+            using var zip=new ZipArchive(buffer,ZipArchiveMode.Read,true);
+            using(var workbook=zip.GetEntry("xl/workbook.xml")!.Open())
+            {
+                var sheet=Assert.Single(XDocument.Load(workbook).Descendants(Ns+"sheet"));
+                Assert.Equal("گزارش",(string?)sheet.Attribute("name"));
+                Assert.Equal("1",(string?)sheet.Attribute("sheetId"));
+            }
+            Assert.Null(zip.GetEntry("xl/worksheets/sheet2.xml"));
+            using var stream=zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+            using var reader=System.Xml.XmlReader.Create(stream);
+            int rows=0;
+            while(reader.Read())
+            {
+                if(reader.NodeType!=System.Xml.XmlNodeType.Element||reader.LocalName!="row")continue;
+                rows++;
+                if(rows==45001)
+                {
+                    using var subtree=reader.ReadSubtree();
+                    var row=XElement.Load(subtree);
+                    Assert.Equal("45000",row.Elements(Ns+"c").Last().Element(Ns+"v")?.Value);
+                }
+            }
+            Assert.Equal(45001,rows);
+        }
+        finally{Directory.Delete(root,true);}
+    }
+
+    [Fact]
     public async Task StreamingExcelWritesLargePrivateFileAndKeepsExactTextAndNumericPolicy()
     {
         var root=Directory.CreateTempSubdirectory("report-large-xlsx-").FullName;
