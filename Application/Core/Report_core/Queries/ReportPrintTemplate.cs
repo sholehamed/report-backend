@@ -6,7 +6,8 @@ namespace Application.Core.Report_core.Queries;
 // No template means the original automatic page sizing and appearance.
 public sealed record ReportPrintTemplate(string Paper,string Orientation,int MarginMm,string Title,string HeaderText,
     string FooterText,string HeaderColor,bool ShowSummary,bool ShowPageNumbers,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintLayout? Layout=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintLayout? Layout=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChartPlacement=null);
 public sealed record ReportPrintLayout(string TitleAlignment,string HeaderAlignment,string FooterAlignment,string LogoAlignment,
     int TitleSize,int BodySize,string TitleColor,string? LogoPng=null);
 public sealed record ReportPrintTemplateUpdate(bool Remove,ReportPrintTemplate? Definition);
@@ -16,7 +17,8 @@ public static class ReportPrintTemplateContract
     public static ReportPrintTemplate Validate(ReportPrintTemplate value)
     {
         static bool Text(string? text,int max)=>text!=null&&text.Length<=max&&!text.Any(char.IsControl);
-        if(value.Paper is not ("auto" or "A4" or "A3" or "A2")||
+        if(value.ChartPlacement is not (null or "none" or "before" or "after")||
+            value.Paper is not ("auto" or "A4" or "A3" or "A2")||
             value.Orientation is not ("portrait" or "landscape")||
             (value.Paper=="auto"&&value.Orientation!="landscape")||
             value.MarginMm is <6 or >20||
