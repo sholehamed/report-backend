@@ -123,6 +123,28 @@ public static class ReportAdvancedPivotContract
         return finish(seen,ct);
     }
 
+    // Ordinary report preview consumes the authorized reader once. Unlike an
+    // independent dataset, it does not need to spool or materialize all input
+    // rows. Keep matrix cardinality, per-field validation and the execution
+    // cancellation budget; only the int-sized preview DTO bounds the row count.
+    internal static async Task<ReportAdvancedPivotResult> EvaluateLegacyStreaming(IndependentDatasetSchema schema,
+        ReportAdvancedPivotDefinition requested,IndependentDatasetRead read,CancellationToken ct=default)
+    {
+        ct.ThrowIfCancellationRequested();
+        if(read==null)throw Denied();
+        var (add,finish)=Prepare(schema,requested);
+        long seen=0;
+        var delivered=await read((row,token)=>{
+            token.ThrowIfCancellationRequested();ct.ThrowIfCancellationRequested();
+            if(seen>=int.MaxValue)throw new ServiceExeption("تعداد ردیف‌ها از ظرفیت نمایش گزارش بیشتر است.");
+            add(row);seen++;
+            return ValueTask.CompletedTask;
+        },ct);
+        if(delivered!=seen)throw Denied();
+        ct.ThrowIfCancellationRequested();
+        return finish(seen,ct);
+    }
+
     private static (Action<IReadOnlyList<string?>> Add,Func<long,CancellationToken,ReportAdvancedPivotResult> Finish)
         Prepare(IndependentDatasetSchema schema,ReportAdvancedPivotDefinition requested)
     {

@@ -13,11 +13,17 @@ public static class IndependentPivotMatrix
     private static ServiceExeption Denied()=>new("ساخت خروجی جدول متقاطع امکان‌پذیر نیست یا از محدودیت مجاز عبور کرده است.");
 
     public static void Visit(IndependentSavedPivotPreview saved,Action<string?[]> emit,CancellationToken ct=default)
+        =>Visit(saved,emit,ReportTableFooterContract.MaxRows,ct);
+
+    internal static void VisitLegacy(IndependentSavedPivotPreview saved,Action<string?[]> emit,CancellationToken ct=default)
+        =>Visit(saved,emit,int.MaxValue,ct);
+
+    private static void Visit(IndependentSavedPivotPreview saved,Action<string?[]> emit,long maxSourceRows,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         if(saved==null||saved.ReportGuid==Guid.Empty||saved.RevisionGuid==Guid.Empty||
             saved.Result is not {} result||result.DatasetGuid==Guid.Empty||result.SourceRows<0||
-            result.SourceRows>ReportTableFooterContract.MaxRows||result.Measures==null||result.Columns==null||
+            result.SourceRows>maxSourceRows||result.Measures==null||result.Columns==null||
             result.Rows==null||result.ColumnTotals==null||result.GrandTotals==null||
             result.Measures.Count is <1 or >ReportAdvancedPivotContract.MaxMeasures||
             result.Rows.Count>ReportPivotContract.MaxRowCategories*ReportAdvancedPivotContract.MaxDimensions||

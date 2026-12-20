@@ -63,7 +63,7 @@ public static class LegacyReportPivot
     public static string BuildSql(string compiledSql,IReadOnlyList<TableConfig> columns)
     {
         if(columns.Count==0||string.IsNullOrWhiteSpace(compiledSql))throw Denied();
-        return "SELECT TOP (@legacyPivotLimit) "+string.Join(",",columns.Select(c=>"[pivot_rows]."+SqlSourceMetadata.Quote(c.Name)))+
+        return "SELECT "+string.Join(",",columns.Select(c=>"[pivot_rows]."+SqlSourceMetadata.Quote(c.Name)))+
             " FROM ("+compiledSql.Trim().TrimEnd(';')+") AS [pivot_rows]";
     }
 
@@ -73,7 +73,6 @@ public static class LegacyReportPivot
         var selected=SelectColumns(compiled.Columns,request);
         var values=new DynamicParameters();
         foreach(var p in parameters)values.Add(p.Name.TrimStart('@'),p.Value);
-        values.Add("legacyPivotLimit",ReportTableFooterContract.MaxRows+1);
         using var budget=CancellationTokenSource.CreateLinkedTokenSource(ct);
         budget.CancelAfter(TimeSpan.FromSeconds(30));
         var token=budget.Token;
@@ -91,26 +90,31 @@ public static class LegacyReportPivot
                     m.MeasureGuid,m.Label,m.Operation,m.ValueOutputGuid.HasValue?Field(m.ValueOutputGuid.Value):null)).ToArray())
                     {RowSubtotals=request.RowSubtotals,ColumnSubtotals=request.ColumnSubtotals};
             _=ReportAdvancedPivotContract.Freeze(schema,definition);
-            var rows=new List<IReadOnlyList<string?>>();
-            long chars=0;
-            while(reader is DbDataReader asyncReader?await asyncReader.ReadAsync(token):reader.Read())
+            // Stream every authorized row through the existing exact aggregate
+            // engine. No TOP limit, no retained list of source rows and no
+            // partial result when the query is cancelled or exceeds matrix limits.
+            async Task<long> ReadRows(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken readToken)
             {
-                token.ThrowIfCancellationRequested();
-                if(rows.Count>=ReportTableFooterContract.MaxRows)throw new ServiceExeption("نتیجه Pivot بیش از ۱۰٬۰۰۰ ردیف است؛ فیلتر گزارش را محدود کنید.");
-                var row=new string?[selected.Count];
-                for(var i=0;i<row.Length;i++)
+                long delivered=0;
+                while(reader is DbDataReader asyncReader?await asyncReader.ReadAsync(readToken):reader.Read())
                 {
-                    if(reader.IsDBNull(i))continue;
-                    var cell=Cell(reader.GetValue(i));
-                    if(cell.Length>32767||(chars+=cell.Length)>2_000_000)throw Denied();
-                    row[i]=cell;
+                    readToken.ThrowIfCancellationRequested();
+                    var row=new string?[selected.Count];
+                    for(var i=0;i<row.Length;i++)
+                    {
+                        if(reader.IsDBNull(i))continue;
+                        var cell=Cell(reader.GetValue(i));
+                        if(cell.Length>32767)throw Denied();
+                        row[i]=cell;
+                    }
+                    await sink(row,readToken);delivered++;
                 }
-                rows.Add(row);
+                if(reader is DbDataReader asyncResult?await asyncResult.NextResultAsync(readToken):reader.NextResult())throw Denied();
+                return delivered;
             }
-            if(reader is DbDataReader asyncResult?await asyncResult.NextResultAsync(token):reader.NextResult())throw Denied();
-            return ReportAdvancedPivotContract.Evaluate(schema,definition,rows,token);
+            return await ReportAdvancedPivotContract.EvaluateLegacyStreaming(schema,definition,ReadRows,token);
         }
-        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw Denied();}
+        catch(OperationCanceledException) when(!ct.IsCancellationRequested){throw new ServiceExeption("زمان محاسبه جدول متقاطع بیش از حد مجاز بود؛ فیلتر گزارش را محدود کنید.");}
         catch(OverflowException){throw Denied();}
         catch(DbException){throw Denied();}
     }

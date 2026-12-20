@@ -9,6 +9,44 @@ namespace Report.Engine.Tests;
 public class BaselineRuntimeContractTests
 {
     [Fact]
+    public async Task OrdinaryPivotStreams45000AuthorizedRowsWithBooleanAxesAndExactTotals()
+    {
+        var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
+        if(string.IsNullOrWhiteSpace(cs))
+        {
+            Assert.False(Environment.GetEnvironmentVariable("CI")=="true");
+            return;
+        }
+        await using var con=new SqlConnection(cs);await con.OpenAsync();
+        var org=Guid.NewGuid();var other=Guid.NewGuid();
+        await con.ExecuteAsync("CREATE TABLE #LargePivot(Major int, Gender bit, Amount int, OrgLocationGUID uniqueidentifier, IsDeleted bit);");
+        // Deterministic 45,000 matching rows, plus two rows that must remain outside the report.
+        await con.ExecuteAsync("""
+            WITH D(n) AS (SELECT n FROM (VALUES(0),(1),(2),(3),(4),(5),(6),(7),(8),(9)) v(n)),
+            N(n) AS (SELECT a.n+10*b.n+100*c.n+1000*d.n+10000*e.n FROM D a CROSS JOIN D b CROSS JOIN D c CROSS JOIN D d CROSS JOIN D e)
+            INSERT #LargePivot SELECT n%3,CONVERT(bit,n%2),2,@org,0 FROM N WHERE n<45000;
+            INSERT #LargePivot VALUES (4,1,999,@other,0),(4,1,999,@org,1);
+            """,new{org,other});
+        var major=Guid.NewGuid();var gender=Guid.NewGuid();var amount=Guid.NewGuid();var id=Guid.NewGuid();
+        var compiled=new ReportGetQueryDTO{Query="SELECT Major,Gender,Amount FROM #LargePivot WHERE OrgLocationGUID=@org AND IsDeleted=0"};
+        compiled.Columns.AddRange(new[]{
+            new TableConfig{Name="Major",PersianName="رشته",OutputGuid=major,IsNumeric=true},
+            new TableConfig{Name="Gender",PersianName="جنسیت",OutputGuid=gender},
+            new TableConfig{Name="Amount",PersianName="مقدار",OutputGuid=amount,IsNumeric=true}});
+        var request=new LegacyPivotRequest(new[]{major},new[]{gender},new[]{
+            new LegacyPivotMeasure(Guid.NewGuid(),"تعداد","countRows"),
+            new LegacyPivotMeasure(Guid.NewGuid(),"مجموع","sum",amount),
+            new LegacyPivotMeasure(Guid.NewGuid(),"میانگین","avg",amount)});
+        var result=await LegacyReportPivot.Read(id,compiled,request,new[]{new DapperParam("org",org)},con,default);
+        Assert.Equal(45_000,result.SourceRows);
+        Assert.Equal(new[]{"45000","90000","2"},result.GrandTotals);
+        Assert.Equal(3,result.Rows.Count);Assert.Equal(2,result.Columns.Count);
+        Assert.Equal(new[]{"false"},result.Columns[0]);Assert.Equal(new[]{"true"},result.Columns[1]);
+        Assert.All(result.Rows,r=>Assert.Equal(new[]{"15000","30000","2"},r.Totals));
+        Assert.All(result.Rows,r=>Assert.All(r.Cells,c=>Assert.Equal(new[]{"7500","15000","2"},c)));
+    }
+
+    [Fact]
     public async Task LegacyManualZeroAndDateRangeKeepExactScopedResults()
     {
         var cs=Environment.GetEnvironmentVariable("REPORT_TEST_SQL");
