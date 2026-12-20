@@ -40,10 +40,15 @@ public sealed record ExportPdfQuery(Guid ReportGuid,IReadOnlyList<RuntimeValue>?
 
 public sealed class ReportExportService(IApplicationDbContext db,ISender sender,ReportResultService execution,DapperRepository repository,ReportPrintFontService? fonts=null)
 {
+    // Common browser PDF budget for regular and saved-query reports. This is
+    // a safety ceiling, not the interactive page size or old 1000-row cap.
+    public const int BrowserPdfMaxRows=100_000;
+    public const int BrowserPdfMaxCells=2_000_000;
+    public const int BrowserPdfMaxCharacters=32_000_000;
     public static int RowLimit(string format,int columns)
     {
         if(columns<1||columns>500)throw new ServiceExeption("تعداد ستون‌های خروجی معتبر نیست.");
-        return format=="pdf"?Math.Min(1000,10000/columns):int.MaxValue;
+        return format=="pdf"?Math.Min(BrowserPdfMaxRows,BrowserPdfMaxCells/columns):int.MaxValue;
     }
     public static string BuildSql(string selectSql,IReadOnlyList<TableConfig> columns,bool limited=false,IReadOnlyList<ResultSort>? sort=null)
     {
@@ -74,7 +79,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
                 var length=ReportExportWriter.Display(row[i]).Length;
                 if(length>(format=="pdf"?1024:32767))throw new ServiceExeption("طول یکی از مقادیر از ظرفیت خروجی بیشتر است؛ ستون را محدود کنید.");
                 chars+=length;
-                if(chars>(format=="pdf"?1500000:16000000))throw new ServiceExeption("حجم متن خروجی بیش از حد مجاز است؛ فیلتر گزارش را محدود کنید.");
+                if(chars>(format=="pdf"?BrowserPdfMaxCharacters:16000000))throw new ServiceExeption("حجم متن خروجی بیش از حد مجاز است؛ فیلتر گزارش را محدود کنید.");
             }
             rows.Add(row);
         }
@@ -121,7 +126,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         if(matrix.Count-2>RowLimit("pdf",headers.Length))throw new ServiceExeption("حجم جدول متقاطع برای PDF بیش از حد مجاز است.");
         var rows=matrix.Skip(2).Select(r=>r.Select(v=>v??"—").ToArray()).ToArray();
         if(headers.Concat(rows.SelectMany(r=>r)).Any(v=>v.Length>1024)||
-            headers.Concat(rows.SelectMany(r=>r)).Sum(v=>(long)v.Length)>1_500_000)
+            headers.Concat(rows.SelectMany(r=>r)).Sum(v=>(long)v.Length)>BrowserPdfMaxCharacters)
             throw new ServiceExeption("حجم متن جدول متقاطع برای PDF بیش از حد مجاز است.");
         var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson,r.ChartsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");

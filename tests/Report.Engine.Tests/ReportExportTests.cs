@@ -123,6 +123,7 @@ public class ReportExportTests
     public void LimitsBoundBothRowsAndCells()
     {
         Assert.Equal(int.MaxValue,ReportExportService.RowLimit("csv",2));Assert.Equal(int.MaxValue,ReportExportService.RowLimit("xlsx",500));
-        Assert.Equal(100,ReportExportService.RowLimit("pdf",100));
+        Assert.Equal(20_000,ReportExportService.RowLimit("pdf",100));
+        Assert.True(ReportExportService.RowLimit("pdf",30)>=45_000);
     }
 }

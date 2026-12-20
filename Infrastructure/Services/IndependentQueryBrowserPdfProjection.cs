@@ -26,7 +26,7 @@ public sealed class IndependentQueryBrowserPdfProjection(string title)
     private void Charge(string value)
     {
         chars+=value.Length;
-        if(value.Length>1024||chars>1_500_000)throw new IndependentQueryPdfLimitException();
+        if(value.Length>1024||chars>ReportExportService.BrowserPdfMaxCharacters)throw new IndependentQueryPdfLimitException();
     }
 
     private void NewSection(ExportPdfData data,bool chartOnly=false)
@@ -43,7 +43,7 @@ public sealed class IndependentQueryBrowserPdfProjection(string title)
         foreach(var row in values)
         {
             if(row.Count!=width)throw IndependentExportRowSpoolStorage.Denied();
-            if(destination.Count>=limit||++rows>1000||(cells+=width)>10000)throw new IndependentQueryPdfLimitException();
+            if(destination.Count>=limit||++rows>ReportExportService.BrowserPdfMaxRows||(cells+=width)>ReportExportService.BrowserPdfMaxCells)throw new IndependentQueryPdfLimitException();
             var projected=row.Select(v=>v??"").ToArray();
             foreach(var value in projected)Charge(value);
             destination.Add(projected);

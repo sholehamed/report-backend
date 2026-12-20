@@ -31,11 +31,26 @@ public sealed class IndependentQueryBrowserPdfProjectionTests
     }
 
     [Fact]
-    public void BrowserPdfUsesTheSameTableLimitInsteadOfTruncating()
+    public void BrowserPdfProjects45000RowsWithoutTruncation()
     {
         var projection=new IndependentQueryBrowserPdfProjection("گزارش");
-        projection.Add(new("گزارش",new[]{Chunk(1,1000,1001)}));
-        Assert.Throws<IndependentQueryPdfLimitException>(()=>projection.Add(new("گزارش",new[]{Chunk(1001,1001,1001)})));
+        const int rows=45_000;
+        for(var first=1;first<=rows;first+=200)
+            projection.Add(new("گزارش",new[]{Chunk(first,Math.Min(rows,first+199),rows)}));
+        var section=Assert.Single(projection.Complete(Guid.NewGuid(),null,null,null).Sections);
+        Assert.Equal(rows,section.Data.Rows.Count);
+        Assert.Equal("1",section.Data.Rows[0][1]);
+        Assert.Equal("45000",section.Data.Rows[^1][1]);
+    }
+
+    [Fact]
+    public void BrowserPdfStillRejectsBeyondSharedSafetyBudgetInsteadOfTruncating()
+    {
+        var projection=new IndependentQueryBrowserPdfProjection("گزارش");
+        var limit=ReportExportService.RowLimit("pdf",2);
+        for(var first=1;first<=limit;first+=200)
+            projection.Add(new("گزارش",new[]{Chunk(first,Math.Min(limit,first+199),limit+1)}));
+        Assert.Throws<IndependentQueryPdfLimitException>(()=>projection.Add(new("گزارش",new[]{Chunk(limit+1,limit+1,limit+1)})));
     }
 
     [Fact]
