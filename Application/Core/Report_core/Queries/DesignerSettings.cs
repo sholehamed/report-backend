@@ -8,7 +8,8 @@ namespace Application.Core.Report_core.Queries;
 
 public sealed record DesignerPosition(double X,double Y,double? Width=null,double? Height=null);
 public sealed record DesignerSettings(Dictionary<Guid,DesignerPosition> Positions,Dictionary<Guid,string> JoinModes,Guid? GraphRevision=null,Dictionary<Guid,RelatedSelection>? RelatedSelections=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LegacyPivotRequest? Pivot=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] LegacyPivotRequest? Pivot=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintTemplate? PrintTemplate=null);
 public sealed record RelatedSelectionSummary(int? Limit,int ConditionCount);
 public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settings,Dictionary<Guid,RelatedSelectionSummary>? RelatedSummary=null)
 {
@@ -16,7 +17,7 @@ public sealed record DesignerSettingsDto(string Revision,DesignerSettings Settin
     public LegacyPivotRequest? SavedPivot{get;init;}
 }
 public sealed record GetDesignerSettingsQuery(Guid ReportGuid):IRequest<DesignerSettingsDto>;
-public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode,LegacyPivotUpdate? PivotUpdate=null):IRequest<DesignerSettingsDto>;
+public sealed record SaveDesignerSettingsCommand(Guid ReportGuid,string Revision,Dictionary<Guid,DesignerPosition>? Positions,Guid? JoinGuid,string? JoinMode,LegacyPivotUpdate? PivotUpdate=null,ReportPrintTemplateUpdate? PrintTemplateUpdate=null):IRequest<DesignerSettingsDto>;
 
 public static class DesignerSettingsDocument
 {
@@ -49,7 +50,7 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
         var settings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
         return new(DesignerSettingsDocument.Revision(report.DesignerSettingsJson),new(
             settings.Positions.Where(p=>ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),
-            settings.JoinModes.Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),settings.GraphRevision),
+            settings.JoinModes.Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)).ToDictionary(p=>p.Key,p=>p.Value),settings.GraphRevision,PrintTemplate:settings.PrintTemplate),
             (settings.RelatedSelections??new()).Where(p=>p.Key!=Guid.Empty&&ids.Contains(p.Key)&&p.Value!=null)
                 .ToDictionary(p=>p.Key,p=>new RelatedSelectionSummary(p.Value.Limit,p.Value.Conditions?.Count??0)));
     }
@@ -74,7 +75,17 @@ public sealed class DesignerSettingsService(IApplicationDbContext db,ReportField
         var output=await outputs.Read(cmd.ReportGuid,ct);
         if(output.HiddenColumnCount>0)throw new ServiceExeption("ویرایش تنظیمات با نقش جاری مجاز نیست.");
         var stored=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
-        var current=Dto(report,ids).Settings with{RelatedSelections=stored.RelatedSelections,Pivot=stored.Pivot};
+        var current=Dto(report,ids).Settings with{RelatedSelections=stored.RelatedSelections,Pivot=stored.Pivot,PrintTemplate=stored.PrintTemplate};
+        if(cmd.PrintTemplateUpdate is {} templateChange)
+        {
+            if(cmd.Positions!=null||cmd.JoinGuid.HasValue||cmd.JoinMode!=null||cmd.PivotUpdate!=null||
+                (templateChange.Remove?templateChange.Definition!=null:templateChange.Definition==null))
+                throw new ServiceExeption("درخواست ذخیره قالب چاپ معتبر نیست.");
+            current=current with{PrintTemplate=templateChange.Remove?null:ReportPrintTemplateContract.Validate(templateChange.Definition!)};
+            report.DesignerSettingsJson=DesignerSettingsDocument.Write(current);
+            try{await db.SaveChangesAsync(ct);}catch(DbUpdateConcurrencyException){throw new ServiceExeption("تنظیمات هم‌زمان تغییر کرده است؛ بازخوانی کنید.");}
+            return Dto(report,ids);
+        }
         if(cmd.PivotUpdate is {} change)
         {
             if(cmd.Positions!=null||cmd.JoinGuid.HasValue||cmd.JoinMode!=null||
