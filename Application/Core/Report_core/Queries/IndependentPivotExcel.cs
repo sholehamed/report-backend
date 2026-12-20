@@ -21,6 +21,13 @@ public static class IndependentPivotExcel
         return name+row.ToString(Inv);
     }
     public static byte[] Render(IndependentSavedPivotPreview saved,CancellationToken ct=default)
+        =>Render(saved,IndependentPivotMatrix.Visit,ct);
+
+    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default)
+        =>Render(saved,IndependentPivotMatrix.VisitLegacy,ct);
+
+    private static byte[] Render(IndependentSavedPivotPreview saved,
+        Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var buffer=new MemoryStream();
@@ -85,7 +92,7 @@ public static class IndependentPivotExcel
                 End();End();
                 var merges=new List<string>();
                 var number=0;
-                IndependentPivotMatrix.Visit(saved,values=>{
+                visit(saved,values=>{
                     var row=++number;
                     var width=values.Length;
                     var measures=saved.Result.Measures.Count;

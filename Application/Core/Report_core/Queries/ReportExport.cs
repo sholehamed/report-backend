@@ -66,7 +66,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     private async Task<ReportExportResult> PivotFile(Guid id,string format,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         var saved=await SavedPivot(id,revision,filters,ct);
-        var bytes=format=="xlsx"?IndependentPivotExcel.Render(saved,ct):IndependentPivotCsv.Render(saved,ct);
+        var bytes=format=="xlsx"?IndependentPivotExcel.RenderLegacy(saved,ct):IndependentPivotCsv.RenderLegacy(saved,ct);
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
         return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
@@ -76,7 +76,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     {
         var saved=await SavedPivot(id,revision,filters,ct);
         var matrix=new List<string?[]>();
-        IndependentPivotMatrix.Visit(saved,row=>matrix.Add(row),ct);
+        IndependentPivotMatrix.VisitLegacy(saved,row=>matrix.Add(row),ct);
         // Keep the existing ordinary PDF renderer and its size limits.
         var headers=matrix[0].Zip(matrix[1],(a,b)=>string.IsNullOrEmpty(b)?a??"":(a??"")+" / "+b).ToArray();
         if(matrix.Count-2>RowLimit("pdf",headers.Length))throw new ServiceExeption("حجم جدول متقاطع برای PDF بیش از حد مجاز است.");

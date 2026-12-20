@@ -152,6 +152,38 @@ public class ReportAdvancedPivotContractTests
         Assert.ThrowsAny<OperationCanceledException>(()=>ReportAdvancedPivotContract.Evaluate(schema,def,data,cancel.Token));
     }
     [Fact]
+    public async Task OrdinaryStreamingPivotHandles45000RowsWithoutRelaxingIndependentLimits()
+    {
+        var (schema,def)=Setup();
+        var row=new[]{"A","1","X","1","2"};
+        async Task<long> Read(Func<IReadOnlyList<string?>,CancellationToken,ValueTask> sink,CancellationToken token)
+        {
+            for(var i=0;i<45_000;i++)await sink(row,token);
+            return 45_000;
+        }
+        var result=await ReportAdvancedPivotContract.EvaluateLegacyStreaming(schema,def,Read);
+        Assert.Equal(45_000,result.SourceRows);
+        Assert.Equal(new[]{"45000","90000","2"},result.GrandTotals);
+        Assert.Single(result.Rows);Assert.Single(result.Columns);
+        Assert.Equal(result.GrandTotals,Assert.Single(result.Rows).Totals);
+        var saved=new IndependentSavedPivotPreview(schema.DatasetGuid,Guid.NewGuid(),result);
+        Assert.Throws<ServiceExeption>(()=>IndependentPivotMatrix.Visit(saved,_=>{}));
+        Assert.Throws<ServiceExeption>(()=>IndependentPivotCsv.Render(saved));
+        Assert.Throws<ServiceExeption>(()=>IndependentPivotExcel.Render(saved));
+        var matrix=new List<string?[]>();
+        IndependentPivotMatrix.VisitLegacy(saved,matrix.Add);
+        Assert.Contains("45000",matrix.Last());
+        Assert.Contains("90000",System.Text.Encoding.UTF8.GetString(IndependentPivotCsv.RenderLegacy(saved)));
+        using var excel=new System.IO.Compression.ZipArchive(new MemoryStream(IndependentPivotExcel.RenderLegacy(saved)));
+        Assert.NotNull(excel.GetEntry("xl/worksheets/sheet1.xml"));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportAdvancedPivotContract.EvaluateStreaming(schema,def,45_000,Read));
+        await Assert.ThrowsAsync<ServiceExeption>(()=>ReportAdvancedPivotContract.EvaluateLegacyStreaming(schema,def,
+            async (sink,token)=>{await sink(row,token);return 2;}));
+        using var cancel=new CancellationTokenSource();cancel.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(()=>ReportAdvancedPivotContract.EvaluateLegacyStreaming(schema,def,Read,cancel.Token));
+    }
+
+    [Fact]
     public async Task StreamingPivotMatchesExactBufferedMatrixAndRejectsPartialReplay()
     {
         var (schema,def)=Setup();
