@@ -8,7 +8,7 @@ using Microsoft.Extensions.Configuration;
 namespace Infrastructure.Services;
 
 // Caller-owned private output. Discard the entire file on any exception.
-public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator groups,IConfiguration configuration)
+public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator groups,IConfiguration configuration,bool includeIndex=true)
 {
     private const string Ns="http://schemas.openxmlformats.org/spreadsheetml/2006/main";
     private const string Rel="http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -135,7 +135,7 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
         if(snapshot==null||snapshot.Report.ReportGuid==Guid.Empty||snapshot.Datasets.Count is <1 or >IndependentExpressionExportPresentation.MaxSections||
             snapshot.Datasets.Count(d=>!d.Dataset.Calculated) is <1 or >8||
             destination==null||!destination.CanWrite||!destination.CanSeek||destination.Position!=0||destination.Length!=0||
-            maxRows is <10 or >1048576||maxSheets is <2 or >4096||maxBytes<1||maxBytes>1_000_000_000_000L)
+            maxRows is <10 or >1048576||maxSheets<(includeIndex?2:1)||maxSheets>4096||maxBytes<1||maxBytes>1_000_000_000_000L)
             throw IndependentExportRowSpoolStorage.Denied();
         var tables=snapshot.Report.Layout?.Tables??Array.Empty<IndependentTableDesign>();
         if(tables.Count>8||tables.Any(t=>t==null||t.Table==null)||
@@ -177,7 +177,8 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
         await visual.Prepare(ct);
         var ordered=visual.Ordered().ToArray();
         var budget=new Budget(maxBytes);
-        var sheets=new List<SheetInfo>{new(1,"فهرست",0)};
+        var sheets=new List<SheetInfo>();
+        if(includeIndex)sheets.Add(new(1,"فهرست",0));
         var index=new List<IndexRow>();
         using(var zip=new ZipArchive(destination,ZipArchiveMode.Create,true))
         {
@@ -271,7 +272,9 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
                 }
                 void OpenData()
                 {
-                    sheetName="داده "+(i+1).ToString("D2",Inv)+"-"+N(++sequence);
+                    sequence++;
+                    sheetName=!includeIndex&&ordered.Length==1?(sequence==1?"گزارش":"گزارش "+N(sequence)):
+                        "داده "+(i+1).ToString("D2",Inv)+"-"+N(sequence);
                     sheet=Open(sheetName,p.Ordinals.Length,p.Widths,headerRows,p.Header?.Layout.RepeatHeader==true?headerRows:0);
                     inSheet=0;
                     if(p.Header==null)TextRow(sheet,p.Labels,4);
@@ -376,6 +379,7 @@ public sealed class IndependentStreamingExcel(IndependentExternalGroupEvaluator 
             // Index has one row per physical data/summary sheet. It too must
             // respect the intrinsic row limit; its bounded metadata may exceed
             // an artificially small data-sheet test limit, so use Excel's limit.
+            if(includeIndex)
             using(var sheet=new Sheet(Entry("xl/worksheets/sheet1.xml"),7,new double[]{35,35,22,18,18,18,52},1,1048576))
             {
                 TextRow(sheet,new[]{"گزارش","مجموعه داده","برگه","نوع","ردیف برگه","ردیف نمونه مجموعه","محدوده پابرگ"},4);

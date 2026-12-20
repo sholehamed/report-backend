@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Web.Endpoints;
 
 public sealed record IndependentQueryExportBody(Guid ReportGuid,
-    [property:JsonRequired] Guid? ExpectedRevisionGuid,string Format,IReadOnlyList<ReportParameterInput>? Inputs=null);
+    [property:JsonRequired] Guid? ExpectedRevisionGuid,string Format,IReadOnlyList<ReportParameterInput>? Inputs=null,bool ClientPdf=false);
 
 public static class IndependentQueryExportHttp
 {
@@ -18,10 +18,10 @@ public static class IndependentQueryExportHttp
         group.MapPost("/Download",Download).WithName("IndependentQueryExportDownload")
             .WithMetadata(new IndependentReportRequestMetadata(typeof(IndependentQueryExportBody)))
             .Produces(200,contentType:"application/octet-stream",additionalContentTypes:new[]{
-                "application/zip","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/pdf"})
+                "application/zip","application/vnd.openxmlformats-officedocument.spreadsheetml.sheet","application/pdf","application/json"})
             .Produces<IndependentReportHttpError>(400).Produces<IndependentReportHttpError>(401)
             .Produces<IndependentReportHttpError>(413).Produces<IndependentReportHttpError>(415)
-            .Produces<IndependentReportHttpError>(429).Produces<IndependentReportHttpError>(500);
+            .Produces<IndependentReportHttpError>(422).Produces<IndependentReportHttpError>(429).Produces<IndependentReportHttpError>(500);
         return group;
     }
 
@@ -34,15 +34,20 @@ public static class IndependentQueryExportHttp
         if(!await Slots.WaitAsync(0,ct))return Error(429,"ظرفیت تولید خروجی پر است؛ دوباره تلاش کنید.");
         try
         {
-            return await IndependentReportHttp.Run<IndependentQueryExportBody,IndependentRequestExportFile>(
+            return await IndependentReportHttp.Run<IndependentQueryExportBody,IResult>(
                 context,async(body,token)=>{
+                    if(body.ClientPdf&&body.Format!="pdf")return Error(400,"فرمت خروجی معتبر نیست.");
                     var exporter=context.RequestServices.GetRequiredService<IndependentRequestExport>();
-                    return await exporter.Download(body.ReportGuid,body.ExpectedRevisionGuid,body.Format,body.Inputs,token);
-                },ct,file=>{
+                    if(body.ClientPdf)
+                    {
+                        try{return Results.Ok(await exporter.PdfData(body.ReportGuid,body.ExpectedRevisionGuid,body.Inputs,token));}
+                        catch(IndependentQueryPdfLimitException){return Error(422,IndependentQueryPdfLimitException.PublicMessage);}
+                    }
+                    var file=await exporter.Download(body.ReportGuid,body.ExpectedRevisionGuid,body.Format,body.Inputs,token);
                     context.Response.RegisterForDispose(file.Workspace);
                     context.Response.Headers["X-Content-Type-Options"]="nosniff";
                     return Results.File(file.Content,file.ContentType,file.FileName,enableRangeProcessing:false);
-                },600);
+                },ct,result=>result,600);
         }
         finally{Slots.Release();}
     }
