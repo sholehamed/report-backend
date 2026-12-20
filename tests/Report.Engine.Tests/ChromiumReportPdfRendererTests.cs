@@ -174,8 +174,10 @@ public class ChromiumReportPdfRendererTests
         }
         finally{Directory.Delete(dir,true);}
     }
-    [Fact]
-    public async Task ProvisionedBrowserAssemblesStreamingChunksInOrderWithSearchableText()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProvisionedBrowserAssemblesStreamingChunksInOrderWithSearchableText(bool managed)
     {
         var executable=Environment.GetEnvironmentVariable("REPORT_PDF_CHROMIUM");
         if(string.IsNullOrWhiteSpace(executable))
@@ -202,10 +204,17 @@ public class ChromiumReportPdfRendererTests
                 ("ReportExport:Jobs:StreamingPdf:WorkingRoot",root),
                 ("ReportExport:Jobs:StreamingPdf:PdfUnitePath",unite),
                 ("ReportExport:Jobs:StreamingPdf:PdfInfoPath",info));
+            var checker=new IndependentPdfPageMerger(config);
+            if(managed)
+            {
+                config["ReportExport:Pdf:BundleRoot"]=root;
+                config["ReportExport:Jobs:StreamingPdf:PdfUnitePath"]=null;
+                config["ReportExport:Jobs:StreamingPdf:PdfInfoPath"]=null;
+            }
             var storage=new IndependentExportRowSpoolStorage(config);
             var chunks=new IndependentStreamingPdfChunks(new IndependentExternalGroupEvaluator(
                 new IndependentExportExternalSort(storage,config),config),config);
-            var assembly=new IndependentStreamingPdf(chunks,config);
+            var assembly=new IndependentStreamingPdf(chunks,config,allowManagedFallback:managed);
             await using var renderer=new ChromiumReportPdfRenderer(config);
             var cols=new[]{new CustomQueryVerifiedColumn(1,"نام",231,"nvarchar",100,0,0,true),
                 new CustomQueryVerifiedColumn(2,"مقدار",231,"nvarchar",100,0,0,true)};
@@ -226,7 +235,6 @@ public class ChromiumReportPdfRendererTests
                 new[]{new IndependentSpooledDataset(new(id,"مجموعه",cols),rows)}))
             {
                 var path=Path.Combine(root,"assembled.pdf");
-                var checker=new IndependentPdfPageMerger(config);
                 int rendered=0,expectedPages=0;
                 async Task<byte[]> Render(IndependentPdfDocument doc,CancellationToken ct)
                 {
