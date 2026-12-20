@@ -332,6 +332,27 @@ public class BaselineHttpSqlTests
                     Assert.Equal(new[]{"2","10"},actual.Pivot!.GrandTotals);
                     Assert.Equal(savedPivotRevision,actual.PivotRevision);
                 }
+                // Save a chart against the saved Pivot calculation, not a physical or output-field ID.
+                var chartDesign=await http.GetFromJsonAsync<ChartDesignDto>($"{root}/ChartDesign/{joinedReport.GUID}");
+                Assert.NotNull(chartDesign!.SavedPivot);
+                var pivotChart=new ChartDefinition(Guid.NewGuid(),"آمار گروهی","bar",null,new(),true,false)
+                    {PivotMeasureGuid=pivotRequest.Measures[0].MeasureGuid};
+                using(var saveChart=await http.PutAsJsonAsync($"{root}/ChartDesign",new SaveChartDesignCommand(joinedReport.GUID,chartDesign.Revision,new(){pivotChart})))
+                    saveChart.EnsureSuccessStatusCode();
+                using(var chartPreview=await http.PostAsJsonAsync($"{root}/ChartPreview/{joinedReport.GUID}",pivotChart))
+                {
+                    chartPreview.EnsureSuccessStatusCode();
+                    var projected=(await chartPreview.Content.ReadFromJsonAsync<ChartData>())!;
+                    Assert.Null(projected.Error);Assert.Equal(new[]{"11","12"},projected.Labels);
+                    Assert.Equal(new double?[]{1,0},projected.Series.Single(s=>s.Label=="دارای نتیجه").Values);
+                    Assert.Equal(new double?[]{0,1},projected.Series.Single(s=>s.Label=="بدون نتیجه").Values);
+                }
+                using(var pivotChartResponse=await http.PostAsJsonAsync($"{root}/Charts/{joinedReport.GUID}",new{chartGuid=pivotChart.Guid,filters=Array.Empty<RuntimeValue>()}))
+                {
+                    pivotChartResponse.EnsureSuccessStatusCode();
+                    var projected=Assert.Single((await pivotChartResponse.Content.ReadFromJsonAsync<List<ChartData>>())!);
+                    Assert.Null(projected.Error);Assert.Equal(new[]{"11","12"},projected.Labels);
+                }
                 using(var outputPreview=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,useSavedPivot=true}))
                 {
                     outputPreview.EnsureSuccessStatusCode();
@@ -339,6 +360,9 @@ public class BaselineHttpSqlTests
                     Assert.True(actual.PivotConfigured);Assert.Empty(actual.Data);
                     Assert.Equal(0,actual.TotalPages);Assert.Equal(savedPivotRevision,actual.PivotRevision);
                     Assert.Equal(new[]{"2","10"},actual.Pivot!.GrandTotals);
+                    var projected=Assert.Single(actual.PivotCharts!);
+                    Assert.Equal(pivotChart.Guid,projected.Definition.Guid);Assert.Null(projected.Error);
+                    Assert.Equal(new double?[]{1,0},projected.Series.Single(s=>s.Label=="دارای نتیجه").Values);
                 }
                 using(var ambiguous=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,useSavedPivot=true,savedPivotRevision}))
                     Assert.Equal(HttpStatusCode.BadRequest,ambiguous.StatusCode);
@@ -443,3 +467,4 @@ public class BaselineHttpSqlTests
         }
     }
 }
+
