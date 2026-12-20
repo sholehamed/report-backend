@@ -37,6 +37,22 @@ public class ReportPrintTemplateTests
             Assert.Throws<ServiceExeption>(()=>ReportPrintTemplateContract.Validate(template with{Layout=invalid}));
     }
     [Fact]
+    public void FreePlacementRoundTripsAndRejectsOverlapOrMissingElements()
+    {
+        var blocks=new ReportPrintBlock[]{new("logo",0,0,22,100),new("title",24,0,76,40),
+            new("header",24,42,76,28),new("summary",24,72,76,28),new("footer",0,0,70,100),new("pageNumber",72,0,28,100)};
+        var placement=new ReportPrintPlacement(45,18,blocks);
+        var template=ReportPrintTemplateContract.Validate(Template() with{ElementPlacement=placement});
+        var read=DesignerSettingsDocument.Read(DesignerSettingsDocument.Write(new(new(),new(),PrintTemplate:template)));
+        Assert.Equal(45,read.PrintTemplate!.ElementPlacement!.HeaderHeightMm);
+        Assert.Equal(blocks,read.PrintTemplate.ElementPlacement.Blocks.ToArray());
+        Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{HeaderHeightMm=100}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{Blocks=blocks.Skip(1).ToArray()}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{Blocks=blocks.Select(b=>b.Kind=="title"?b with{X=0}:b).ToArray()}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{Blocks=blocks.Select(b=>b.Kind=="logo"?b with{Width=101}:b).ToArray()}));
+        Assert.Throws<ServiceExeption>(()=>ReportPrintPlacementContract.Validate(placement with{Blocks=blocks.Select(b=>b.Kind=="logo"?b with{Kind="title"}:b).ToArray()}));
+    }
+    [Fact]
     public void InvalidSizesAndTextAreRejected()
     {
         var template=Template();
