@@ -16,6 +16,8 @@ public sealed record ExportPdfData(string Title,IReadOnlyList<string> Headers,IR
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public int PivotRowHeaders{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReportPrintTemplate? PrintTemplate{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public long? PivotSourceRows{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<int>? PivotSubtotalRows{get;init;}
@@ -45,9 +47,9 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         var projection=string.Join(",",columns.Select(c=>"[export_rows]."+SqlSourceMetadata.Quote(c.Name)));
         return (limited?"SELECT TOP (@exportLimit) ":"SELECT ")+projection+" FROM ("+selectSql.Trim().TrimEnd(';')+") AS [export_rows]"+ReportResultRules.OrderClause(sort,"export_rows");
     }
-    private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
+    private async Task<(string Title,List<TableConfig> Columns,List<object?[]> Rows,ReportPrintTemplate? PrintTemplate)> Read(Guid id,string format,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
-        var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
+        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
         var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
         var columns=compiled.Columns;var limit=RowLimit(format,columns.Count);
@@ -72,8 +74,9 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
             }
             rows.Add(row);
         }
-        return(title,columns,rows);
+        return(report.Name,columns,rows,ReadTemplate(report.DesignerSettingsJson));
     }
+    private static ReportPrintTemplate? ReadTemplate(string? json)=>DesignerSettingsDocument.Read(json).PrintTemplate is {} template?ReportPrintTemplateContract.Validate(template):null;
     private async Task<(IndependentSavedPivotPreview Saved,string[] Headers,int ColumnDepth)> SavedPivot(Guid id,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         if(revision.Length!=64||!revision.All(Uri.IsHexDigit))throw new ServiceExeption("نسخه جدول متقاطع معتبر نیست.");
@@ -107,11 +110,12 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
         if(headers.Concat(rows.SelectMany(r=>r)).Any(v=>v.Length>1024)||
             headers.Concat(rows.SelectMany(r=>r)).Sum(v=>(long)v.Length)>1_500_000)
             throw new ServiceExeption("حجم متن جدول متقاطع برای PDF بیش از حد مجاز است.");
-        var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
+        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
-        return new(title,headers,rows){
+        return new(report.Name,headers,rows){
+            PrintTemplate=ReadTemplate(report.DesignerSettingsJson),
             PivotRowHeaders=axisHeaders.Length,PivotSourceRows=saved.Result.SourceRows,
             PivotSubtotalRows=saved.Result.Rows.Select((r,i)=>(r,i)).Where(p=>p.r.Key.Count<axisHeaders.Length).Select(p=>p.i).ToArray(),
             PivotMeasureTitle=saved.Result.Measures.Count==1?saved.Result.Measures[0].Label:null,
@@ -161,7 +165,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     {
         if(savedPivotRevision!=null)return await PivotPdf(id,savedPivotRevision,filters,ct);
         var data=await Read(id,"pdf",filters,ct);
-        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList());
+        return new(data.Title,data.Columns.Select(c=>c.PersianName??c.Name).ToList(),data.Rows.Select(r=>r.Select(ReportExportWriter.Display).ToArray()).ToList()){PrintTemplate=data.PrintTemplate};
     }
 }
 public sealed class ExportReportHandler(ReportExportService service):IRequestHandler<ExportReportQuery,ReportExportResult>
