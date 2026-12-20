@@ -332,6 +332,16 @@ public class BaselineHttpSqlTests
                     Assert.Equal(new[]{"2","10"},actual.Pivot!.GrandTotals);
                     Assert.Equal(savedPivotRevision,actual.PivotRevision);
                 }
+                using(var outputPreview=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,useSavedPivot=true}))
+                {
+                    outputPreview.EnsureSuccessStatusCode();
+                    var actual=(await outputPreview.Content.ReadFromJsonAsync<ReportPreviewDto>())!;
+                    Assert.True(actual.PivotConfigured);Assert.Empty(actual.Data);
+                    Assert.Equal(0,actual.TotalPages);Assert.Equal(savedPivotRevision,actual.PivotRevision);
+                    Assert.Equal(new[]{"2","10"},actual.Pivot!.GrandTotals);
+                }
+                using(var ambiguous=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,useSavedPivot=true,savedPivotRevision}))
+                    Assert.Equal(HttpStatusCode.BadRequest,ambiguous.StatusCode);
                 using(var mixed=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=1,pivot=pivotRequest,savedPivotRevision}))
                     Assert.Equal(HttpStatusCode.BadRequest,mixed.StatusCode);
                 using(var storedCsv=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/csv",new{savedPivotRevision}))
@@ -339,19 +349,27 @@ public class BaselineHttpSqlTests
                     storedCsv.EnsureSuccessStatusCode();
                     var csvPivotText=await storedCsv.Content.ReadAsStringAsync();
                     Assert.Contains("جمع کل",csvPivotText);
+                    Assert.Contains("شناسه",csvPivotText);Assert.DoesNotContain("نوع سطر",csvPivotText);Assert.DoesNotContain("کلید سطر",csvPivotText);Assert.DoesNotContain("[",csvPivotText);
                     Assert.Contains("10",csvPivotText);
                 }
                 using(var storedExcel=await http.PostAsJsonAsync($"{root}/Export/{joinedReport.GUID}/xlsx",new{savedPivotRevision}))
                 {
                     storedExcel.EnsureSuccessStatusCode();
                     using var matrixZip=new ZipArchive(await storedExcel.Content.ReadAsStreamAsync());
-                    Assert.NotNull(matrixZip.GetEntry("xl/worksheets/sheet1.xml"));
+                    var sheet=matrixZip.GetEntry("xl/worksheets/sheet1.xml");Assert.NotNull(sheet);
+                    using var reader=new StreamReader(sheet!.Open());var xml=await reader.ReadToEndAsync();
+                    Assert.Contains("شناسه",xml);Assert.Contains("showGridLines",xml);
+                    Assert.DoesNotContain("نوع سطر",xml);Assert.DoesNotContain("کلید سطر",xml);
                 }
                 using(var storedPdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision}))
                 {
                     storedPdf.EnsureSuccessStatusCode();
                     var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     Assert.Equal(3,matrixPdf.Rows.Count);
+                    Assert.Equal(1,matrixPdf.PivotRowHeaders);Assert.Equal<long?>(2L,matrixPdf.PivotSourceRows);
+                    Assert.Equal("شناسه",matrixPdf.Headers[0]);Assert.Equal("جمع کل",matrixPdf.Rows.Last()[0]);
+                    Assert.DoesNotContain(matrixPdf.Headers,h=>h.Contains("کلید سطر")||h.Contains("["));
+                    Assert.All(matrixPdf.Rows,r=>Assert.DoesNotContain("[",r[0]));
                     Assert.Contains("10",matrixPdf.Rows.Last());
                 }
                 using(var forgedSave=await http.PutAsJsonAsync(settingsUrl,savePivotCommand with{
@@ -382,6 +400,12 @@ public class BaselineHttpSqlTests
                 using(var removed=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
                     savedPivotRevision,null,null,null,new LegacyPivotUpdate(true))))
                     removed.EnsureSuccessStatusCode();
+                using(var ordinaryPreview=await http.PostAsJsonAsync($"{root}/Preview/{joinedReport.GUID}",new{pageNumber=1,pageSize=25,useSavedPivot=true}))
+                {
+                    ordinaryPreview.EnsureSuccessStatusCode();
+                    var actual=(await ordinaryPreview.Content.ReadFromJsonAsync<ReportPreviewDto>())!;
+                    Assert.False(actual.PivotConfigured);Assert.Null(actual.Pivot);Assert.Single(actual.Data);
+                }
                 using var originalAgain=await http.PostAsJsonAsync($"{root}/Preview/{report.GUID}",new{pageNumber=1,pageSize=25,filters});
                 originalAgain.EnsureSuccessStatusCode();
                 using(var originalBody=JsonDocument.Parse(await originalAgain.Content.ReadAsStringAsync()))

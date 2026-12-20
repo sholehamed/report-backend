@@ -23,13 +23,18 @@ public static class IndependentPivotExcel
     public static byte[] Render(IndependentSavedPivotPreview saved,CancellationToken ct=default)
         =>Render(saved,IndependentPivotMatrix.Visit,ct);
 
-    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default)
-        =>Render(saved,IndependentPivotMatrix.VisitLegacy,ct);
+    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default,IReadOnlyList<string>? rowHeaders=null)
+    {
+        rowHeaders??=IndependentPivotMatrix.LegacyHeaders(saved);
+        return Render(saved,(value,emit,token)=>IndependentPivotMatrix.VisitLegacy(value,emit,rowHeaders,token),ct,rowHeaders.Count);
+    }
 
     private static byte[] Render(IndependentSavedPivotPreview saved,
-        Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct)
+        Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct,int legacyAxes=0)
     {
         ct.ThrowIfCancellationRequested();
+        var legacy=legacyAxes>0;
+        var axes=legacy?legacyAxes:2;
         using var buffer=new MemoryStream();
         long textBytes=0;
         using(var zip=new ZipArchive(buffer,ZipArchiveMode.Create,true))
@@ -69,7 +74,7 @@ public static class IndependentPivotExcel
 <definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">'جدول متقاطع'!$1:$2</definedName></definedNames>
 </workbook>
 """);
-            Part("xl/styles.xml",IndependentReportExcel.WriteStyles);
+            Part("xl/styles.xml",legacy?WriteLegacyStyles:IndependentReportExcel.WriteStyles);
             Part("xl/worksheets/sheet1.xml",x=>{
                 void Start(string name)=>x.WriteStartElement(name,Ns);
                 void Attr(string name,string value)=>x.WriteAttributeString(name,value);
@@ -88,8 +93,10 @@ public static class IndependentPivotExcel
                 }
                 Start("worksheet");
                 Start("sheetViews");Start("sheetView");Attr("workbookViewId","0");Attr("rightToLeft","1");
-                Start("pane");Attr("ySplit","2");Attr("topLeftCell","A3");Attr("activePane","bottomLeft");Attr("state","frozen");End();
+                if(legacy)Attr("showGridLines","0");
+                Start("pane");if(legacy)Attr("xSplit",axes.ToString(Inv));Attr("ySplit","2");Attr("topLeftCell",legacy?Address(3,axes+1):"A3");Attr("activePane",legacy?"bottomRight":"bottomLeft");Attr("state","frozen");End();
                 End();End();
+                if(legacy){Start("sheetFormatPr");Attr("defaultRowHeight","22");End();}
                 var merges=new List<string>();
                 var number=0;
                 visit(saved,values=>{
@@ -100,15 +107,20 @@ public static class IndependentPivotExcel
                     {
                         Start("cols");
                         void Col(int min,int max,string size){Start("col");Attr("min",min.ToString(Inv));Attr("max",max.ToString(Inv));Attr("width",size);Attr("customWidth","1");End();}
-                        Col(1,1,"22");Col(2,2,"45");Col(3,width,"20");End();
+                        if(legacy){Col(1,axes,axes==1?"48":"32");Col(axes+1,width,"20");}
+                        else{Col(1,1,"22");Col(2,2,"45");Col(3,width,"20");}End();
                         Start("sheetData");
-                        merges.Add("A1:A2");merges.Add("B1:B2");
+                        for(var i=1;i<=axes;i++)merges.Add(Address(1,i)+":"+Address(2,i));
                     }
                     Start("row");Attr("r",row.ToString(Inv));
+                    if(legacy){
+                        var lines=row<=2?values.Max(v=>(v?.Length??0)/18+1):values.Take(axes).Max(v=>(v?.Length??0)/(axes==1?42:28)+1);
+                        Attr("ht",Math.Clamp(18*lines+6,28,180).ToString(Inv));Attr("customHeight","1");
+                    }
                     if(row==1)
                     {
-                        Cell(row,1,values[0],4,false);Cell(row,2,values[1],4,false);
-                        for(var i=2;i<width;i+=measures)
+                        for(var i=0;i<axes;i++)Cell(row,i+1,values[i],4,false);
+                        for(var i=axes;i<width;i+=measures)
                         {
                             Cell(row,i+1,values[i],4,false);
                             if(measures>1)merges.Add(Address(row,i+1)+":"+Address(row,i+measures));
@@ -116,9 +128,13 @@ public static class IndependentPivotExcel
                     }
                     else
                     {
-                        var summary=row==saved.Result.Rows.Count+3||row>2&&values[0]=="جمع میانی سطر";
-                        for(var i=row==2?2:0;i<width;i++)
-                            Cell(row,i+1,values[i],row==2?4:summary?5:i<2?1:3,row>2&&i>=2);
+                        var grand=row==saved.Result.Rows.Count+3;
+                        var subtotal=row>2&&!grand&&(legacy?saved.Result.Rows[row-3].Key.Count<axes:values[0]=="جمع میانی سطر");
+                        for(var i=row==2?axes:0;i<width;i++){
+                            var style=!legacy?(row==2?4:grand||subtotal?5:i<2?1:3):
+                                row==2?6:grand?5:subtotal?7:i>=width-measures?7:row%2==0?(i<axes?2:8):(i<axes?1:3);
+                            Cell(row,i+1,values[i],style,row>2&&i>=axes);
+                        }
                     }
                     End();
                 },ct);
@@ -131,5 +147,28 @@ public static class IndependentPivotExcel
         ct.ThrowIfCancellationRequested();
         if(buffer.Length>24_000_000)throw Denied();
         return buffer.ToArray();
+    }
+    private static void WriteLegacyStyles(XmlWriter x)
+    {
+        System.Xml.Linq.XElement.Parse("""
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+<fonts count="3"><font><sz val="11"/><name val="Arial"/><color rgb="FF163238"/></font><font><b/><color rgb="FFFFFFFF"/><sz val="11"/><name val="Arial"/></font><font><b/><color rgb="FF176E69"/><sz val="11"/><name val="Arial"/></font></fonts>
+<fills count="6"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF176E69"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFE9F3F2"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD1E7E4"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF267E78"/></patternFill></fill></fills>
+<borders count="1"><border><left style="thin"><color rgb="FFDCE8E7"/></left><right style="thin"><color rgb="FFDCE8E7"/></right><top style="thin"><color rgb="FFDCE8E7"/></top><bottom style="thin"><color rgb="FFDCE8E7"/></bottom><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="9">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="right" vertical="center" wrapText="1" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1" readingOrder="2"/></xf>
+<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="1" fillId="5" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="2" fillId="4" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="0" fillId="3" borderId="0" xfId="0" applyFill="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>
+""").WriteTo(x);
     }
 }
