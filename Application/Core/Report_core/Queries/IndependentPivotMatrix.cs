@@ -25,6 +25,28 @@ public static class IndependentPivotMatrix
     internal static void VisitLegacy(IndependentSavedPivotPreview saved,Action<string?[]> emit,IReadOnlyList<string> rowHeaders,CancellationToken ct)
         =>Visit(saved,emit,int.MaxValue,ct,rowHeaders);
 
+    // A span is positive at its anchor and zero on covered cells. Compare
+    // exact prefixes, not rendered text; subtotal keys break leaf groups.
+    internal static int[][] LegacySpans(IReadOnlyList<IReadOnlyList<string?>> keys,int depth)
+    {
+        var spans=keys.Select(_=>Enumerable.Repeat(1,depth).ToArray()).ToArray();
+        for(var level=0;level<depth;level++)
+        {
+            for(var start=0;start<keys.Count;)
+            {
+                var key=keys[start];var end=start+1;
+                if(key.Count==depth)
+                    while(end<keys.Count&&keys[end].Count==depth&&key.Take(level+1).SequenceEqual(keys[end].Take(level+1),StringComparer.Ordinal))end++;
+                spans[start][level]=end-start;
+                for(var i=start+1;i<end;i++)spans[i][level]=0;
+                start=end;
+            }
+        }
+        return spans;
+    }
+
+    internal static string LegacyDisplay(string? value)=>value==null?"بدون مقدار":value.Length==0?"(متن خالی)":value;
+
     private static void Visit(IndependentSavedPivotPreview saved,Action<string?[]> emit,long maxSourceRows,CancellationToken ct,
         IReadOnlyList<string>? rowHeaders=null)
     {
@@ -62,7 +84,6 @@ public static class IndependentPivotMatrix
         if(result.Rows.Any(r=>r==null||r.Key==null))throw Denied();
         var rowDepth=result.Rows.Select(r=>r.Key.Count).DefaultIfEmpty(0).Max();
         if(legacy&&rowDepth>axisWidth)throw Denied();
-        static string Display(string? value)=>value==null?"بدون مقدار":value.Length==0?"(متن خالی)":value;
         IEnumerable<string?> Values(IReadOnlyList<string?> values)
         {
             if(values==null||values.Count!=count)throw Denied();
@@ -80,7 +101,7 @@ public static class IndependentPivotMatrix
             emit(row);
         }
         var headers=result.Columns.SelectMany((k,i)=>Enumerable.Repeat(
-            legacy?(k.Count<colDepth?"جمع میانی: ":"")+string.Join(" / ",k.Select(Display)):
+            legacy?(k.Count<colDepth?"جمع میانی: ":"")+string.Join(" / ",k.Select(LegacyDisplay)):
                 (k.Count<colDepth?"جمع میانی ستون: ":"ستون: ")+columnKeys[i],count));
         Write((rowHeaders??new[]{"نوع سطر","کلید سطر"}).Concat(headers).Concat(Enumerable.Repeat("جمع سطر",count)));
         Write(Enumerable.Repeat("",axisWidth).Concat(Enumerable.Range(0,result.Columns.Count+1).SelectMany(_=>result.Measures.Select(m=>m.Label))));
@@ -91,7 +112,7 @@ public static class IndependentPivotMatrix
             var key=Key(row.Key);
             if(!seen.Add(key)||row.Cells==null||row.Cells.Count!=result.Columns.Count)throw Denied();
             var axis=legacy?Enumerable.Range(0,axisWidth).Select(i=>i>=row.Key.Count?"":
-                Display(row.Key[i])+(i==row.Key.Count-1&&row.Key.Count<axisWidth?" — جمع میانی":"")):
+                LegacyDisplay(row.Key[i])+(i==row.Key.Count-1&&row.Key.Count<axisWidth?" — جمع میانی":"")):
                 new[]{row.Key.Count<rowDepth?"جمع میانی سطر":"سطر",key};
             Write(axis.Concat(row.Cells.SelectMany(Values)).Concat(Values(row.Totals)));
         }
