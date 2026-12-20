@@ -3,6 +3,7 @@ using System.Text.Json;
 using Application.Common.Exceptions;
 using Application.Core.Report_core.Queries;
 using Microsoft.AspNetCore.Http;
+using Infrastructure.Services;
 using Web.Endpoints;
 using Xunit;
 
@@ -80,6 +81,22 @@ public class IndependentReportHttpTests
             Task.FromException<int>(serviceException?new ServiceExeption("secret-sql"):new InvalidOperationException("secret-sql")),default);
         Check(ctx,result,serviceException?400:500);
         Assert.DoesNotContain("secret-sql",JsonSerializer.Serialize(Assert.IsAssignableFrom<IValueHttpResult>(result).Value));
+    }
+
+    [Fact]
+    public async Task PdfRuntimeErrorsAreDistinctButOtherServiceErrorsRemainPrivate()
+    {
+        var ctx=Context("{}");
+        var error=ReportPdfFailure.BrowserUnavailable();
+        var result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>Task.FromException<int>(error),default,
+            serviceFailure:ex=>ReportPdfFailure.PublicMessage(ex) is { } message?Results.Json(new IndependentReportHttpError(message),statusCode:503):null);
+        Check(ctx,result,503);
+        Assert.Contains("ExecutablePath",Assert.IsType<IndependentReportHttpError>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value).Message);
+        ctx=Context("{}");
+        result=await IndependentReportHttp.Run<IndependentReportListQuery,int>(ctx,(r,ct)=>Task.FromException<int>(new ServiceExeption("private-sql")),default,
+            serviceFailure:ex=>ReportPdfFailure.PublicMessage(ex) is { } message?Results.Json(new IndependentReportHttpError(message),statusCode:503):null);
+        Check(ctx,result,400);
+        Assert.DoesNotContain("private-sql",Assert.IsType<IndependentReportHttpError>(Assert.IsAssignableFrom<IValueHttpResult>(result).Value).Message);
     }
 
     [Fact]
