@@ -231,7 +231,8 @@ public class BaselineHttpSqlTests
                 Assert.DoesNotContain("Rpt29RelatedView",JsonSerializer.Serialize(graph));
                 var settingsUrl=root+"/Designer/Settings";
                 var settings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
-                var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true);
+                var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true,
+                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="));
                 var printSave=new SaveDesignerSettingsCommand(joinedReport.GUID,settings!.Revision,null,null,null,
                     PrintTemplateUpdate:new(false,printTemplate));
                 using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
