@@ -25,6 +25,24 @@ namespace Report.Engine.Tests;
 
 public class BaselineHttpSqlTests
 {
+    // HTTP contract fixture only; actual glyph loading is covered by the real browser font fixture.
+    private sealed class FixturePrintFontRegistry:IIndependentPrintFontRegistry
+    {
+        public PrintFontAsset Asset{get;}
+        public FixturePrintFontRegistry()
+        {
+            var regular=new byte[48];var bold=new byte[48];
+            "wOF2"u8.CopyTo(regular);"wOF2"u8.CopyTo(bold);bold[4]=1;
+            Asset=IndependentPrintFontRegistryContract.CreateBuiltIn("vazirmatn","فونت آزمون",new IndependentPrintFont(regular,bold));
+        }
+        public IReadOnlyList<PrintFontDescriptor> List()=>new[]{Asset.Descriptor};
+        public PrintFontAsset Resolve(PrintFontReference reference)
+        {
+            IndependentPrintFontRegistryContract.RequireMatch(reference,Asset);
+            return Asset;
+        }
+        public PrintFontAsset Default()=>Asset;
+    }
     [Fact]
     public async Task ActualEndpointsKeepScopedPreviewAndExportsConsistent()
     {
@@ -120,6 +138,8 @@ public class BaselineHttpSqlTests
             builder.Configuration["Report:EnableDemoOrganization"]="true";
             builder.Configuration["Report:DemoOrganizationGuid"]=org.ToString();
             builder.AddApplicationServices();
+            var fontRegistry=new FixturePrintFontRegistry();
+            builder.Services.AddSingleton<IIndependentPrintFontRegistry>(fontRegistry);
             builder.Services.AddHttpContextAccessor();
             builder.Services.AddScoped<ExternalService>();
             builder.Services.AddDbContext<ApplicationDbContext>(o=>o.UseSqlServer(connection));
@@ -239,10 +259,18 @@ public class BaselineHttpSqlTests
                 Assert.DoesNotContain("Rpt29RelatedView",JsonSerializer.Serialize(graph));
                 var settingsUrl=root+"/Designer/Settings";
                 var settings=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}");
+                var fontReference=fontRegistry.Asset.Descriptor.Reference;
+                var catalogDto=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}?includePrintFonts=true");
+                Assert.Equal(fontReference,Assert.Single(catalogDto!.PrintFonts!).Reference);
+                var fontDto=await http.GetFromJsonAsync<DesignerSettingsDto>($"{settingsUrl}/{joinedReport.GUID}?fontFamilyId={fontReference.FamilyId}&fontVersionId={fontReference.VersionId}");
+                Assert.Equal(fontReference,fontDto!.PrintFont!.Descriptor.Reference);
+                Assert.Equal(fontRegistry.Asset.Font.RegularBase64,fontDto.PrintFont.Font.RegularBase64);
                 var printTemplate=new ReportPrintTemplate("A4","portrait",10,"آمار آزمون","دانشگاه","واحد آمار","#176e69",true,true,
-                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after");
+                    new ReportPrintLayout("center","right","left","right",28,18,"#153d40","data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a6S0AAAAASUVORK5CYII="),"after",fontReference);
                 var printSave=new SaveDesignerSettingsCommand(joinedReport.GUID,settings!.Revision,null,null,null,
                     PrintTemplateUpdate:new(false,printTemplate));
+                using(var unknownFont=await http.PutAsJsonAsync(settingsUrl,printSave with{PrintTemplateUpdate=new(false,printTemplate with{Font=fontReference with{VersionId=new string('f',64)}})}))
+                    Assert.Equal(HttpStatusCode.BadRequest,unknownFont.StatusCode);
                 using(var templateSaved=await http.PutAsJsonAsync(settingsUrl,printSave))
                 {
                     templateSaved.EnsureSuccessStatusCode();
@@ -254,7 +282,9 @@ public class BaselineHttpSqlTests
                 using(var templatePdf=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{filters=Array.Empty<RuntimeValue>()}))
                 {
                     templatePdf.EnsureSuccessStatusCode();
-                    Assert.Equal(printTemplate,(await templatePdf.Content.ReadFromJsonAsync<ExportPdfData>())!.PrintTemplate);
+                    var printed=(await templatePdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
+                    Assert.Equal(printTemplate,printed.PrintTemplate);
+                    Assert.Equal(fontReference,printed.PrintFont!.Descriptor.Reference);
                 }
                 using var settingsSaved=await http.PutAsJsonAsync(settingsUrl,new SaveDesignerSettingsCommand(joinedReport.GUID,
                     settings!.Revision,new(){[join.GUID]=new(350,20,400,300)},join.GUID,"left"));
@@ -417,6 +447,7 @@ public class BaselineHttpSqlTests
                     var matrixPdf=(await storedPdf.Content.ReadFromJsonAsync<ExportPdfData>())!;
                     Assert.Equal(3,matrixPdf.Rows.Count);
                     Assert.Equal(printTemplate,matrixPdf.PrintTemplate);
+                    Assert.Equal(fontRegistry.Asset.Font.RegularBase64,matrixPdf.PrintFont!.Font.RegularBase64);
                     var projected=Assert.Single(matrixPdf.Charts!);
                     Assert.Equal(pivotChart.Guid,projected.Definition.Guid);Assert.Null(projected.Error);
                     Assert.Equal(new[]{"11","12"},projected.Labels);
@@ -427,10 +458,11 @@ public class BaselineHttpSqlTests
                     Assert.All(matrixPdf.Rows,r=>Assert.DoesNotContain("[",r[0]));
                     Assert.Contains("10",matrixPdf.Rows.Last());
                 }
-                using(var withoutCharts=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision,includeCharts=false}))
+                using(var withoutCharts=await http.PostAsJsonAsync($"{root}/ExportPdfData/{joinedReport.GUID}",new{savedPivotRevision,includeCharts=false,includePrintFont=false}))
                 {
                     withoutCharts.EnsureSuccessStatusCode();
-                    Assert.Null((await withoutCharts.Content.ReadFromJsonAsync<ExportPdfData>())!.Charts);
+                    var without=(await withoutCharts.Content.ReadFromJsonAsync<ExportPdfData>())!;
+                    Assert.Null(without.Charts);Assert.Null(without.PrintFont);
                 }
                 using(var forgedSave=await http.PutAsJsonAsync(settingsUrl,savePivotCommand with{
                     Revision=savedPivotRevision,PivotUpdate=new LegacyPivotUpdate(false,pivotRequest with{RowOutputGuids=new[]{joinedKey.GUID}})}))
@@ -484,6 +516,8 @@ public class BaselineHttpSqlTests
                 Assert.Equal(HttpStatusCode.BadRequest,denied.StatusCode);
                 using var deniedLookup=await http.GetAsync($"{root}/Filters/{report.GUID}/{lookupId}/Options");
                 Assert.Equal(HttpStatusCode.BadRequest,deniedLookup.StatusCode);
+                using var deniedFont=await http.GetAsync($"{settingsUrl}/{joinedReport.GUID}?fontFamilyId={fontReference.FamilyId}&fontVersionId={fontReference.VersionId}");
+                Assert.Equal(HttpStatusCode.BadRequest,deniedFont.StatusCode);
                 if(live)
                 {
                     var json=JsonSerializer.Serialize(new{baseUrl=app.Urls.Single(),reportId=report.GUID,filterId,lookupId,chartId});
