@@ -59,6 +59,10 @@ public sealed class IndependentQueryExportHttpTests
             await Assert.ThrowsAsync<Application.Common.Exceptions.ServiceExeption>(()=>
                 export.Download(Guid.NewGuid(),null,"xlsx",Array.Empty<ReportParameterInput>()));
             await Assert.ThrowsAsync<Application.Common.Exceptions.ServiceExeption>(()=>
+                export.Page(Guid.NewGuid(),null,Array.Empty<ReportParameterInput>(),1,50));
+            await Assert.ThrowsAsync<Application.Common.Exceptions.ServiceExeption>(()=>
+                export.Page(Guid.NewGuid(),null,Array.Empty<ReportParameterInput>(),0,50));
+            await Assert.ThrowsAsync<Application.Common.Exceptions.ServiceExeption>(()=>
                 export.PdfData(Guid.NewGuid(),null,Array.Empty<ReportParameterInput>()));
             context.User=new ClaimsPrincipal(new ClaimsIdentity(new[]{
                 new Claim("Id",Guid.NewGuid().ToString()),new Claim("Id",Guid.NewGuid().ToString())},"fixture"));
