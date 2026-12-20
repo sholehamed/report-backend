@@ -9,7 +9,8 @@ public sealed record ReportPrintTemplate(string Paper,string Orientation,int Mar
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintLayout? Layout=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ChartPlacement=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] PrintFontReference? Font=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintPlacement? ElementPlacement=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportPrintPlacement? ElementPlacement=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ReportExcelTemplate? Excel=null);
 public sealed record ReportPrintLayout(string TitleAlignment,string HeaderAlignment,string FooterAlignment,string LogoAlignment,
     int TitleSize,int BodySize,string TitleColor,string? LogoPng=null);
 public sealed record ReportPrintTemplateUpdate(bool Remove,ReportPrintTemplate? Definition);
@@ -33,6 +34,7 @@ public static class ReportPrintTemplateContract
             if(reference.FamilyId.StartsWith("custom-",StringComparison.Ordinal))CustomPrintFontContract.CheckReference(reference);
         }
         if(value.ElementPlacement!=null)ReportPrintPlacementContract.Validate(value.ElementPlacement);
+        var excel=value.Excel is {} settings?ReportExcelTemplateContract.Validate(settings):null;
         var layout=value.Layout;
         if(layout!=null)
         {
@@ -41,7 +43,7 @@ public static class ReportPrintTemplateContract
                 throw new ServiceExeption("چیدمان قالب چاپ گزارش معتبر نیست.");
             layout=layout with{TitleColor=layout.TitleColor.ToLowerInvariant()};
         }
-        return value with{Title=value.Title.Trim(),HeaderText=value.HeaderText.Trim(),FooterText=value.FooterText.Trim(),HeaderColor=value.HeaderColor.ToLowerInvariant(),Layout=layout};
+        return value with{Title=value.Title.Trim(),HeaderText=value.HeaderText.Trim(),FooterText=value.FooterText.Trim(),HeaderColor=value.HeaderColor.ToLowerInvariant(),Layout=layout,Excel=excel};
     }
     private static bool Alignment(string? value)=>value is "left" or "center" or "right";
     private static bool Color(string? value)=>value is {Length:7}&&value[0]=='#'&&value.Skip(1).All(Uri.IsHexDigit);
