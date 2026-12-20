@@ -13,6 +13,7 @@ public record ReportGetQueryDTO : IMapFrom<Report>
     [System.Text.Json.Serialization.JsonIgnore] public List<TableConfig> Columns { get; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public List<ResultSort> Sort { get; } = new();
     [System.Text.Json.Serialization.JsonIgnore] public LegacyPivotRequest? SavedPivot {get;set;}
+    [System.Text.Json.Serialization.JsonIgnore] public bool PivotConfigured {get;set;}
     [System.Text.Json.Serialization.JsonIgnore] public string? PivotRevision {get;set;}
 
 
@@ -99,6 +100,7 @@ public class
         var output=ReportOutputSql.Compose(outputColumns);
         ReportGetQueryDTO.Columns.AddRange(outputColumns.Select((col,i)=>new TableConfig{Name=col.Alias,PersianName=col.Label,FilterTypeBy=0,OutputGuid=definitions[i].Guid,IsNumeric=col.IsNumeric}));
         var designerSettings=DesignerSettingsDocument.Read(report.DesignerSettingsJson);
+        ReportGetQueryDTO.PivotConfigured=designerSettings.Pivot!=null;
         ReportGetQueryDTO.SavedPivot=LegacyReportPivot.Visible(ReportGetQueryDTO.Columns,designerSettings.Pivot);
         ReportGetQueryDTO.PivotRevision=DesignerSettingsDocument.Revision(report.DesignerSettingsJson);
         var selections=designerSettings.RelatedSelections??new();

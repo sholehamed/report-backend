@@ -171,7 +171,11 @@ public class ReportAdvancedPivotContractTests
         Assert.Throws<ServiceExeption>(()=>IndependentPivotCsv.Render(saved));
         Assert.Throws<ServiceExeption>(()=>IndependentPivotExcel.Render(saved));
         var matrix=new List<string?[]>();
-        IndependentPivotMatrix.VisitLegacy(saved,matrix.Add);
+        IndependentPivotMatrix.VisitLegacy(saved,matrix.Add,new[]{"رشته","واحد"},default);
+        Assert.Equal(new[]{"رشته","واحد"},matrix[0].Take(2));
+        Assert.Equal(new[]{"A","1"},matrix[2].Take(2));
+        Assert.Equal("جمع کل",matrix.Last()[0]);
+        Assert.DoesNotContain(matrix[0],h=>h!=null&&h.Contains("["));
         Assert.Contains("45000",matrix.Last());
         Assert.Contains("90000",System.Text.Encoding.UTF8.GetString(IndependentPivotCsv.RenderLegacy(saved)));
         using var excel=new System.IO.Compression.ZipArchive(new MemoryStream(IndependentPivotExcel.RenderLegacy(saved)));

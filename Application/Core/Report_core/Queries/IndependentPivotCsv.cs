@@ -11,8 +11,8 @@ public static class IndependentPivotCsv
     public static byte[] Render(IndependentSavedPivotPreview saved,CancellationToken ct=default)
         =>Render(saved,IndependentPivotMatrix.Visit,ct);
 
-    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default)
-        =>Render(saved,IndependentPivotMatrix.VisitLegacy,ct);
+    internal static byte[] RenderLegacy(IndependentSavedPivotPreview saved,CancellationToken ct=default,IReadOnlyList<string>? rowHeaders=null)
+        =>Render(saved,(value,emit,token)=>IndependentPivotMatrix.VisitLegacy(value,emit,rowHeaders??IndependentPivotMatrix.LegacyHeaders(value),token),ct);
 
     private static byte[] Render(IndependentSavedPivotPreview saved,
         Action<IndependentSavedPivotPreview,Action<string?[]>,CancellationToken> visit,CancellationToken ct)

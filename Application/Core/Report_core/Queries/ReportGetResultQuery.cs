@@ -12,6 +12,7 @@ public record ReportGetResultQuery : IRequest<PaginatedList<object>>
     public List<RuntimeValue>? Filters { get; init; }
     public LegacyPivotRequest? Pivot { get; init; }
     public string? SavedPivotRevision { get; init; }
+    public bool UseSavedPivot { get; init; }
 
     public ReportGetResultQuery(Guid ReportGuid,int PageNumber,int PageSize)
     {
@@ -27,7 +28,7 @@ public record ReportGetResultQuery : IRequest<PaginatedList<object>>
 
 
 
-public sealed record ReportPreviewQuery(Guid ReportGuid,int PageNumber=1,int PageSize=25,IReadOnlyList<RuntimeValue>? Filters=null,LegacyPivotRequest? Pivot=null,string? SavedPivotRevision=null):IRequest<ReportPreviewDto>;
+public sealed record ReportPreviewQuery(Guid ReportGuid,int PageNumber=1,int PageSize=25,IReadOnlyList<RuntimeValue>? Filters=null,LegacyPivotRequest? Pivot=null,string? SavedPivotRevision=null,bool UseSavedPivot=false):IRequest<ReportPreviewDto>;
 public sealed record ReportPreviewDto(IReadOnlyList<TableConfig> Columns,IReadOnlyList<object> Data,int TotalCount,int PageNumber,int PageSize,int TotalPages)
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
@@ -36,6 +37,8 @@ public sealed record ReportPreviewDto(IReadOnlyList<TableConfig> Columns,IReadOn
     public LegacyPivotRequest? SavedPivot{get;init;}
     [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PivotRevision{get;init;}
+    [System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool PivotConfigured{get;init;}
 }
 
 public sealed class ReportResultService(DapperRepository dapperRepository,AuthService authService,ISender mediator,Application.Repository.ExternalService externalService,IApplicationDbContext db)
@@ -53,11 +56,22 @@ public sealed class ReportResultService(DapperRepository dapperRepository,AuthSe
         if(row==null||revision!=DesignerSettingsDocument.Revision(row.DesignerSettingsJson))
             throw new Application.Common.Exceptions.ServiceExeption("نسخه جدول متقاطع تغییر کرده است؛ گزارش را بازخوانی کنید.");
     }
-    public async Task<ReportPreviewDto> Read(Guid reportId,int page,int size,CancellationToken ct,IReadOnlyList<RuntimeValue>? filters=null,LegacyPivotRequest? pivot=null,string? savedPivotRevision=null)
+    public async Task<ReportPreviewDto> Read(Guid reportId,int page,int size,CancellationToken ct,IReadOnlyList<RuntimeValue>? filters=null,LegacyPivotRequest? pivot=null,string? savedPivotRevision=null,bool useSavedPivot=false)
     {
         if(page<1 || size<1 || size>500)
             throw new Application.Common.Exceptions.ServiceExeption("شماره صفحه و تعداد رکورد معتبر نیست (حداکثر ۵۰۰).");
         var compiled=await mediator.Send(new ReportGetQueryQuery(reportId,filters),ct);
+        // The report viewer executes the stored output type; existing raw-page
+        // consumers and ad-hoc authoring requests remain backward compatible.
+        if(useSavedPivot)
+        {
+            if(pivot!=null||savedPivotRevision!=null)
+                throw new Application.Common.Exceptions.ServiceExeption("نوع خروجی گزارش معتبر نیست.");
+            if(compiled.PivotConfigured)
+                savedPivotRevision=compiled.PivotRevision;
+            if(compiled.PivotConfigured&&(savedPivotRevision==null||compiled.SavedPivot==null))
+                throw new Application.Common.Exceptions.ServiceExeption("طرح جدول متقاطع در دسترس نیست؛ طرح گزارش را بازبینی کنید.");
+        }
         if(savedPivotRevision!=null)
         {
             if(pivot!=null||savedPivotRevision!=compiled.PivotRevision||compiled.SavedPivot==null)
@@ -70,17 +84,17 @@ public sealed class ReportResultService(DapperRepository dapperRepository,AuthSe
             var result=await LegacyReportPivot.Read(reportId,compiled,pivot,parameters,dapperRepository.Connection,ct);
             if(savedPivotRevision!=null)await RequirePivotRevision(reportId,savedPivotRevision,ct);
             return new(compiled.Columns,Array.Empty<object>(),(int)result.SourceRows,page,size,0)
-                {Pivot=result,SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision};
+                {Pivot=result,SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision,PivotConfigured=compiled.PivotConfigured};
         }
         parameters.Add(new("reportOffset",ReportPagingSql.Offset(page,size)));
         parameters.Add(new("reportPageSize",size));
         var (count,rows)=await dapperRepository.GetReportPageAsync(ReportPagingSql.BuildBatch(compiled.Query,compiled.Sort),parameters,ct);
-        return new(compiled.Columns,rows,count,page,size,(int)Math.Ceiling(count/(double)size)){SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision};
+        return new(compiled.Columns,rows,count,page,size,(int)Math.Ceiling(count/(double)size)){SavedPivot=compiled.SavedPivot,PivotRevision=compiled.PivotRevision,PivotConfigured=compiled.PivotConfigured};
     }
 }
 public sealed class ReportPreviewHandler(ReportResultService service):IRequestHandler<ReportPreviewQuery,ReportPreviewDto>
 {
-    public Task<ReportPreviewDto> Handle(ReportPreviewQuery request,CancellationToken ct)=>service.Read(request.ReportGuid,request.PageNumber,request.PageSize,ct,request.Filters,request.Pivot,request.SavedPivotRevision);
+    public Task<ReportPreviewDto> Handle(ReportPreviewQuery request,CancellationToken ct)=>service.Read(request.ReportGuid,request.PageNumber,request.PageSize,ct,request.Filters,request.Pivot,request.SavedPivotRevision,request.UseSavedPivot);
 }
 public sealed class ReportGetResultHandler(ReportResultService service):IRequestHandler<ReportGetResultQuery,PaginatedList<object>>
 {
