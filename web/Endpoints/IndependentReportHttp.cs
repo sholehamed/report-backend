@@ -22,7 +22,8 @@ public static class IndependentReportHttp
 
     public static async Task<IResult> Run<TRequest,TResponse>(HttpContext context,
         Func<TRequest,CancellationToken,Task<TResponse>> work,CancellationToken ct,
-        Func<TResponse,IResult>? success=null,int timeoutSeconds=25)
+        Func<TResponse,IResult>? success=null,int timeoutSeconds=25,
+        Func<ServiceExeption,IResult?>? serviceFailure=null)
         where TRequest:class
     {
         context.Response.Headers.CacheControl="no-store";
@@ -55,7 +56,7 @@ public static class IndependentReportHttp
         catch(OperationCanceledException) when(ct.IsCancellationRequested||context.RequestAborted.IsCancellationRequested){throw;}
         catch(OperationCanceledException){return Invalid();}
         catch(JsonException){return Invalid();}
-        catch(ServiceExeption){return Invalid();}
+        catch(ServiceExeption ex){return serviceFailure?.Invoke(ex)??Invalid();}
         catch(BadHttpRequestException ex) when(ex.StatusCode==413){return TooLarge();}
         catch(BadHttpRequestException){return Invalid();}
         catch(Exception){return Failed();}
