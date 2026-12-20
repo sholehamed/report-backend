@@ -77,6 +77,7 @@ app.MapAllGrpcServices();
 app.MapEndpoints();
 app.MapIndependentExportJobs();
 app.MapIndependentPivotExports();
+app.MapIndependentQueryExports();
 
 app.Run();
 
