@@ -97,7 +97,14 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     private async Task<ReportExportResult> PivotFile(Guid id,string format,string revision,IReadOnlyList<RuntimeValue>? filters,CancellationToken ct)
     {
         var (saved,headers,columnDepth,_)=await SavedPivot(id,revision,filters,ct);
-        var bytes=format=="xlsx"?IndependentPivotExcel.RenderLegacy(saved,ct,headers,columnDepth):IndependentPivotCsv.RenderLegacy(saved,ct,headers);
+        byte[] bytes;
+        if(format=="xlsx")
+        {
+            var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
+                ??throw new ServiceExeption("گزارش یافت نشد.");
+            bytes=IndependentPivotExcel.RenderLegacy(saved,ct,headers,columnDepth,ReadTemplate(report.DesignerSettingsJson)?.Excel,report.Name);
+        }
+        else bytes=IndependentPivotCsv.RenderLegacy(saved,ct,headers);
         await execution.RequirePivotRevision(id,revision,ct);
         ct.ThrowIfCancellationRequested();
         return new(new MemoryStream(bytes,false),format=="xlsx"?"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":"text/csv; charset=utf-8",
@@ -136,8 +143,10 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
     {
         if(format is not ("xlsx" or "csv"))throw new ServiceExeption("فرمت خروجی معتبر نیست.");
         if(savedPivotRevision!=null)return await PivotFile(id,format,savedPivotRevision,filters,ct);
-        var title=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>r.Name).SingleOrDefaultAsync(ct)
+        var report=await db.Report.AsNoTracking().Where(r=>r.GUID==id).Select(r=>new{r.Name,r.DesignerSettingsJson}).SingleOrDefaultAsync(ct)
             ??throw new ServiceExeption("گزارش یافت نشد.");
+        var title=report.Name;
+        var excel=format=="xlsx"?ReadTemplate(report.DesignerSettingsJson)?.Excel:null;
         var compiled=await sender.Send(new ReportGetQueryQuery(id,filters),ct);
         var columns=compiled.Columns;
         var parameters=new DynamicParameters();
@@ -160,7 +169,7 @@ public sealed class ReportExportService(IApplicationDbContext db,ISender sender,
                     yield return row;
                 }
             }
-            if(format=="xlsx")await ReportExportWriter.ExcelToAsync(content,headers,Rows(ct),ct);
+            if(format=="xlsx")await ReportExportWriter.ExcelToAsync(content,headers,Rows(ct),ct,template:excel,reportTitle:title);
             else await ReportExportWriter.CsvToAsync(content,headers,Rows(ct),ct);
             await content.FlushAsync(ct);content.Position=0;
         var name=string.Concat(title.Select(c=>char.IsControl(c)||"<>:\"/\\|?*".Contains(c)?'_':c)).Trim().Trim('.');
@@ -244,10 +253,10 @@ public static class ReportExportWriter
         var mantissa=text.Split('E','e')[0].Replace("-","").Replace("+","").Replace(".","").TrimStart('0').TrimEnd('0');
         return mantissa.Length<=15;
     }
-    private static void Cell(XmlWriter x,int col,int row,object? value,bool header)
+    private static void Cell(XmlWriter x,int col,int row,object? value,int style)
     {
         x.WriteStartElement("c",Ns);x.WriteAttributeString("r",Column(col)+row.ToString(CultureInfo.InvariantCulture));
-        if(header)x.WriteAttributeString("s","1");
+        if(style!=0)x.WriteAttributeString("s",style.ToString(CultureInfo.InvariantCulture));
         var text=Display(value);
         if(value is bool b){x.WriteAttributeString("t","b");x.WriteElementString("v",Ns,b?"1":"0");}
         else if(ExcelNumber(value,text)){x.WriteElementString("v",Ns,text);}
@@ -263,17 +272,21 @@ public static class ReportExportWriter
         }
         x.WriteEndElement();
     }
-    public static byte[] Excel(IReadOnlyList<string> headers,IEnumerable<object?[]> rows,CancellationToken ct=default)
+    public static byte[] Excel(IReadOnlyList<string> headers,IEnumerable<object?[]> rows,CancellationToken ct=default,ReportExcelTemplate? template=null,string reportTitle="")
     {
         using var stream=new MemoryStream();
-        ExcelToAsync(stream,headers,AsyncRows(rows),ct).GetAwaiter().GetResult();
+        ExcelToAsync(stream,headers,AsyncRows(rows),ct,template:template,reportTitle:reportTitle).GetAwaiter().GetResult();
         return stream.ToArray();
     }
-    public static async Task ExcelToAsync(Stream stream,IReadOnlyList<string> headers,IAsyncEnumerable<object?[]> rows,CancellationToken ct=default,int maxDataRows=1048575)
+    public static async Task ExcelToAsync(Stream stream,IReadOnlyList<string> headers,IAsyncEnumerable<object?[]> rows,CancellationToken ct=default,int maxDataRows=1048575,ReportExcelTemplate? template=null,string reportTitle="")
     {
         if(maxDataRows<1||maxDataRows>1048575)throw new ArgumentOutOfRangeException(nameof(maxDataRows));
+        if(template!=null)template=ReportExcelTemplateContract.Validate(template);
+        var hasTitle=template?.ShowTitle==true;
+        var headerRow=hasTitle?2:1;
+        maxDataRows=Math.Min(maxDataRows,1048576-headerRow);
         using var zip=new ZipArchive(stream,ZipArchiveMode.Create,true);
-        int sheet=0,rn=1;XmlWriter? current=null;
+        int sheet=0,rn=headerRow;XmlWriter? current=null;
         void OpenSheet()
         {
             sheet++;
@@ -281,9 +294,23 @@ public static class ReportExportWriter
             current=x;
             x.WriteStartDocument();x.WriteStartElement("worksheet",Ns);
             x.WriteStartElement("sheetViews",Ns);x.WriteStartElement("sheetView",Ns);x.WriteAttributeString("rightToLeft","1");x.WriteAttributeString("workbookViewId","0");
-            x.WriteStartElement("pane",Ns);x.WriteAttributeString("ySplit","1");x.WriteAttributeString("topLeftCell","A2");x.WriteAttributeString("activePane","bottomLeft");x.WriteAttributeString("state","frozen");x.WriteEndElement();x.WriteEndElement();x.WriteEndElement();
-            x.WriteStartElement("cols",Ns);for(var i=0;i<headers.Count;i++){x.WriteStartElement("col",Ns);x.WriteAttributeString("min",(i+1).ToString());x.WriteAttributeString("max",(i+1).ToString());x.WriteAttributeString("width",Math.Clamp(headers[i].Length+4,15,40).ToString());x.WriteAttributeString("customWidth","1");x.WriteEndElement();}x.WriteEndElement();
-            x.WriteStartElement("sheetData",Ns);rn=1;x.WriteStartElement("row",Ns);x.WriteAttributeString("r","1");for(var i=0;i<headers.Count;i++)Cell(x,i,rn,headers[i],true);x.WriteEndElement();
+            if(template!=null)x.WriteAttributeString("showGridLines","0");
+            if(template?.FreezeHeaders!=false)
+            {
+                x.WriteStartElement("pane",Ns);x.WriteAttributeString("ySplit",headerRow.ToString(CultureInfo.InvariantCulture));
+                x.WriteAttributeString("topLeftCell","A"+(headerRow+1));x.WriteAttributeString("activePane","bottomLeft");x.WriteAttributeString("state","frozen");x.WriteEndElement();
+            }
+            x.WriteEndElement();x.WriteEndElement();
+            if(template!=null){x.WriteStartElement("sheetFormatPr",Ns);x.WriteAttributeString("defaultRowHeight",(template.FontSize+8).ToString(CultureInfo.InvariantCulture));x.WriteEndElement();}
+            x.WriteStartElement("cols",Ns);for(var i=0;i<headers.Count;i++){x.WriteStartElement("col",Ns);x.WriteAttributeString("min",(i+1).ToString());x.WriteAttributeString("max",(i+1).ToString());x.WriteAttributeString("width",(template?.ColumnWidth??Math.Clamp(headers[i].Length+4,15,40)).ToString(CultureInfo.InvariantCulture));x.WriteAttributeString("customWidth","1");x.WriteEndElement();}x.WriteEndElement();
+            x.WriteStartElement("sheetData",Ns);rn=headerRow;
+            if(hasTitle)
+            {
+                x.WriteStartElement("row",Ns);x.WriteAttributeString("r","1");x.WriteAttributeString("ht",(template!.FontSize+17).ToString(CultureInfo.InvariantCulture));x.WriteAttributeString("customHeight","1");
+                for(var i=0;i<headers.Count;i++)Cell(x,i,1,i==0?ReportExcelStyles.ResolveTitle(template,reportTitle):null,ReportExcelStyles.Title);
+                x.WriteEndElement();
+            }
+            x.WriteStartElement("row",Ns);x.WriteAttributeString("r",rn.ToString(CultureInfo.InvariantCulture));for(var i=0;i<headers.Count;i++)Cell(x,i,rn,headers[i],template==null?1:ReportExcelStyles.Header);x.WriteEndElement();
 
         }
         void CloseSheet()
@@ -291,7 +318,10 @@ public static class ReportExportWriter
             var x=current!;
             try
             {
-                x.WriteEndElement();x.WriteStartElement("autoFilter",Ns);x.WriteAttributeString("ref","A1:"+Column(headers.Count-1)+rn);x.WriteEndElement();x.WriteEndElement();x.WriteEndDocument();
+                x.WriteEndElement();
+                if(template?.AutoFilter!=false){x.WriteStartElement("autoFilter",Ns);x.WriteAttributeString("ref","A"+headerRow+":"+Column(headers.Count-1)+rn);x.WriteEndElement();}
+                if(hasTitle&&headers.Count>1){x.WriteStartElement("mergeCells",Ns);x.WriteAttributeString("count","1");x.WriteStartElement("mergeCell",Ns);x.WriteAttributeString("ref","A1:"+Column(headers.Count-1)+"1");x.WriteEndElement();x.WriteEndElement();}
+                x.WriteEndElement();x.WriteEndDocument();
             }
             finally{current=null;x.Dispose();}
         }
@@ -301,9 +331,9 @@ public static class ReportExportWriter
             await foreach(var row in rows.WithCancellation(ct))
             {
                 ct.ThrowIfCancellationRequested();
-                if(rn-1==maxDataRows){CloseSheet();OpenSheet();}
+                if(rn-headerRow==maxDataRows){CloseSheet();OpenSheet();}
                 var x=current!;rn++;x.WriteStartElement("row",Ns);x.WriteAttributeString("r",rn.ToString(CultureInfo.InvariantCulture));
-                for(var i=0;i<headers.Count;i++)Cell(x,i,rn,row[i],false);
+                for(var i=0;i<headers.Count;i++)Cell(x,i,rn,row[i],template==null?0:ReportExcelStyles.Body(template,rn-headerRow,Numeric(row[i])));
                 x.WriteEndElement();
             }
             CloseSheet();
@@ -322,6 +352,6 @@ public static class ReportExportWriter
         rels.Append($"<Relationship Id=\"rId{sheet+1}\" Type=\"{Rel}/styles\" Target=\"styles.xml\"/></Relationships>");
         Entry(zip,"[Content_Types].xml",types.ToString());Entry(zip,"xl/workbook.xml",workbook.ToString());Entry(zip,"xl/_rels/workbook.xml.rels",rels.ToString());
             Entry(zip,"_rels/.rels","""<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>""");
-            Entry(zip,"xl/styles.xml","""<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF176E69"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""");
+            Entry(zip,"xl/styles.xml",template!=null?ReportExcelStyles.Create(template).ToString(System.Xml.Linq.SaveOptions.DisableFormatting):"""<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font></fonts><fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF176E69"/><bgColor indexed="64"/></patternFill></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="2"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1"/></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>""");
     }
 }
