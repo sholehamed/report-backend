@@ -13,7 +13,7 @@ public sealed record IndependentRequestExportFile(Stream Content,string ContentT
 public sealed class IndependentRequestExport(IndependentReportDesignStore reports,
     IndependentReportLayoutStore layouts,IndependentReportStreamingSource source,
     IndependentReportFontPdfService fonts,ReportFieldPolicy policy,ExternalService external,
-    IHttpContextAccessor accessor,IConfiguration configuration)
+    IHttpContextAccessor accessor,IConfiguration configuration,ReportPrintFontService? printFonts=null)
 {
     private static ServiceExeption Denied()=>new("دریافت خروجی گزارش کوئری معتبر نیست یا در دسترس نیست.");
 
@@ -50,8 +50,8 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
         }
     }
 
-    public async Task<IndependentRequestExportFile> Download(Guid reportGuid,Guid? revision,string format,
-        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    private async Task<(IndependentExportJobRequest Request,IIndependentExportAccess Access)> Prepare(Guid reportGuid,Guid? revision,string format,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct)
     {
         if(reportGuid==Guid.Empty||revision==Guid.Empty||format is not ("csv" or "xlsx" or "pdf"))throw Denied();
         var inputs=IndependentExportJobRequest.SnapshotInputs(supplied);
@@ -68,6 +68,13 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
                 if(await Current(t)!=owner||p.Owner!=owner)throw Denied();
             },token));
 
+        return (request,access);
+    }
+
+    public async Task<IndependentRequestExportFile> Download(Guid reportGuid,Guid? revision,string format,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        var (request,access)=await Prepare(reportGuid,revision,format,supplied,ct);
         var workspace=new Workspace();
         Stream? stream=null;
         try
@@ -85,7 +92,7 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
             var capture=new IndependentReportSpoolCapture(source,storage,renderConfig);
             var groups=new IndependentExternalGroupEvaluator(new IndependentExportExternalSort(storage,renderConfig),renderConfig);
             var renderer=new IndependentExportStreamingRenderer(capture,new IndependentStreamingCsvArchive(groups,renderConfig),
-                new IndependentStreamingExcel(groups,renderConfig),
+                new IndependentStreamingExcel(groups,renderConfig,includeIndex:false),
                 new IndependentStreamingPdf(new IndependentStreamingPdfChunks(groups,renderConfig),renderConfig),
                 fonts,access,renderConfig);
             stream=await renderer.Render(request,ct);
@@ -107,4 +114,41 @@ public sealed class IndependentRequestExport(IndependentReportDesignStore report
             throw;
         }
     }
+
+    // Same pinned report and source checks as the direct binary route. Only
+    // presentation data is returned; the current user's browser builds the PDF.
+    public async Task<IndependentQueryBrowserPdfData> PdfData(Guid reportGuid,Guid? revision,
+        IReadOnlyList<ReportParameterInput>? supplied,CancellationToken ct=default)
+    {
+        var (request,access)=await Prepare(reportGuid,revision,"pdf",supplied,ct);
+        await access.RequireCurrent(request,IndependentExportAccessOperation.Execute,ct);
+        using var workspace=new Workspace();
+        var renderConfig=new ConfigurationBuilder().AddConfiguration(configuration)
+            .AddInMemoryCollection(new Dictionary<string,string?>
+            {
+                ["ReportExport:Jobs:Spool:Root"]=workspace.DirectoryFor("spool")
+            }).Build();
+        using var disposeConfig=renderConfig as IDisposable;
+        var storage=new IndependentExportRowSpoolStorage(renderConfig);
+        var capture=new IndependentReportSpoolCapture(source,storage,renderConfig);
+        var groups=new IndependentExternalGroupEvaluator(new IndependentExportExternalSort(storage,renderConfig),renderConfig);
+        var producer=new IndependentStreamingPdfChunks(groups,renderConfig);
+        IndependentQueryBrowserPdfData data;
+        await using(var snapshot=await capture.CapturePinned(request,ct))
+        {
+            var projection=new IndependentQueryBrowserPdfProjection(snapshot.Report.Name);
+            await producer.Produce(snapshot,(part,token)=>{
+                projection.Add(part,token);
+                return ValueTask.CompletedTask;
+            },ct);
+            var settings=snapshot.Report.Layout?.PrintSettings;
+            var font=settings?.Font is {} reference
+                ?await (printFonts??throw Denied()).Preview(reference,ct):null;
+            data=projection.Complete(reportGuid,revision,settings,font);
+        }
+        await access.RequireCurrent(request,IndependentExportAccessOperation.Download,ct);
+        ct.ThrowIfCancellationRequested();
+        return data;
+    }
+
 }
