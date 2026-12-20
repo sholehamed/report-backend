@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using PdfSharp.Pdf;
+using PdfSharp.Pdf.IO;
 using Application.Core.Report_core.Queries;
 using Microsoft.Extensions.Configuration;
 
@@ -10,8 +12,13 @@ namespace Infrastructure.Services;
 // internally generated files in a private working directory may be supplied.
 public sealed class IndependentPdfPageMerger
 {
-    private readonly string unite,info;
-    public IndependentPdfPageMerger(IConfiguration configuration)
+    private readonly string? unite,info;
+    private readonly bool managed;
+    // Managed mode only handles internally rendered PDFs and deliberately has
+    // a smaller in-process budget than the native, disk-backed assembly path.
+    private const long ManagedMaxBytes=128_000_000L;
+    private const int ManagedMaxPages=2000;
+    public IndependentPdfPageMerger(IConfiguration configuration,bool allowManagedFallback=false)
     {
         var explicitUnite=configuration["ReportExport:Jobs:StreamingPdf:PdfUnitePath"];
         var explicitInfo=configuration["ReportExport:Jobs:StreamingPdf:PdfInfoPath"];
@@ -24,6 +31,13 @@ public sealed class IndependentPdfPageMerger
             return;
         }
         var root=configuration["ReportExport:Pdf:BundleRoot"]??Path.Combine(AppContext.BaseDirectory,"Resources");
+        if(allowManagedFallback&&Path.IsPathFullyQualified(root)&&
+            !File.Exists(Path.Combine(root,ReportPdfToolsBundle.ManifestName))&&
+            !Directory.Exists(Path.Combine(root,ReportPdfToolsBundle.ManifestName)))
+        {
+            managed=true;
+            return;
+        }
         try
         {
             var bundle=ReportPdfToolsBundle.Load(root);
@@ -32,13 +46,13 @@ public sealed class IndependentPdfPageMerger
         }
         catch(Exception ex) when(ex is IOException or InvalidDataException or UnauthorizedAccessException or
             System.Text.Json.JsonException or ArgumentException or NotSupportedException)
-        {throw IndependentExportRowSpoolStorage.Denied();}
+        {throw ReportPdfFailure.ToolsUnavailable();}
     }
     private static string Executable(string? path,string name)
     {
         if(string.IsNullOrWhiteSpace(path)||!Path.IsPathFullyQualified(path)||!File.Exists(path)||
             !string.Equals(Path.GetFileName(path),OperatingSystem.IsWindows()?name+".exe":name,StringComparison.OrdinalIgnoreCase))
-            throw IndependentExportRowSpoolStorage.Denied();
+            throw ReportPdfFailure.ToolsUnavailable();
         return Path.GetFullPath(path);
     }
     private static async Task<string> Run(string executable,IReadOnlyList<string> args,CancellationToken ct)
@@ -51,7 +65,7 @@ public sealed class IndependentPdfPageMerger
         process.StartInfo.Environment["LC_ALL"]="C";
         foreach(var arg in args)process.StartInfo.ArgumentList.Add(arg);
         try{if(!process.Start())throw IndependentExportRowSpoolStorage.Denied();}
-        catch(System.ComponentModel.Win32Exception){throw IndependentExportRowSpoolStorage.Denied();}
+        catch(System.ComponentModel.Win32Exception){throw ReportPdfFailure.ToolsUnavailable();}
         // Drain both streams concurrently; retain only bounded stdout, never
         // log report titles or other tool output containing report data.
         async Task<string> ReadOutput()
@@ -92,7 +106,22 @@ public sealed class IndependentPdfPageMerger
     }
     public async Task<int> Pages(string path,CancellationToken ct=default)
     {
-        var text=await Run(info,new[]{path},ct);
+        if(managed)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(new FileInfo(path).Length>ManagedMaxBytes)throw ReportPdfFailure.ManagedLimit();
+            try
+            {
+                using var document=PdfReader.Open(path,PdfDocumentOpenMode.Import);
+                ct.ThrowIfCancellationRequested();
+                if(document.PageCount>ManagedMaxPages)throw ReportPdfFailure.ManagedLimit();
+                if(document.PageCount<1)throw ReportPdfFailure.AssemblyFailed();
+                return document.PageCount;
+            }
+            catch(Exception ex) when(ex is PdfReaderException or IOException or InvalidOperationException or ArgumentException or NotSupportedException)
+            {throw ReportPdfFailure.AssemblyFailed();}
+        }
+        var text=await Run(info!,new[]{path},ct);
         var lines=text.Split('\n').Where(l=>l.StartsWith("Pages:",StringComparison.Ordinal)).ToArray();
         if(lines.Length!=1||!int.TryParse(lines[0].AsSpan(6).Trim(),NumberStyles.None,CultureInfo.InvariantCulture,out var pages)||pages<1)
             throw IndependentExportRowSpoolStorage.Denied();
@@ -101,7 +130,32 @@ public sealed class IndependentPdfPageMerger
     public async Task Merge(string left,string right,string destination,CancellationToken ct=default)
     {
         if(File.Exists(destination))throw IndependentExportRowSpoolStorage.Denied();
-        _=await Run(unite,new[]{left,right,destination},ct);
+        if(managed)
+        {
+            ct.ThrowIfCancellationRequested();
+            if(checked(new FileInfo(left).Length+new FileInfo(right).Length)>ManagedMaxBytes)
+                throw ReportPdfFailure.ManagedLimit();
+            try
+            {
+                using var first=PdfReader.Open(left,PdfDocumentOpenMode.Import);
+                using var second=PdfReader.Open(right,PdfDocumentOpenMode.Import);
+                if(checked(first.PageCount+second.PageCount)>ManagedMaxPages)throw ReportPdfFailure.ManagedLimit();
+                using var result=new PdfDocument();
+                foreach(var source in new[]{first,second})
+                    for(var i=0;i<source.PageCount;i++)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        result.AddPage(source.Pages[i]);
+                    }
+                ct.ThrowIfCancellationRequested();
+                result.Save(destination);
+                ct.ThrowIfCancellationRequested();
+                if(new FileInfo(destination).Length>ManagedMaxBytes)throw ReportPdfFailure.ManagedLimit();
+            }
+            catch(Exception ex) when(ex is PdfReaderException or IOException or InvalidOperationException or ArgumentException or NotSupportedException)
+            {throw ReportPdfFailure.AssemblyFailed();}
+        }
+        else _=await Run(unite!,new[]{left,right,destination},ct);
         ct.ThrowIfCancellationRequested();
         if(!File.Exists(destination))throw IndependentExportRowSpoolStorage.Denied();
     }
@@ -110,7 +164,7 @@ public sealed class IndependentPdfPageMerger
 // Builds a private, provisional PDF. The rendering callback must use the
 // authorized, pinned font (e.g. IndependentReportFontPdfService.RenderAsync).
 // No public response, publication or authorization decision occurs here.
-public sealed class IndependentStreamingPdf(IndependentStreamingPdfChunks chunks,IConfiguration configuration)
+public sealed class IndependentStreamingPdf(IndependentStreamingPdfChunks chunks,IConfiguration configuration,bool allowManagedFallback=false)
 {
     private sealed record Part(string Path,long Bytes,int Pages);
 
@@ -146,7 +200,7 @@ public sealed class IndependentStreamingPdf(IndependentStreamingPdfChunks chunks
             if((attr&FileAttributes.Directory)==0||(attr&FileAttributes.ReparsePoint)!=0)
                 throw IndependentExportRowSpoolStorage.Denied();
         }
-        var merger=new IndependentPdfPageMerger(configuration);
+        var merger=new IndependentPdfPageMerger(configuration,allowManagedFallback);
         var folder=Path.Combine(root,".pdf-"+Guid.NewGuid().ToString("N"));
         if(Directory.Exists(folder))throw IndependentExportRowSpoolStorage.Denied();
         Directory.CreateDirectory(folder);
